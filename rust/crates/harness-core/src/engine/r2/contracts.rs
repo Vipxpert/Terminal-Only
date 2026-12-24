@@ -228,7 +228,7 @@ pub fn session_describe(rec: &Value, own: bool, reg: Option<&Value>, name: Optio
     };
     let rs = session_roles(rec, reg, name);
     let wlim = session_write_limit(rec, reg, name);
-    let rtxt = format_roles_with_write_perm(&rs, wlim.as_deref());
+    let rtxt = format!("{}{}", role_text(rec), format_roles_with_write_perm(&rs, wlim.as_deref()));
     let brake = if truthy(vget(rec, "brake")) { format!(" | BRAKED by {}", vstr(vget(vget(rec, "brake"), "from"))) } else { String::new() };
     let (me_owner, me_machine) = (session_owner_id(), session_machine_id());
     let owner = vtext(vget(rec, "owner"));
@@ -252,15 +252,25 @@ pub fn session_describe(rec: &Value, own: bool, reg: Option<&Value>, name: Optio
     format!("{}aim: {}{}{}{} | write scope: {} | last {}, {}{}{}", head, raim, rtxt, own_txt, mach_txt, scope, vget_or(rec, "last_script", "?"), when, brake, link)
 }
 
-/// Format `| roles: ...` for `THIS SESSION:` with an explicit write-permission suffix when restricted (stays visible even under compact L1).
+/// `| role: <job> (<state>)` for a session line, or `| NO ROLE: ...` while none is recorded: the role is what the session is for, and it comes before the privileges, which only say what it may do (docs/specs/team-and-roles.md 1).
+pub fn role_text(rec: &Value) -> String {
+    let job = crate::engine::r3::gate_job(rec);
+    if job.is_empty() {
+        let hint = vtext(vget(rec, "job_hint"));
+        return format!(" | NO ROLE: pick one with @ROLE {}", if hint.is_empty() { "<role>" } else { hint.as_str() });
+    }
+    format!(" | role: {job} ({})", crate::engine::r3::duty_state(rec))
+}
+
+/// Format `| may: ...` (the privileges) for `THIS SESSION:` with an explicit write-permission suffix when restricted (stays visible even under compact L1).
 pub fn format_roles_with_write_perm(roles: &[String], write_limit: Option<&[String]>) -> String {
     if roles.is_empty() {
         return String::new();
     }
     match write_limit {
-        Some(lim) if lim.is_empty() => format!(" | roles: {} (read-only)", roles.join(", ")),
-        Some(lim) => format!(" | roles: {} ({} only)", roles.join(", "), lim.join(", ")),
-        None => format!(" | roles: {}", roles.join(", ")),
+        Some(lim) if lim.is_empty() => format!(" | may: {} (read-only)", roles.join(", ")),
+        Some(lim) => format!(" | may: {} ({} only)", roles.join(", "), lim.join(", ")),
+        None => format!(" | may: {}", roles.join(", ")),
     }
 }
 
@@ -288,15 +298,15 @@ mod tests {
         assert_eq!(format_roles_with_write_perm(&[], None), "");
         assert_eq!(
             format_roles_with_write_perm(&["worker".into(), "advisor".into()], None),
-            " | roles: worker, advisor"
+            " | may: worker, advisor"
         );
         assert_eq!(
             format_roles_with_write_perm(&["advisor".into()], Some(&[])),
-            " | roles: advisor (read-only)"
+            " | may: advisor (read-only)"
         );
         assert_eq!(
             format_roles_with_write_perm(&["advisor".into(), "worker".into()], Some(&["docs/".into()])),
-            " | roles: advisor, worker (docs/ only)"
+            " | may: advisor, worker (docs/ only)"
         );
     }
 }
