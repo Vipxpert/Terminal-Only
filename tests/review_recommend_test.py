@@ -106,7 +106,7 @@ if T.AVAILABLE:
     # Comment (decision): the owner's rule (2026-12-24): whatever a chat puts in the desk tab names its recommended key, and for '@DESK --trust review' one saved earlier for the same checkpoint counts; with none the request is refused in the chat, so the bar with only the keys no longer comes from a chat
     shown, sent = bar(other, waits=False)
     refusal = [l for l in sent.splitlines() if l.startswith("  [DESK REFUSED] ")]
-    check(BAR[0], refusal and "@DESK --recommend <k | c | p | d> | <why>" in sent and "answers it here" not in shown and "THE CHAT RECOMMENDS" not in shown, sent[-600:] + "\n----\n" + shown[-600:])
+    check(BAR[0], refusal and "@DESK --recommend <k|c|p|d> | <why>" in sent and "answers it here" not in shown and "THE CHAT RECOMMENDS" not in shown, sent[-600:] + "\n----\n" + shown[-600:])
     chat(other, "@DESK --recommend c | keep it on the branch")
     shown = bar(other)[0]
     check(BAR[1], "| THE CHAT RECOMMENDS c" in shown, shown[-900:])

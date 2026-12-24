@@ -10,7 +10,8 @@ import sys
 import tempfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-SPOTS = [os.environ.get("LLM_HARNESS_ENGINE", "")] + [os.path.join(d, p, "llm_harness_engine") for d in ("/tmp/cargo-target", os.path.join(ROOT, "rust", "target")) for p in ("debug", "release")]
+# Comment: tools/rust_suite.sh names the engine in LLM_RUST_BIN; without it here the suite skipped itself under the runner
+SPOTS = [os.environ.get("LLM_HARNESS_ENGINE", ""), os.environ.get("LLM_RUST_BIN", "")] + [os.path.join(d, p, "llm_harness_engine") for d in ("/tmp/cargo-target", os.path.join(ROOT, "rust", "target")) for p in ("debug", "release")]
 ENGINE = next((p for p in SPOTS if p and os.path.isfile(p)), None)
 if not ENGINE or os.name == "nt":
     print("SKIP needs a built rust engine on Linux or macOS")
@@ -127,7 +128,7 @@ try:
         names = sorted(f for f in os.listdir(d) if f.endswith(".json") and not f.endswith(".done.json") and not f.startswith("_tab_")) if os.path.isdir(d) else []
         return {f: json.load(open(os.path.join(d, f))) for f in names}
 
-    def refused(out, keys="<y | n>"):
+    def refused(out, keys="<y|n>"):
         return any(l.startswith("  [DESK REFUSED] ") and ASK in l for l in out.splitlines()) and ("@DESK --recommend %s | <why>" % keys) in out
 
     def added(before):
@@ -169,7 +170,7 @@ try:
         print("SKIP the review checks: the user's --trust r did not make a trusted checkpoint here\n    " + (trust.stdout + trust.stderr)[-600:].replace("\n", "\n    ") + "\n    " + out[-600:].replace("\n", "\n    "))
     else:
         out = ask("@DESK --trust review", "@DESK --recommend y | x")
-        check("on '@DESK --trust review' a y/n key is refused, with the review's keys", refused(out, "<k | c | p | d>"), out)
+        check("on '@DESK --trust review' a y/n key is refused, with the review's keys", refused(out, "<k|c|p|d>"), out)
         out = ask("@DESK --trust review")
         check("a recommendation saved earlier for the same checkpoint counts", "[DESK REFUSED]" not in out, out)
 finally:

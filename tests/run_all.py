@@ -109,6 +109,10 @@ def main():
     if failed:
         print("FAILED: " + ", ".join(failed))
         return 1
+    # Comment (decision): cli-redesign (PM-294, 2026-12-24): desk_friction skipped itself under tools/rust_suite.sh for want of an engine and the run still read as passed; a suite that ran no check is not a pass
+    if skipped:
+        print("NOT PASSED: no check ran in " + ", ".join(skipped))
+        return 1
     print("ALL SUITES PASSED")
     return 0
 
