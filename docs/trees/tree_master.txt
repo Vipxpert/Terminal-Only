@@ -1404,6 +1404,7 @@
                             ├── events() (L73-L73)
                             ├── delegate() (L75-L75)
                             ├── names() (L77-L77)
+                            ├── deviceline() (L78-L78)
                             ├── swarm() (L77-L77)
                             ├── team() (L79-L79)
                             ├── swarmwatch() (L81-L81)
@@ -1793,7 +1794,7 @@
                             ├── desk_note_cancel() (L460-L474)
                             └── tests() (L477-L504)
                                 └── answer_guards_and_console() (L481-L503)
-                        └── footlines.rs
+                        ├── footlines.rs
                             ├── s() (L14-L16)
                             ├── strs() (L18-L20)
                             ├── sess_text() (L22-L24)
@@ -1822,6 +1823,18 @@
                             └── refresh_tests() (L226-L249)
                                 ├── hand_outs_name_each_session_once_and_drop_returned_files() (L277-L296)
                                 └── a_refresh_prints_each_short_line_whole() (L230-L248)
+                        └── deviceline.rs
+                            ├── Failure() (L18-L22)
+                            ├── private_v4() (L25-L31)
+                            ├── connect_failures() (L34-L52)
+                            ├── device_line() (L55-L62)
+                            ├── device_notes() (L65-L70)
+                            ├── print_device_notes() (L74-L95)
+                            └── tests() (L98-L140)
+                                ├── a_private_device_that_does_not_answer_gets_one_line() (L109-L114)
+                                ├── a_refusal_says_the_device_is_there_but_the_service_is_not() (L117-L120)
+                                ├── public_addresses_success_and_plain_mentions_get_nothing() (L123-L131)
+                                └── each_address_is_named_once() (L134-L139)
                     ├── /r4
                         ├── layered.rs
                             ├── py_repr() (L20-L48)
