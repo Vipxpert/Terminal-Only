@@ -1,4 +1,4 @@
-// /port-r1/rust/crates/harness-core/src/engine/r1/graph.rs
+// /llm_harness/rust/crates/harness-core/src/engine/r1/graph.rs
 //! harness.py L4172-4364 (Stage: Code graph, the optional codebase-memory-mcp backend): @XREF callers, callees and impact.
 
 use super::consts::*;
@@ -189,6 +189,42 @@ pub fn print_coverage_note(focus: Option<&str>) {
     }
 }
 
+/// How long a failed index of an unchanged checkout is not tried again.
+pub const FAILED_RETRY_S: f64 = 1800.0;
+
+fn now_s() -> f64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0.0, |d| d.as_secs_f64())
+}
+
+/// Whether CBM's own words are about its cache folder, its file paths left out.
+// Comment (decision): leader PM-512: the hint 'another app is running CBM with a different cache folder' came with every crash only because CBM's log path is under ~/.cache, which sent the reader the wrong way
+pub fn cache_hint_due(text: &str) -> bool {
+    static PATHS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"[^\s()]*[/\\][^\s()]*").unwrap());
+    PATHS.replace_all(text, "").to_lowercase().contains("cache")
+}
+
+/// The log file CBM names in its output, so a chat can hand it on.
+pub fn cbm_log_path(text: &str) -> Option<String> {
+    static LOG: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"[^\s()]*[/\\][^\s()]*log[^\s()]*").unwrap());
+    LOG.find(text).map(|m| m.as_str().trim_end_matches([',', ';', '.']).to_string())
+}
+
+/// The reason of a failed index remembered for this very stamp, while it is fresh, else None.
+pub fn failed_before(g: &Value, stamp: &str, now: f64) -> Option<String> {
+    let same = g.get("failed_stamp").and_then(Value::as_str) == Some(stamp);
+    let fresh = now - g.get("failed_at").and_then(Value::as_f64).unwrap_or(0.0) < FAILED_RETRY_S;
+    (same && fresh).then(|| g.get("failed_why").and_then(Value::as_str).unwrap_or("index_repository failed").to_string())
+}
+
+/// Keep a failed index's reason with its stamp in graph.json, beside the last good project.
+fn remember_failed(g: &Value, stamp: &str, why: &str) {
+    let mut g2 = if g.is_object() { g.clone() } else { json!({}) };
+    g2["failed_stamp"] = json!(stamp);
+    g2["failed_at"] = json!(now_s());
+    g2["failed_why"] = json!(why);
+    save_json(&gv(&GRAPH_PATH), &g2);
+}
+
 /// CBM project name for this workspace, re-indexing first whenever the workspace changed (or when forced). -> (project, error)
 pub fn ensure_graph_index(exe: &str, force: bool) -> (Option<String>, Option<String>) {
     let g = load_json(&gv(&GRAPH_PATH), json!({}));
@@ -197,17 +233,28 @@ pub fn ensure_graph_index(exe: &str, force: bool) -> (Option<String>, Option<Str
     if !force && had.is_some() && g.get("stamp").and_then(Value::as_str) == Some(stamp.as_str()) {
         return (had, None);
     }
+    // Comment (decision): leader PM-512: a crashed index was not recorded, so every later @XREF (also the second one of the same script) indexed again and waited about 100 s to fail the same way; an unchanged checkout falls back at once for FAILED_RETRY_S
+    if !force {
+        if let Some(why) = failed_before(&g, &stamp, now_s()) {
+            return (None, Some(format!("{why}; not tried again: this checkout has not changed since, so the index is retried after a file or commit changes or {} min pass", (FAILED_RETRY_S / 60.0) as i64)));
+        }
+    }
     let (rc, out, err) = run_cbm(exe, &["index_repository", "--repo-path", &os_path_abspath(".")], 600);
     if rc.is_none() {
-        return (None, Some(format!("index_repository {}", err)));
+        let why = format!("index_repository {}", err);
+        remember_failed(&g, &stamp, &why);
+        return (None, Some(why));
     }
     let data = cbm_json(&out).or_else(|| cbm_json(&err));
     let Some(project) = data.as_ref().and_then(|d| d.get("project")).filter(|p| truthy(p)).map(|p| p.as_str().map_or_else(|| p.to_string(), String::from)) else {
         let cleaned = { let e = cbm_clean(&err); if e.is_empty() { cbm_clean(&out) } else { e } };
         let ls = py_splitlines(&cleaned);
         let tail = ls[ls.len().saturating_sub(3)..].join(" | ");
-        let hint = if tail.to_lowercase().contains("cache") { " (if another app is running CBM with a different cache folder, close it and retry)" } else { "" };
-        return (None, Some(format!("index_repository failed: {}{}", tail, hint)));
+        let hint = if cache_hint_due(&tail) { " (if another app is running CBM with a different cache folder, close it and retry)" } else { "" };
+        let log = cbm_log_path(&format!("{out}\n{err}")).filter(|l| !tail.contains(l.as_str())).map_or(String::new(), |l| format!(" | CBM log: {l}"));
+        let why = format!("index_repository failed: {}{}{}", tail, log, hint);
+        remember_failed(&g, &stamp, &why);
+        return (None, Some(why));
     };
     save_json(&gv(&GRAPH_PATH), &json!({"project": project, "stamp": stamp, "gaps": index_gaps(exe, &project)}));
     print(&format!("  (graph index {} for project {})", if had.is_some() { "refreshed" } else { "built" }, project));
@@ -235,8 +282,15 @@ pub fn graph_xref(sym: &str, mode: &str) {
     let sym = sym.strip_suffix("()").unwrap_or(sym);
     let parts: Vec<&str> = SYM_SPLIT.split(sym).filter(|p| !p.is_empty()).collect();
     let leaf = parts.last().copied().unwrap_or(sym).to_string();
-    print(&format!("\n=== XREF: {} | {} (code graph) ===", sym, mode));
+    // Comment (decision): leader PM-512: the header said '(code graph)' also over a text search, so the header waits until the answer's source is known
+    let headed = std::cell::Cell::new(false);
+    let head = |how: &str| {
+        if !headed.replace(true) {
+            print(&format!("\n=== XREF: {} | {} ({}) ===", sym, mode, how));
+        }
+    };
     let fallback = |reason: &str| {
+        head("text search: the code graph is unavailable");
         print(&format!("  -> graph unavailable ({}); whole-word text matches below are NOT proven {}.", reason, mode));
         xref_text(&leaf, false);
     };
@@ -259,6 +313,7 @@ pub fn graph_xref(sym: &str, mode: &str) {
                 name = field(picks[0], "qualified_name");
                 continue;
             }
+            head("code graph");
             print(&format!("  [AMBIGUOUS] {} symbols are named {}:", sugg.len(), leaf));
             for x in &sugg {
                 print(&format!("    {}  (/{})", field(x, "qualified_name").replace(&format!("{}.", project), ""), field(x, "file_path")));
@@ -277,6 +332,7 @@ pub fn graph_xref(sym: &str, mode: &str) {
             let status_ok = matches!(d.get("status"), None | Some(Value::Null)) || d.get("status").and_then(Value::as_str) == Some("ok");
             if d.get("error").map_or(false, truthy) || !status_ok {
                 let said = [d.get("error"), d.get("message")].into_iter().flatten().find(|v| truthy(v)).map_or_else(|| Value::Object(d.clone()).to_string(), |v| v.as_str().map_or_else(|| v.to_string(), String::from));
+                head("text search: the code graph is unavailable");
                 print(&format!("  [GRAPH ERROR] {}", said));
                 return fallback("the graph could not resolve this symbol");
             }
@@ -285,6 +341,7 @@ pub fn graph_xref(sym: &str, mode: &str) {
             let last = py_splitlines(&cbm_clean(&err)).last().map(|l| l.to_string()).unwrap_or_else(|| "no output".to_string());
             return fallback(&format!("trace_path exited {}: {}", code, last));
         }
+        head("code graph");
         print(&body.replace(&format!("{}.", project), "").split('\n').map(|l| format!("  {}", l)).collect::<Vec<_>>().join("\n"));
         if mode == "callers" {
             print_call_sites(&leaf);
@@ -313,5 +370,18 @@ mod tests {
         let got: Vec<Value> = samples.as_array().unwrap().iter().map(|t| { let t = t.as_str().unwrap(); json!([cbm_clean(t), cbm_json(t), norm_key(t)]) }).collect();
         assert_eq!(Value::Array(got), want);
         assert_eq!(graph_mode("impact"), Some(("inbound", 5)));
+    }
+
+    #[test]
+    fn a_failed_index_is_told_truthfully_and_not_retried_for_an_unchanged_checkout() {
+        let crash = "index worker ended with crash (exit=-1073741819, signal=0); inspect log: C:/Users/u/.cache/codebase-memory-mcp/logs/.worker-log-9e46db";
+        assert!(!cache_hint_due(crash), "a path under .cache is no talk about the cache");
+        assert!(cache_hint_due("cannot open the cache database: another process uses it"));
+        assert_eq!(cbm_log_path(crash).as_deref(), Some("C:/Users/u/.cache/codebase-memory-mcp/logs/.worker-log-9e46db"));
+        assert_eq!(cbm_log_path("no file here"), None);
+        let g = json!({"project": "p", "failed_stamp": "s1", "failed_at": 1000.0, "failed_why": "index_repository failed: x"});
+        assert_eq!(failed_before(&g, "s1", 1000.0 + 60.0).as_deref(), Some("index_repository failed: x"), "the same checkout falls back at once");
+        assert_eq!(failed_before(&g, "s2", 1060.0), None, "a changed checkout is indexed again");
+        assert_eq!(failed_before(&g, "s1", 1000.0 + FAILED_RETRY_S + 1.0), None, "and so is an old failure");
     }
 }
