@@ -358,7 +358,7 @@ function matchNode(n){
   var v=TF[k].v;if(Array.isArray(v)?!v.length:v==='')return true;
   var r=false;
   if(k==='q'){var h=(n.name+' '+n.aim+' '+n.brief+' '+n.last_script+' '+n.host+' '+n.machine+' '+n.scope_paths.join(' ')+' '+n.dirty_files.join(' ')).toLowerCase();r=v.toLowerCase().split(/\s+/).filter(Boolean).every(function(t){return h.indexOf(t)>=0;});}
-  else if(k==='job')r=v.indexOf(n.job||'')>=0;else if(k==='duty')r=v.some(function(s){return s==='me'?(dutyState(n)==='waiting'||n.status==='waiting'):s===(dutyState(n)||'unknown');});else if(k==='role')r=n.roles.some(function(x){return v.indexOf(x)>=0;});
+  else if(k==='job')r=jobRoles(n).some(function(j){return v.indexOf(j)>=0;});else if(k==='duty')r=v.some(function(s){return s==='me'?waitsForMe(n):jobStates(n).indexOf(s)>=0;});else if(k==='role')r=n.roles.some(function(x){return v.indexOf(x)>=0;});
   else if(k==='lens')r=!!(n.lens&&v.indexOf(n.lens)>=0);
   else if(k==='work')r=v.some(function(w){return w==='working'?n.status==='running':w==='waiting'?n.status==='waiting':w==='dirty'?n.dirty_files.length>0:w==='scope'?n.scope_paths.length>0:w==='unclaimed'?n.unclaimed:w==='idle'?n.status==='idle':w==='stale'?n.status==='stale':false;});
   return TF[k].x?!r:r;
@@ -647,6 +647,10 @@ function runCon(sess,raw){
 var ROLE_PAL=['#7c3aed','#0891b2','#ca8a04','#059669','#e11d48','#4f46e5','#ea580c','#0d9488','#2563eb','#db2777'];
 function jobCol(n){var j=String(n.job||'').toLowerCase();if(!j)return '#a1a1aa';var h=0;for(var i=0;i<j.length;i++)h=(h*31+j.charCodeAt(i))>>>0;return ROLE_PAL[h%ROLE_PAL.length];}
 function dutyState(n){return n.duty&&n.duty.state?n.duty.state:n.job?'working':'';}
+// Comment (decision): leader PM-277: a session can hold several roles, so the Role and State filters and 'waiting for me' look at every one of them, not only the headline
+function jobRoles(n){return n.jobs&&n.jobs.length?n.jobs.map(function(j){return j.role||'';}):[n.job||''];}
+function jobStates(n){return n.jobs&&n.jobs.length?n.jobs.map(function(j){return j.state||(j.role?'working':'unknown');}):[dutyState(n)||'unknown'];}
+function waitsForMe(n){return jobStates(n).indexOf('waiting')>=0||n.status==='waiting';}
 var DUTY_LBL={working:'working',waiting:'waiting for you',delivered:'delivered',handed:'handed over',ended:'ended early'};
 function roleHeadHtml(n){
  var ds=dutyState(n),d=n.duty||{};
@@ -664,10 +668,10 @@ function privHtml(n){return n.roles.map(function(r){return '<span class="chip pr
 function roleChoiceOpts(){return ((STATE&&STATE.role_choices)||[]).map(function(c){var t=String(c.text||'');if(t.length>90)t=t.slice(0,89)+'...';return '<option value="'+esc(c.name)+'" label="'+esc(c.name+' ('+c.kind+'): '+t)+'">';}).join('');}
 function jobAndDutyFilters(kids,grp,dd){
  var real=kids.filter(function(n){return !n.preview;}),jobs={};
- real.forEach(function(n){var j=n.job||'';jobs[j]=(jobs[j]||0)+1;});
+ real.forEach(function(n){jobRoles(n).filter(function(j,i,a){return a.indexOf(j)===i;}).forEach(function(j){jobs[j]=(jobs[j]||0)+1;});});
  var jOpts=Object.keys(jobs).sort(function(a,b){return (a===''?1:0)-(b===''?1:0)||a.localeCompare(b);}).map(function(j){return [j,j||'no role yet',jobCol({job:j}),jobs[j]];});
- var dc=function(s){return real.filter(function(n){return (dutyState(n)||'unknown')===s;}).length;};
- var me=real.filter(function(n){return dutyState(n)==='waiting'||n.status==='waiting';}).length,meOn=TF.duty.v.length===1&&TF.duty.v[0]==='me';
+ var dc=function(s){return real.filter(function(n){return jobStates(n).indexOf(s)>=0;}).length;};
+ var me=real.filter(waitsForMe).length,meOn=TF.duty.v.length===1&&TF.duty.v[0]==='me';
  return grp('job','Role',dd('job',jOpts))+grp('duty','State','<button type="button" class="fc'+(meOn?' on':'')+'" data-act="tf-me" title="Sessions waiting for you: a duty waiting for the owner, or a script waiting for y">Waiting for me <span class="cnt">'+me+'</span></button>'+dd('duty',[['working','working','#16a34a',dc('working')],['waiting','waiting for you','#d97706',dc('waiting')],['delivered','delivered','#4f46e5',dc('delivered')],['handed','handed over','#0284c7',dc('handed')],['ended','ended early','#a1a1aa',dc('ended')],['unknown','unknown','#d4d4d8',dc('unknown')]]));
 }
 function nodeFlagsHtml(n){

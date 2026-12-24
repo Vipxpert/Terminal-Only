@@ -2875,6 +2875,17 @@ mod spa_source_tests {
     }
 
     #[test]
+    fn the_filters_go_role_then_state_then_privilege_and_match_any_role() {
+        assert!(EMBEDDED_SPA.contains("jobAndDutyFilters(kids,grp,dd)+grp('role','Privilege'"), "privilege comes after role and state");
+        let f = spa_fn("jobAndDutyFilters");
+        assert!(f.find("grp('job','Role'").unwrap() < f.find("grp('duty','State'").unwrap(), "role first, then state");
+        let m = spa_fn("matchNode");
+        assert!(m.contains("jobRoles(n).some") && m.contains("waitsForMe(n)") && m.contains("jobStates(n).indexOf(s)"), "{m}");
+        assert!(f.contains("jobRoles(n)") && f.contains("jobStates(n)") && f.contains("filter(waitsForMe)") && f.contains("data-act=\"tf-me\""), "counts cover every role and 'waiting for me' is one click");
+        assert!(spa_fn("waitsForMe").contains("indexOf('waiting')") && spa_fn("jobStates").contains("n.jobs.map"));
+    }
+
+    #[test]
     fn no_card_or_row_has_a_colour_strip_on_a_side() {
         // Comment (invariant): owner N055: no colour strip on a side of any card or row, anywhere; a 1px hairline between panes is no strip
         for side in ["border-left:", "border-right:"] {
