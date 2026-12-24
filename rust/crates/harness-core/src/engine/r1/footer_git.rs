@@ -49,6 +49,12 @@ pub fn upstream_forget() {
     *UPSTREAM_SEEN.lock().unwrap_or_else(|e| e.into_inner()) = None;
 }
 
+/// Tests: stand in for upstream_early's answer.
+#[cfg(test)]
+pub fn upstream_seen_set(v: Option<Value>) {
+    *UPSTREAM_SEEN.lock().unwrap_or_else(|e| e.into_inner()) = Some(v);
+}
+
 /// The line under the Workspace line when this checkout lacks commits of its upstream.
 pub fn new_commits_line(st: &Value) -> String {
     format!("  [NEW COMMITS] {} has {} commit(s) this folder lacks: work was done elsewhere; pull and read them before you plan or hand out work", st["up"].as_str().unwrap_or("the upstream"), st["behind"])
@@ -63,7 +69,7 @@ pub fn upstream_status() -> Option<Value> {
 }
 
 /// Fetch the upstream at most every LLM_HARNESS_FETCH seconds (default 60; 'off' never; a failure or being offline is silent) and say what it has that this checkout lacks: {"up", "ahead", "behind", "files"}, or None when there is no upstream or nothing is missing. Fetching only moves the remote-tracking refs; no file in the checkout changes.
-fn upstream_fresh() -> Option<Value> {
+pub fn upstream_fresh() -> Option<Value> {
     if gv(&MODE) != "git" {
         return None;
     }
