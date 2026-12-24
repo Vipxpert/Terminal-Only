@@ -86,6 +86,8 @@ fn read_spec(file: &str) -> Option<String> {
 
 /// Adds `new` to the items kept in the state file at `sp`, drops the settled ones and stores the rest. -> one line per item still open.
 pub fn keep_open(sp: &Path, new: &[(String, String)], note_open: &dyn Fn(&str) -> bool, read: &dyn Fn(&str) -> Option<String>) -> Vec<String> {
+    // Comment (constraint): every state.json writer holds state_lock for its read-modify-write; the footer and a merge may already hold it, which lock_unless_held allows for
+    let _lock = super::githolder::lock_unless_held("serves");
     let mut st = load_json(sp, json!({}));
     if !st.is_object() {
         st = json!({});

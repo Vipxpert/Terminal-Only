@@ -557,6 +557,7 @@ pub fn repo_op_pull(op: &Value, here: &str) -> bool {
         "merge" => format!("merged {} commit(s) from {}", behind, up),
         _ => format!("fast-forwarded {} commit(s) from {}", behind, up),
     };
+    crate::engine::r2::serves::after_merge(&bookmark);
     let mine = my_scope_paths();
     let hit: Vec<String> = files.iter().filter(|f| mine.iter().any(|e| scope_path_covers(f, e))).cloned().collect();
     let listed = files[..files.len().min(8)].join(", ") + &if files.len() > 8 { format!(" +{} more", files.len() - 8) } else { String::new() };

@@ -172,7 +172,7 @@ pub fn store_unlocked(rec: &Value) {
 }
 
 /// state_lock, or a no-op guard when this process already holds it.
-fn lock_unless_held(by: &str) -> Option<Option<super::state::FileLock>> {
+pub(super) fn lock_unless_held(by: &str) -> Option<Option<super::state::FileLock>> {
     // Comment (constraint): state_lock is an OS file lock, and taking it again from the same process through another handle waits for itself until the timeout; the session-end and unclaim paths may already hold it
     if super::LOCK_DEPTH.load(std::sync::atomic::Ordering::SeqCst) > 0 {
         return Some(None);
