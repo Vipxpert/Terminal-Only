@@ -149,9 +149,9 @@ pub fn _foot_delegated(_why: &str) -> Value {
 }
 
 // Comment (decision): owner 2026-12-24 (PM-365): a refresh gives back the exact text a compaction would lose, so on @L1_REFRESH and the first run after a host compaction every line that would say 'in full earlier' prints whole
-/// True on a refresh run; a stand-in reading @L1_REFRESH until rust-direct's r4 refresh_now (which adds the first run after a host compaction) replaces its body.
+/// True on a refresh run: @L1_REFRESH, or the first run after a host compaction (r4 footer_body decides).
 pub fn refresh_now() -> bool {
-    *crate::engine::r3::glossary::L1_REFRESH.lock().unwrap()
+    crate::engine::r4::footer_body::refresh_now()
 }
 
 /// Whether a repeating line prints whole: always on a refresh, else once per rules window (line_due).
