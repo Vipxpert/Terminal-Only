@@ -49,7 +49,8 @@ def trusted_project():
     subprocess.run(["git", "init", "-q", "-b", "main"], cwd=ws, check=True)
     commit(ws, "init")
     user(ws, "--work-mode", "solo")
-    chat(ws, "@LIST_DIR /")
+    # Comment: BASE drops every LLM_HARNESS_ variable, the stand-in LLM_HARNESS_ROLE too, so the chat picks its role itself; the role gate refuses a chat with none before @DESK --trust review is reached (PM-479)
+    chat(ws, "@ROLE developer\n@LIST_DIR /")
     out = user(ws, "--trust", "s")
     if not head(ws).startswith("trust/s-"):
         print("FAIL the user's --trust starts a checkpoint branch for the chat\n    ..." + out[-900:])
