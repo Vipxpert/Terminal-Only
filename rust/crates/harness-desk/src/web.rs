@@ -2886,6 +2886,16 @@ mod spa_source_tests {
     }
 
     #[test]
+    fn every_role_handed_over_draws_its_line_to_the_session_that_took_it_even_by_an_older_name() {
+        let h = spa_fn("handOvers");
+        assert!(h.contains("n.jobs.length?n.jobs") && h.contains("j.state==='handed'") && h.contains("n.aliases"), "{h}");
+        assert!(h.contains("if(!at[a])at[a]=n.id"), "a card's own name wins over another card's older name");
+        let draw = spa_fn("drawEdgesAndBubbles");
+        assert!(draw.contains("handOvers(ns).forEach") && draw.contains("h.role+' handed over'"), "the line names the role that finished");
+        assert!(!draw.contains("du.state!=='handed'"), "no second, headline-only path");
+    }
+
+    #[test]
     fn no_card_or_row_has_a_colour_strip_on_a_side() {
         // Comment (invariant): owner N055: no colour strip on a side of any card or row, anywhere; a 1px hairline between panes is no strip
         for side in ["border-left:", "border-right:"] {

@@ -650,6 +650,8 @@ function dutyState(n){return n.duty&&n.duty.state?n.duty.state:n.job?'working':'
 // Comment (decision): leader PM-277: a session can hold several roles, so the Role and State filters and 'waiting for me' look at every one of them, not only the headline
 function jobRoles(n){return n.jobs&&n.jobs.length?n.jobs.map(function(j){return j.role||'';}):[n.job||''];}
 function jobStates(n){return n.jobs&&n.jobs.length?n.jobs.map(function(j){return j.state||(j.role?'working':'unknown');}):[dutyState(n)||'unknown'];}
+// Comment (decision): leader PM-277: every role handed over draws its line, not only the headline's, and its 'to' may be an older name of the session that took over (aliases); a card's own name wins over another's alias
+function handOvers(ns){var at={},out=[],real=ns.filter(function(n){return !n.root&&!n.preview;});real.forEach(function(n){at[n.id]=n.id;});real.forEach(function(n){(n.aliases||[]).forEach(function(a){if(!at[a])at[a]=n.id;});});real.forEach(function(n){var js=n.jobs&&n.jobs.length?n.jobs:(n.duty?[{role:n.job,state:n.duty.state,to:n.duty.to}]:[]);js.forEach(function(j){var t=j.state==='handed'&&j.to?at[j.to]:'';if(t&&t!==n.id)out.push({from:n,to:t,role:j.role||''});});});return out;}
 function waitsForMe(n){return jobStates(n).indexOf('waiting')>=0||n.status==='waiting';}
 var DUTY_LBL={working:'working',waiting:'waiting for you',delivered:'delivered',handed:'handed over',ended:'ended early'};
 function roleHeadHtml(n){
@@ -863,14 +865,14 @@ function drawEdgesAndBubbles(ns){
   });
  }
  // Comment (decision): a hand-over draws its own line from the session that finished to the one that took over (duty.to), apart from the split lines.
- ns.forEach(function(n){
-  var du=n.duty;if(n.root||n.preview||!du||du.state!=='handed'||!du.to||du.to===n.id)return;
-  var fe=document.querySelector('.t-node[data-id="'+cssQ(n.id)+'"]'),te=document.querySelector('.t-node[data-id="'+cssQ(du.to)+'"]');if(!fe||!te)return;
+ handOvers(ns).forEach(function(h){
+  var n=h.from;
+  var fe=document.querySelector('.t-node[data-id="'+cssQ(n.id)+'"]'),te=document.querySelector('.t-node[data-id="'+cssQ(h.to)+'"]');if(!fe||!te)return;
   var a=nodePort(fe,te.offsetLeft+te.offsetWidth/2,te.offsetTop+te.offsetHeight/2),b=nodePort(te,fe.offsetLeft+fe.offsetWidth/2,fe.offsetTop+fe.offsetHeight/2),mx=Math.round((a.x+b.x)/2),my=Math.round((a.y+b.y)/2)-24;
   var polyHo=sampleCubic(a.x,a.y,mx,my,mx,my,b.x,b.y);
   d.push('<path class="hand-edge" d="M'+a.x+' '+a.y+' C'+mx+' '+my+' '+mx+' '+my+' '+b.x+' '+b.y+'"/>');edgePolys.push(polyHo);
   addTri(b.x,b.y,curveEndAngle(polyHo),'hand');
-  var lp=polyHo[12];d.push('<text x="'+Math.round(lp[0]+6)+'" y="'+Math.round(lp[1]-4)+'" style="fill:#0369a1;stroke:none;font-size:11px;font-weight:600">handed over</text>');
+  var lp=polyHo[12];d.push('<text x="'+Math.round(lp[0]+6)+'" y="'+Math.round(lp[1]-4)+'" style="fill:#0369a1;stroke:none;font-size:11px;font-weight:600">'+esc(h.role?h.role+' handed over':'handed over')+'</text>');
  });
  var activeMsgs=((STATE&&STATE.messages)||[]).filter(function(m){
   return !m.acked&&m.from!=='you'&&m.to!=='you'&&document.querySelector('.t-node[data-id="'+cssQ(m.from)+'"]')&&document.querySelector('.t-node[data-id="'+cssQ(m.to)+'"]');
