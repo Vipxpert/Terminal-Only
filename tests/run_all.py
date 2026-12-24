@@ -18,7 +18,7 @@ KINDS = ("PASS", "FAIL", "SKIP")
 HOST_VARS = ("LLM_HARNESS_AGENT", "CLAUDE_CODE_SESSION_ID", "OPENCODE_SESSION_ID")
 # Comment (decision): seen 2026-12-14: a suite run from the desk tab inherited its LLM_HARNESS_COLOR and desk session, so 240 checks read coloured output and failed; every LLM_HARNESS_ variable of the caller is dropped, and LLM_SUITE_RUN (outside that prefix) survives tests that drop the prefix themselves, so no real tab opens
 # Comment (decision): LLM_HARNESS_BIN names the program under test (set by tools/rust_suite.sh), not the caller's chat state, so it survives; dropping it made tests/rust_cli_test.py skip itself
-SUITE_ENV = dict({k: v for k, v in os.environ.items() if k not in HOST_VARS and (k == "LLM_HARNESS_BIN" or not k.startswith("LLM_HARNESS_"))}, LLM_SUITE_RUN="1", LLM_HARNESS_AUTO_WAIT_SECS="3", LLM_SKIP_DOCKER="1", LLM_HARNESS_HOME=tempfile.mkdtemp(prefix="harness-suite-home-"), LLM_HARNESS_NO_REAL_TABS="1", LLM_HARNESS_WORK_MODE="collab")
+SUITE_ENV = dict({k: v for k, v in os.environ.items() if k not in HOST_VARS and (k == "LLM_HARNESS_BIN" or not k.startswith("LLM_HARNESS_"))}, LLM_SUITE_RUN="1", LLM_HARNESS_AUTO_WAIT_SECS="3", LLM_SKIP_DOCKER="1", LLM_HARNESS_HOME=tempfile.mkdtemp(prefix="harness-suite-home-"), LLM_HARNESS_NO_REAL_TABS="1", LLM_HARNESS_WORK_MODE="collab", LLM_HARNESS_ROLE="developer")
 
 
 import json, tempfile, shutil
@@ -108,6 +108,10 @@ def main():
         print("SKIPPED (no check ran): " + ", ".join(skipped))
     if failed:
         print("FAILED: " + ", ".join(failed))
+        return 1
+    # Comment (decision): cli-redesign (PM-294, 2026-12-24): desk_friction skipped itself under tools/rust_suite.sh for want of an engine and the run still read as passed; a suite that ran no check is not a pass
+    if skipped:
+        print("NOT PASSED: no check ran in " + ", ".join(skipped))
         return 1
     print("ALL SUITES PASSED")
     return 0

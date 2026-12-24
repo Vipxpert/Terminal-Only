@@ -4,6 +4,9 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- feat(footer): a refresh (@L1_REFRESH, and the first run after a host compaction once that signal lands) prints whole what the footer otherwise shortens: this chat's scope paths, its hand-outs, the contracts with their text and the text of unanswered messages
+- feat(names): after a rename, messages and events still queued for the old name follow the session, its own chat sending the old name goes on under the new one, and any other chat is refused the old name
+- feat(names): a rename carries the session's trust, contracts, swarm record, inbox listener and desk tab too, and the owner's question names what keeps the old name (a worker's branch, folder and run log)
 - feat(footer): the THIS SESSION line says the role first, `role: <job> (<state>)`, or `NO ROLE: pick one with @ROLE ...`, then the privileges as `may: ...`; the name check prints right under it on every run until the owner answers
 - fix(names): the name check reads the job as sessions record it today, as text, so it speaks for them too
 - feat(names): the name check speaks for sessions that recorded no area too (the area is taken from the name), shows on every run with the exact `@SESSION_NAME <new> | <why>` that asks the owner, and the owner's y renames the session, keeping the old name as an alias that still receives messages and is never given to another session; while it has unmerged work a y waits for the merge

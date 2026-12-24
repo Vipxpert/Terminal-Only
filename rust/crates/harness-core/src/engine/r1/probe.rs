@@ -45,12 +45,32 @@ fn show_lines(rel: &str, lines: &[String], a: i64, b: i64) {
     note_inspection(rel, lines, from, to);
 }
 
+// Comment (decision): PM-379 (owner N059): on a network drive whose computer has gone away every read fails, and NOT FOUND sent chats looking for a file that is there; only the system's own no-such-file keeps that text
+/// Why a path could not be read, for a probe or listing header: NOT FOUND when the system says no such file (or the path is not readable here for another reason it named none), else that the folder or drive does not answer, with the system's words.
+pub fn not_found_label(path: &str) -> String {
+    let root = std::fs::read_dir(".").err();
+    let err = std::fs::metadata(if path.is_empty() { "." } else { path }).err();
+    unreadable_label(root.as_ref(), err.as_ref())
+}
+
+/// not_found_label's decision from the errors: listing the project root (`root`) and reading the path (`err`).
+pub fn unreadable_label(root: Option<&std::io::Error>, err: Option<&std::io::Error>) -> String {
+    use std::io::ErrorKind;
+    if let Some(e) = root {
+        return format!("THE PROJECT FOLDER DOES NOT ANSWER: {e}; on a network drive its computer may be off or unreachable, so nothing here can be read until it answers");
+    }
+    match err {
+        Some(e) if !matches!(e.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory) => format!("DOES NOT ANSWER: {e}; on a network drive its computer may be off or unreachable"),
+        _ => "NOT FOUND".to_string(),
+    }
+}
+
 pub fn run_probe(spec: &str) {
     let parts: Vec<String> = spec.split('|').map(|p| p.trim().to_string()).collect();
     let mode = parts.get(1).map_or(String::new(), |m| m.to_lowercase());
     let target = parts.get(2).cloned().unwrap_or_default();
     let Some(rel) = safe_rel(&parts[0], false).filter(|r| os_path_isfile(r)) else {
-        print(&format!("\n=== FILE: /{} (NOT FOUND) ===", parts[0].trim_start_matches('/')));
+        print(&format!("\n=== FILE: /{} ({}) ===", parts[0].trim_start_matches('/'), not_found_label(parts[0].trim().trim_start_matches('/'))));
         return;
     };
     let text = read_or_raise(&rel);
@@ -164,5 +184,24 @@ pub fn run_probe(spec: &str) {
         let scope_label = if applied.is_empty() { tl.to_string() } else { format!("{} ({})", tl, applied) };
         print(&format!("--- [On-Disk Lines {}-{} of {} | Scope: {}{}] ---", s_lo + 1, cut, tot, scope_label, more));
         show_lines(&rel, &lines, s_lo, cut);
+    }
+}
+
+#[cfg(test)]
+mod unreadable_tests {
+    use super::*;
+    use std::io::{Error, ErrorKind};
+
+    #[test]
+    fn only_no_such_file_says_not_found() {
+        assert_eq!(unreadable_label(None, Some(&Error::from(ErrorKind::NotFound))), "NOT FOUND");
+        assert_eq!(unreadable_label(None, None), "NOT FOUND");
+        let gone = Error::new(ErrorKind::TimedOut, "The network path was not found");
+        let l = unreadable_label(None, Some(&gone));
+        assert!(l.starts_with("DOES NOT ANSWER: The network path was not found") && l.contains("network drive"), "{l}");
+        let root = Error::new(ErrorKind::Other, "The specified network name is no longer available");
+        let l = unreadable_label(Some(&root), Some(&Error::from(ErrorKind::NotFound)));
+        assert!(l.starts_with("THE PROJECT FOLDER DOES NOT ANSWER: The specified network name is no longer available"), "{l}");
+        assert_eq!(not_found_label("surely/not/here.txt"), "NOT FOUND");
     }
 }

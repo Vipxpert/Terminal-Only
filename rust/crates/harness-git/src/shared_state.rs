@@ -334,6 +334,33 @@ mod tests {
         assert_eq!(v["beta"], raw_beta());
     }
 
+    // Comment (invariant): SessionRecord knows only aim, roles, lens, worker_limit, scope and dirty_files; a save writes those into the entry read again from disk, so the engine's role and name fields (job, jobs, duty, aliases, rename, mail_to) must come through untouched
+    #[test]
+    fn a_save_keeps_the_fields_session_record_does_not_know() {
+        let d = tmp("unknown_fields");
+        let p = d.join("sessions.json");
+        let extra = json!({
+            "job": "qa", "jobs": [{"role": "developer", "owes": "x", "state": "working"}], "duty": {"state": "working"},
+            "aliases": ["old-name"], "rename": {"to": "ui-qa", "why": "w", "at": 1.5}, "mail_to": "D:/w", "area": "ui"
+        });
+        let mut gamma = extra.clone();
+        gamma["aim"] = json!("g");
+        gamma["scope"] = Value::Null;
+        let mut doc: Value = serde_json::from_str(PY_DOC).unwrap();
+        doc["gamma"] = gamma;
+        fs::write(&p, serde_json::to_string(&doc).unwrap()).unwrap();
+        let mut reg = SessionRegistry::load(&p);
+        reg.claim_scope("gamma", "code", &["/src/g.rs".into()]).unwrap();
+        reg.claim_scope("alpha", "code", &["/src/a.rs".into()]).unwrap();
+        reg.save(&p).unwrap();
+        let v = raw(&p);
+        for (k, want) in extra.as_object().unwrap() {
+            assert_eq!(&v["gamma"][k], want, "{k} was lost or changed by the save");
+        }
+        assert_eq!(v["gamma"]["scope"]["paths"], json!(["src/g.rs"]));
+        assert_eq!(v["beta"], raw_beta());
+    }
+
     fn raw_beta() -> Value {
         let v: Value = serde_json::from_str(PY_DOC).unwrap();
         v["beta"].clone()
