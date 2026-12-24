@@ -273,8 +273,8 @@ pub fn shorten_rows(rows: &[String], reg: &Value, current: &str, h: Option<&str>
     Some(keep)
 }
 
-/// The trailer keys a @GIT_COMMIT block may carry beside its paths.
-pub const TRAILERS: [&str; 2] = ["Release-Note", "Docs-Impact"];
+/// The trailer keys a @GIT_COMMIT block may carry beside its paths; Serves names the todo note or spec file#heading the commit serves (serves.rs).
+pub const TRAILERS: [&str; 3] = ["Release-Note", "Docs-Impact", "Serves"];
 
 /// A @GIT_COMMIT block's lines: (paths, trailers); 'Release-Note: <text>' and 'Docs-Impact: readme' are trailers, every other line a path.
 pub fn split_commit_lines(lines: &[String]) -> (Vec<String>, Vec<(String, String)>) {

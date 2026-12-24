@@ -257,6 +257,12 @@ pub fn print_unfinished_report() {
                 r = if r.starts_with(UNFINISHED_HEAD) { format!("{r}\n{l}") } else { format!("{UNFINISHED_HEAD}\n{l}") };
             }
         }
+        // Comment (decision): owner 2026-12-24: finished work must not stay open, so the holder sees the count of served items not settled since a merge; in a project with one session the holder is that session, so it sees it too
+        if super::githolder::holder(&super::githolder::load()).as_deref() == Some(c) {
+            if let Some(l) = super::serves::count_line() {
+                r = if r.starts_with(UNFINISHED_HEAD) { format!("{r}\n{l}") } else { format!("{UNFINISHED_HEAD}\n{l}") };
+            }
+        }
     }
     // Comment (constraint): only an auto-shell chat gets the short form: in a manual chat the user reads this report in their own terminal, where nothing earlier shows it
     if r.starts_with(UNFINISHED_HEAD) && crate::engine::r1::stubs::agent_mode() && !crate::engine::r3::glossary::line_due("unfinished", &r) {

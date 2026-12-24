@@ -634,6 +634,7 @@ pub fn repo_op_merge(op: &Value, here: &str) -> bool {
             return false;
         }
         print(&format!("  [MERGED] merge commit completed on {}", here));
+        crate::engine::r2::serves::after_merge("ORIG_HEAD");
         review_after_merge();
         return true;
     }
@@ -673,6 +674,7 @@ pub fn repo_op_merge(op: &Value, here: &str) -> bool {
     if rc == 0 {
         print(&format!("  [MERGED] merged {} into {}", reference, here));
         print(&format!("  -> pre-merge HEAD is bookmarked as {}", bookmark));
+        crate::engine::r2::serves::after_merge(&bookmark);
         review_after_merge();
         if !tokens_note.is_empty() {
             print(&format!("  -> tokens.json: the local token counts were set aside for the merge and {} (still uncommitted)", tokens_note));
