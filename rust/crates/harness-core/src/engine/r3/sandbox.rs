@@ -720,7 +720,12 @@ pub fn docker_desktop_exe() -> Option<String> {
     cands.into_iter().find(|c| isfile(c))
 }
 
-/// Start Docker Desktop detached (Windows: its program; macOS: open -a Docker). -> True when it was launched.
+/// Start a Windows program through the user's desktop shell, else directly. -> True when either took it.
+fn shell_first(exe: &str, shell: &dyn Fn(&str) -> bool, direct: &dyn Fn(&str) -> bool) -> bool {
+    shell(exe) || direct(exe)
+}
+
+/// Start Docker Desktop (Windows: its program, as a click in the Start menu does; macOS: open -a Docker). -> True when it was launched.
 pub fn docker_desktop_launch() -> bool {
     #[cfg(test)]
     if let Some(f) = TEST_DOCKER_DESKTOP_LAUNCH.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
@@ -730,15 +735,34 @@ pub fn docker_desktop_launch() -> bool {
         return run_timeout(Command::new("open").args(["-a", "Docker"]).stdin(Stdio::null()).stderr(Stdio::null()), 30.0).map(|(s, _)| s.success()).unwrap_or(false);
     }
     let Some(exe) = (if cfg!(windows) { docker_desktop_exe() } else { None }) else { return false };
+    // Comment (workaround): 2026-12-23: Docker Desktop started by a chat's run crashed on two machines ("initializing Secrets Engine ... engine.sock: The file cannot be accessed by the system") and came up when the user started it by hand; a chat app installed as a Windows package gives its child processes a private view of AppData, the likely cause (not proven), so the user's own desktop shell starts it
+    let shell = |e: &str| crate::engine::r2::swarm::desktop_shell_launch(e, &[], &dirname(e), 1, None);
     // Comment (constraint): detached and in its own process group, so Docker Desktop keeps running after this harness run ends and a Ctrl+C at the terminal does not reach it
-    let mut c = Command::new(exe);
-    c.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        c.creation_flags(0x00000008 | 0x00000200);
+    let direct = |e: &str| {
+        let mut c = Command::new(e);
+        c.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            c.creation_flags(0x00000008 | 0x00000200);
+        }
+        c.spawn().is_ok()
+    };
+    shell_first(&exe, &shell, &direct)
+}
+
+#[cfg(test)]
+mod launch_tests {
+    #[test]
+    fn the_shell_starts_it_and_the_direct_start_is_only_the_fallback() {
+        let seen = std::cell::RefCell::new(vec![]);
+        let log = |who: &'static str, ok: bool| { let seen = &seen; move |e: &str| { seen.borrow_mut().push(format!("{who} {e}")); ok } };
+        assert!(super::shell_first("D.exe", &log("shell", true), &log("direct", true)));
+        assert_eq!(seen.take(), ["shell D.exe"], "never started twice");
+        assert!(super::shell_first("D.exe", &log("shell", false), &log("direct", true)));
+        assert_eq!(seen.take(), ["shell D.exe", "direct D.exe"]);
+        assert!(!super::shell_first("D.exe", &log("shell", false), &log("direct", false)));
     }
-    c.spawn().is_ok()
 }
 
 /// Whether a person runs this setup at a terminal: not --install-only, and both stdin and stdout are a console.

@@ -229,6 +229,7 @@ fn drain_stream<R: Read + Send + 'static>(stream: Option<R>, buf: Arc<Mutex<Vec<
 /// Run one shell command in the workspace with no stdin; print head and tail of its combined output, exit code and time.
 pub fn run_command(cmd: &str, timeout: Option<u64>, shell: &str, explicit: bool) -> Option<RunCode> {
     print(&format!("\n=== RUN: {} ===", _run_banner(cmd)));
+    let _place = super::footer_more::hang_place(format!("@RUN {}", _run_banner(cmd)));
     // Comment (workaround): @RUN already runs through a shell, so a nested sh -c "...; e=$?; ...; exit $e" had $? and $e expanded by the outer shell before the inner one ran: e became 0 and exit took the last command's status, which let a failing test pass and its commit land
     if NESTED_SH.is_match(cmd) {
         print("  [QUOTING] this command already runs through a shell, so the $ inside the double-quoted sh -c \"...\" is expanded by that outer shell first ($? and variables set inside become 0 or empty, so an exit $e exits with the wrong status): drop the sh -c wrapper, or put its command in single quotes");

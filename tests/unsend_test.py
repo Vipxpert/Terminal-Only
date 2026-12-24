@@ -68,14 +68,6 @@ out = run("@SESSION b\n@UNSEND all")
 check("nothing of b's own to take back", "no unread message to take back" in out, out)
 check("@HELP UNSEND has its syntax line", "@UNSEND <M-### or PM-###>" in run("@SESSION a\n@HELP UNSEND"))
 
-sys.path.insert(0, os.path.dirname(HARNESS))
-import harness as hh  # noqa: E402
-footer = "\n=== THIS SESSION: s ===\n=== L1 CONTRACT (standing rules; apply, never echo) ===\n" + "".join("[L1-R%02d] %s\n" % (i, "r" * 900) for i in range(30)) + "=== UNFINISHED WORK: none ===\n"
-text = "=== llm_harness ===\n" + "".join("result line %d %s\n" % (i, "x" * 60) for i in range(200)) + footer
-shown, more = hh.cut_results(text)
-check("results give way entirely when the footer alone nearly fills the budget", more and "=== OUTPUT CUT" in shown and "result line 199" not in shown, len(shown))
-shown2, late = hh.split_footer_rules(shown)
-check("the last rules move to the next run, so the output stays under the budget with its footer's end whole", len(shown2) <= hh.OUTPUT_BUDGET and "=== RULES CONTINUED" in shown2 and "[L1-R29]" in late and "[L1-R29]" not in shown2 and shown2.rstrip().endswith("=== UNFINISHED WORK: none ===") and "[L1-R00]" in shown2, len(shown2))
-check("an output under the budget is left alone", hh.split_footer_rules("small\n") == ("small\n", ""))
+# Comment: the three checks of a footer that alone nearly fills the budget are the Rust test suite_ports_install::unsend_long_footer
 print("unsend: %d/%d checks passed" % (sum(RESULTS), len(RESULTS)))
 sys.exit(0 if all(RESULTS) else 1)

@@ -114,8 +114,17 @@ fn mkdtemp(prefix: &str) -> String {
     std::env::temp_dir().to_string_lossy().into_owned()
 }
 
+/// Tests: the verdict record a host's check gives, in place of starting the host's program.
+#[cfg(test)]
+#[allow(clippy::type_complexity)]
+pub static TEST_CONFORMANCE_HOST: std::sync::Mutex<Option<Box<dyn FnMut(&str) -> Value + Send>>> = std::sync::Mutex::new(None);
+
 /// One host's conformance run: two headless workers, one after the other, in a new throwaway project; returns the verdict record.
 pub fn conformance_host(host: &str, template: &[String]) -> Value {
+    #[cfg(test)]
+    if let Some(f) = TEST_CONFORMANCE_HOST.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
+        return f(host);
+    }
     let first = template.first().cloned().unwrap_or_default();
     let mut exe = host_cli_path(&first);
     if exe.is_none() && first == "claude" && setup_interactive() {

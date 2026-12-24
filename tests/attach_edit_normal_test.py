@@ -17,7 +17,9 @@ def check(name, ok, out=""):
 
 def main():
     ws = tempfile.mkdtemp(prefix="harness-attnor-ws-")
-    nor = tempfile.mkdtemp(prefix="harness-attnor-nor-")
+    # Comment (constraint): the folder sits in a parent of its own, since this suite checks that ../x.txt was not written and run_write_guard_test.py leaves an x.txt in the shared temp folder
+    nor = os.path.join(tempfile.mkdtemp(prefix="harness-attnor-nor-"), "nor")
+    os.mkdir(nor)
     peers = tempfile.mkdtemp(prefix="harness-attnor-peers-")
     with open(os.path.join(nor, "a.txt"), "w", encoding="utf-8") as f:
         f.write("one\ntwo\n")

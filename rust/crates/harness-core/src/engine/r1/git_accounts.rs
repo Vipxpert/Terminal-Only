@@ -82,6 +82,32 @@ mod works_elsewhere_tests {
     }
 }
 
+/// The paths a 'git status --porcelain' names that are not the harness's own memory (a path under one of mem_dirs).
+fn dirty_outside_memory(status: &str, mem_dirs: &[String]) -> Vec<String> {
+    let mem: Vec<String> = mem_dirs.iter().map(|p| format!("{}/", p.replace('\\', "/").trim_end_matches('/'))).collect();
+    lines(status)
+        .into_iter()
+        .filter(|l| !l.trim().is_empty())
+        .map(|l| l.chars().skip(3).collect::<String>().trim_matches('"').to_string())
+        .filter(|p| !mem.iter().any(|m| p.starts_with(m.as_str())))
+        .collect()
+}
+
+#[cfg(test)]
+mod memory_tests {
+    use super::*;
+
+    // Comment (decision): PM-223 (4), PM-224 (2026-12-23): the token counts change on every paste, so a changed tokens.json in either memory folder must never hold back @GIT_TAG, @GIT_BRANCH or a pull
+    #[test]
+    fn a_changed_tokens_json_blocks_no_tag_but_a_file_of_the_users_does() {
+        let mem = vec![crate::storage::NEW_DIR.to_string(), crate::storage::OLD_DIR.to_string(), "notes\\home\\".to_string()];
+        let ours = format!(" M {n}/tokens.json\n M {o}/tokens.json\n?? {n}/notes.md\n?? notes/home/x.json\n", n = crate::storage::NEW_DIR, o = crate::storage::OLD_DIR);
+        assert_eq!(dirty_outside_memory(&ours, &mem), Vec::<String>::new());
+        assert_eq!(dirty_outside_memory(&format!("{ours} M src/a.rs\n?? \"b c.txt\"\n"), &mem), vec!["src/a.rs", "b c.txt"]);
+        assert_eq!(dirty_outside_memory(&format!(" M {}-old/x\n", crate::storage::NEW_DIR), &mem).len(), 1, "a folder whose name only starts the same is the user's");
+    }
+}
+
 /// The shared safety checks for operations that affect a whole checkout: no unfinished git operation, no local changes, no other active chat in this folder. '' when it is safe.
 pub fn repo_guard(what: &str, clean: bool, alone: bool) -> String {
     let blockers = git_blockers();
@@ -94,13 +120,7 @@ pub fn repo_guard(what: &str, clean: bool, alone: bool) -> String {
         // Comment (decision): in a user's clone of the harness WORKSPACE_NOTES_DIR is a folder in the harness home, so the checkout's own tracked .llm_harness (tokens.json) blocked @GIT_BRANCH from the owner's desk (2026-12-13); both count as the harness's memory
         let mut mem_dirs = vec![gv(&WORKSPACE_NOTES_DIR), crate::storage::OLD_DIR.to_string(), crate::storage::NEW_DIR.to_string()];
         mem_dirs.dedup();
-        let mem: Vec<String> = mem_dirs.iter().map(|p| format!("{}/", p.replace('\\', "/").trim_end_matches('/'))).collect();
-        let dirty: Vec<String> = lines(&st)
-            .into_iter()
-            .filter(|l| !l.trim().is_empty())
-            .map(|l| l.chars().skip(3).collect::<String>().trim_matches('"').to_string())
-            .filter(|p| !mem.iter().any(|m| p.starts_with(m.as_str())))
-            .collect();
+        let dirty = dirty_outside_memory(&st, &mem_dirs);
         if !dirty.is_empty() {
             let more = if dirty.len() > 4 { format!(" +{} more", dirty.len() - 4) } else { String::new() };
             return format!("this checkout has uncommitted or untracked changes ({}{}); commit them (or ask the user) first", dirty[..dirty.len().min(4)].join(", "), more);

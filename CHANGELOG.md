@@ -4,6 +4,26 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- refactor(engine): an install, an update, a push after a keep and the menu work from a harness folder or an install without `harness.py`; one that has it goes on as before
+- fix(run): a run in a repository with no commit yet is no longer told that its checkout moved, and every run asks git for the branch once less
+
+- fix(output): with the experimental context mode on, a run's small results are shown whole ahead of a long footer, whose last rules come with the next run; a new chat's first run used to show none of its own results
+- feat(desk): a request from a chat that cannot open a desk tab (inside Antigravity's sandbox, or when the window does not start) waits in the desk queue, marked unseen, instead of being dropped; the chat is told that nobody has seen it yet and why, and the tab that later shows it warns of its age
+
+- feat(team): `@TEAM propose` asks for each member's first reads (or a reason for none), so no worker starts with nothing read; a closed worker of another leader is no longer offered as one that can be reopened
+
+- fix(antigravity): a project on a mapped network drive (SSHFS) is found when the host runs the chat under the drive's network path, and the app's sandbox gets an Allow rule for the state folder under that path too
+- fix(harness): Docker Desktop is started through the user's own desktop shell, since a start from a chat's run crashed it; a pull that renames the memory folder no longer aborts over changed token counts; the install shows its steps instead of compiler warnings
+- docs(readme): the web page, teams, roles as privilege and role, and the desk tab's several waiting requests; the project folder is `.terminal-only`, and commands name `llm_harness`
+- feat(team): an answer on the page, in the desk tab or the leader's new `@TEAM withdraw <id>` closes a proposal everywhere and cancels its other waiting desk approvals
+- feat(team): an open team proposal is marked outdated, with the reason, when a reused chat is gone or busy or its files are held by another session; it takes no approval until its leader proposes it again
+- feat(page): every open team proposal can be reached, newest first, with "N open: next", and an answer names the proposal it answers
+- feat(engine): `@HANDSHAKE <session>` prints an unclaimed session's first script again, with the reads kept for it; for a claimed session it names the chat that holds it
+- feat(engine): a `@PREFETCH` also takes `@SESSIONS`, `@HISTORY`, `@NOTE_LIST`, `@CONTRACTS`, `@VERDICTS`, `@GIT_COMPARE` and `@HELP`; a line that is not read-only is left out alone and named, instead of dropping the whole block
+- fix(swarm): `@RETURN <leader> | <result>` from a worker frees its files and sends the result to its leader, once its changes are committed
+- fix(page): saves from the page work in a project on an SSHFS drive
+- fix(engine): the note about a run that takes long says which step it waits in, or that a question waits for the user; the timing line never shows a negative phase
+- docs(roles): the git holder, one session of a git project that merges, pushes, tags and writes the changelog (docs/specs/team-and-roles.md 1d, not built yet)
 - fix(engine): a project on an SSHFS or other network drive no longer holds every prompt back with "Access is denied (making the folder .git\llm_harness)": a folder that is already there counts as made, whatever the drive answers
 - feat(page): each session card shows its desk channels as rows, with the answers right there and a confirmation for Stop and every choice other than the default; one console per card, which a prompt borrows and gives back; a "waiting for you: show next" button
 - feat(page): the Projects page no longer lists approvals; its count leads to the session card that asks

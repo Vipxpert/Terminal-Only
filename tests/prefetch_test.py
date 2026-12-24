@@ -76,8 +76,13 @@ def main():
     check("@UNCLAIM takes a block without a name", "[PREFETCH] kid: 1 read(s)" in out and "MARKER-42" not in out, out)
     out = run(ws, "kid", "@LIST_DIR /")
     check("the next chat gets them beside its own reads", "=== PREFETCHED: 1 read(s)" in out and "MARKER-42" in out and "hello.txt" in out, out)
+    # Comment (decision): rust-direct afa9477 (PM-223, 2026-12-23): a line that is not read-only drops alone and is named, and the split goes on; it used to drop the whole block as [MALFORMED], so one slip cost every read the chat had chosen
     out = run(ws, "lead", "@SPLIT kid2 | more work | | " + brief, "@PREFETCH kid2", "@RUN echo no > bad.txt", "@END_PREFETCH")
-    check("a block that would change something is refused and never runs", "[MALFORMED]" in out and "[PREFETCH] kid2" not in out and not os.path.exists(os.path.join(ws, "bad.txt")), out)
+    check("a line that would change something is named, dropped alone and never runs; with no read left none is kept", "[PREFETCH LINE DROPPED]" in out and "'@RUN echo no > bad.txt' is not read-only" in out and "[SESSION CREATED] kid2" in out and "[PREFETCH] kid2" not in out and not os.path.exists(os.path.join(ws, "bad.txt")), out)
+    out = run(ws, "lead", "@SPLIT kid3 | other work | | " + brief, "@PREFETCH kid3", "@PROBE /hello.txt | Lines | 2-2", "@RUN echo no > bad3.txt", "@END_PREFETCH")
+    check("a good read beside the bad line is kept", "'@RUN echo no > bad3.txt' is not read-only" in out and "[PREFETCH] kid3: 1 read(s)" in out and not os.path.exists(os.path.join(ws, "bad3.txt")), out)
+    out = run(ws, "kid3", "@HANDSHAKE")
+    check("and the chat that claims it gets that read", "=== PREFETCHED: 1 read(s)" in out and "MARKER-42" in out and not os.path.exists(os.path.join(ws, "bad3.txt")), out)
     out = run(ws, "lead", "@PREFETCH nobody", "@LIST_DIR /", "@END_PREFETCH")
     check("a block for a session this script does not set up is said, not lost quietly", "[PREFETCH IGNORED] nobody" in out, out)
     if os.name != "nt":

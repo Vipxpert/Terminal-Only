@@ -28,6 +28,19 @@ def state_rule(root):
     return "write_file(%s)" % os.path.join(git, "llm_harness").replace("\\", "/") if os.path.isdir(git) else ""
 
 
+def state_rules(root):
+    """state_rule for the project as its drive letter names it and, on a mapped drive, as its network path names it. -> a list."""
+    # Comment (workaround): 2026-12-24: on a mapped SSHFS drive the rule for y:/proj/.git/llm_harness was there or just added, yet the sandbox refused the folder, and inside it the working folder showed as \\sshfs.k\...; the rules that let the CLI's workers run on the same drive all name the network path, so both names get a rule (not yet confirmed in the app)
+    roots = [root]
+    try:
+        real = os.path.realpath(root)
+    except OSError:
+        real = root
+    if real.replace("\\", "/").startswith("//") and real != root:
+        roots.append(real)
+    return [r for r in (state_rule(p) for p in roots) if r]
+
+
 def allow_in(path, keys, rule, remove, label):
     """Add rule to the allow list under keys in the JSON file path (with remove, take it out), keeping everything else and a backup; a file that cannot be read as JSON is left untouched. -> a line to print."""
     data, existed = {}, os.path.exists(path)

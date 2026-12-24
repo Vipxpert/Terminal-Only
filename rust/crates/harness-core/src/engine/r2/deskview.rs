@@ -1,4 +1,4 @@
-// /port-r2/rust/crates/harness-core/src/engine/r2/deskview.rs
+// /llm_harness/rust/crates/harness-core/src/engine/r2/deskview.rs
 // harness.py 10998-11256: the desk's view of a script: each hunk placed against the file as it is now with a line diff, code colouring, diff rows, the whole preview, paging, and showing one queued script for the user's key.
 
 use super::desk::*;
@@ -289,6 +289,9 @@ pub fn desk_handle(item: &Value, stdout_piped: bool) -> Option<String> {
     print(&format!("\n{}", paint(&"=".repeat(72), "36")));
     let host = vget(item, "host");
     print(&paint(&format!("SCRIPT {} from chat {}{}, sent {}", py_str(vget(item, "id")), py_str(vget(item, "session")), if truthy(host) { format!(" (host {})", py_str(host)) } else { String::new() }, if mins != 0 { format!("{mins} min ago") } else { "just now".to_string() }), "1;36"));
+    if let Some(w) = super::deskguard::desk_age_warning(item, t) {
+        print(&paint(&w, "1;31"));
+    }
     print(&paint("  red rows: what it replaces | green rows: what it writes | numbers: lines of the real file as it is now | purple: commands that run on this computer", "2"));
     let rows = if truthy(vget(item, "argv")) { desk_cmd_rows(item) } else { desk_preview(&script, &ws) };
     let shown = desk_page(&rows)?;

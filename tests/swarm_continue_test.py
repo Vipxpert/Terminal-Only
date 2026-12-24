@@ -1,5 +1,6 @@
 # /llm_harness/tests/swarm_continue_test.py
-"""Antigravity trial 2026-12-13: agy -p ends a run while the worker's harness script runs in the background, so an antigravity worker runs under the harness's --swarm-run loop, which resumes its conversation after each such run (the same script sent again is answered from its saved output) and stops when a run ends normally, the worker is no longer running, or after SWARM_CONTINUE_MAX continues; other hosts start directly."""
+"""An antigravity worker's loop (--swarm-run), run as the program against a fake agy: a run that ends with a harness script in the background, or before the worker reported, is continued with that script's output; it stops when the worker reported, is paused or was continued too often; and in stream-json mode one agy process gets the turns, resumed in a new one when it dies."""
+import glob
 import json
 import os
 import subprocess
@@ -7,10 +8,6 @@ import sys
 import tempfile
 
 HARNESS = os.path.abspath(sys.argv[1])
-os.environ["LLM_HARNESS_HOME"] = tempfile.mkdtemp(prefix="swarm-continue-home-")
-sys.path.insert(0, os.path.dirname(HARNESS))
-import harness as hh  # noqa: E402
-
 RESULTS = []
 
 
@@ -18,232 +15,161 @@ def check(name, ok, out=""):
     RESULTS.append(bool(ok))
     print(("PASS " if ok else "FAIL ") + name)
     if not ok and out:
-        print("    " + str(out)[-600:])
+        print("    " + str(out)[-1200:])
 
 
-ws = tempfile.mkdtemp(prefix="swarm-continue-ws-")
+def save(path, obj):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "w", encoding="utf-8") as f:
+        json.dump(obj, f)
+
+
+def write(path, text):
+    with open(path, "w", encoding="utf-8") as f:
+        f.write(text)
+    return path
+
+
+def read_lines(path):
+    if not os.path.exists(path):
+        return []
+    with open(path, encoding="utf-8") as f:
+        return f.read().splitlines()
+
+
+top = os.path.realpath(tempfile.mkdtemp(prefix="swarm-continue-"))
+ws, wt, home, bin_dir = (os.path.join(top, n) for n in ("ws", "wt", "home", "bin"))
+for d in (ws, wt, home, bin_dir):
+    os.makedirs(d)
 subprocess.run(["git", "init", "-q"], cwd=ws, check=True)
-start = os.getcwd()
-hh.enter_workspace(ws)
-os.makedirs(os.path.join(hh.SHARED_DIR, "swarm"), exist_ok=True)
+state = os.path.join(ws, ".git", "llm_harness")
+swarm = os.path.join(state, "swarm")
+os.makedirs(swarm)
 calls = os.path.join(ws, "calls.txt")
-fake = os.path.join(tempfile.mkdtemp(prefix="swarm-continue-bin-"), "fake_agy.py")
-with open(fake, "w", encoding="utf-8") as f:
-    f.write("import sys\nopen(sys.argv[1], 'a').write(repr(sys.argv[2:]) + '\\n')\n"
-            "n = len(open(sys.argv[1]).read().splitlines())\n"
-            "print('root agent idle; waiting for 1 background task(s) to finish' if n < 3 else 'Done: reported to the leader.')\n")
-agy_log = os.path.abspath(os.path.join(hh.SHARED_DIR, "swarm", "w1.agy.log"))
-with open(agy_log, "w", encoding="utf-8") as f:
-    f.write("I1213 session.go:221] Print mode: conversation=conv-123, sending message\n")
-log = os.path.abspath(os.path.join(hh.SHARED_DIR, "swarm", "w1.log"))
-wt = tempfile.mkdtemp(prefix="swarm-continue-wt-")
+agy_log = write(os.path.join(swarm, "w1.agy.log"), "I1213 session.go:221] Print mode: conversation=conv-123, sending message\n")
+log = os.path.join(swarm, "w1.log")
+ENV = {k: v for k, v in os.environ.items() if not k.startswith(("LLM_HARNESS_AGENT", "LLM_HARNESS_HOST", "LLM_HARNESS_SWARM", "CLAUDE_CODE", "CODEX", "OPENCODE"))}
+ENV["LLM_HARNESS_HOME"] = home
 
 
-def roster(state="running"):
-    hh.save_json(hh.swarm_path(), {"w1": {"leader": "lead", "state": state, "host": "antigravity", "worktree": wt, "log": log, "host_log": agy_log}})
+def fresh(*paths):
+    for p in paths:
+        if os.path.exists(p):
+            os.remove(p)
 
 
-def run_loop():
-    import io
-    from contextlib import redirect_stdout
-    old, buf = sys.argv, io.StringIO()
-    sys.argv = ["harness.py", "--workspace", ws, "--swarm-run", "w1"]
-    try:
-        with redirect_stdout(buf):
-            hh.swarm_run_cli()
-    finally:
-        sys.argv = old
-        os.chdir(ws)
-    return buf.getvalue()
+def git_dir(name):
+    """A stand-in for the worker's own git folder, where its harness runs are kept."""
+    d = os.path.join(top, name)
+    os.makedirs(os.path.join(d, "llm_harness", "runs"))
+    return d
 
 
-os.environ["LLM_HARNESS_SWARM_RESUME_CMD"] = '"%s" "%s" "%s" resume {session} {prompt}' % (sys.executable, fake, calls)
+def roster(state_word="running", **more):
+    save(os.path.join(state, "swarm.json"), {"w1": dict({"leader": "lead", "state": state_word, "host": "antigravity", "worktree": wt, "log": log, "host_log": agy_log}, **more)})
+
+
+def spec(cmd, **more):
+    save(os.path.join(swarm, "w1.run.json"), dict({"cmd": cmd, "cwd": wt, "log": log}, **more))
+
+
+def loop(*args, **env):
+    p = subprocess.run([sys.executable, HARNESS, "--workspace", ws, "--swarm-run", "w1"] + list(args), cwd=ws, env=dict(ENV, **env), stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=120)
+    return p.stdout.decode("utf-8", "replace")
+
+
+fake = os.path.join(bin_dir, "fake_agy.py")
+LOG_CALL = "import sys, json, os\nopen(sys.argv[1], 'a').write(repr(sys.argv[2:]) + '\\n')\nn = len(open(sys.argv[1]).read().splitlines())\n"
+RUN_FILE = "json.dump({'id': 'P-%%d' %% (80 + n), 'output': %s, 'payload': pay}, open(os.path.join(%r, 'llm_harness', 'runs', '%%06d_P-%%d.json' %% (80 + n, 80 + n)), 'w'))\n"
+FIRST = [sys.executable, fake, calls, "first"]
+RESUME = {"LLM_HARNESS_SWARM_RESUME_CMD": '"%s" "%s" "%s" resume {session} {prompt}' % (sys.executable, fake, calls)}
+
+write(fake, LOG_CALL + "print('root agent idle; waiting for 1 background task(s) to finish' if n < 3 else 'Done: reported to the leader.')\n")
 roster()
-hh.save_json(hh.swarm_run_path("w1"), {"cmd": [sys.executable, fake, calls, "first"], "cwd": wt, "log": log})
-notes = run_loop()
-lines = open(calls).read().splitlines()
-check("a run that ends with a harness script in the background is resumed until a run ends normally", len(lines) == 3, lines)
-check("the resume uses the conversation agy's log names", "'resume', 'conv-123'" in lines[1] if len(lines) > 1 else False, lines)
-check("and asks for the same script again, answered from its saved output", "word for word" in lines[1] and "@MESSAGE lead" in lines[1] if len(lines) > 1 else False, lines)
-check("each continue is noted (in the worker's log, which is the loop's output)", notes.count("[swarm-run] w1: its run ended with a harness script in the background") == 2, notes)
+spec(FIRST)
+notes = loop(**RESUME)
+lines = read_lines(calls)
+check("a run that ends with a harness script in the background is resumed until a run ends normally", len(lines) == 3, (lines, notes))
+check("the resume uses the conversation agy's log names", len(lines) > 1 and "'resume', 'conv-123'" in lines[1], lines)
+check("and asks for the same script again, answered from its saved output", len(lines) > 1 and "word for word" in lines[1] and "@MESSAGE lead" in lines[1], lines)
+check("each continue is noted", notes.count("[swarm-run] w1: its run ended with a harness script in the background") == 2, notes)
 
-os.remove(calls)
+fresh(calls)
 roster("paused")
-notes = run_loop()
-check("a worker that is no longer running is not continued, and the worker's log says why", len(open(calls).read().splitlines()) == 1 and "not continued: the worker is paused" in notes, notes)
+notes = loop(**RESUME)
+check("a worker that is no longer running is not continued, and the log says why", len(read_lines(calls)) == 1 and "not continued: the worker is paused" in notes, notes)
 
-os.remove(calls)
+fresh(calls)
 roster()
-hh.SWARM_CONTINUE_MAX = 1
-with open(fake, "w", encoding="utf-8") as f:
-    f.write("import sys\nopen(sys.argv[1], 'a').write('x\\n')\nprint('root agent idle; waiting for 2 background task(s) to finish')\n")
-notes = run_loop()
-check("it stops after SWARM_CONTINUE_MAX continues", len(open(calls).read().splitlines()) == 2 and "stopped after 1 automatic continues" in notes, notes)
+write(fake, "import sys\nopen(sys.argv[1], 'a').write('x\\n')\nprint('root agent idle; waiting for 2 background task(s) to finish')\n")
+notes = loop(**RESUME)
+check("it stops after 60 automatic continues", len(read_lines(calls)) == 61 and "stopped after 60 automatic continues" in notes, notes)
 
-os.remove(calls)
-hh.SWARM_CONTINUE_MAX = 60
-gd = tempfile.mkdtemp(prefix="swarm-continue-gd-")
-os.makedirs(os.path.join(gd, "llm_harness", "runs"))
-with open(fake, "w", encoding="utf-8") as f:
-    f.write("import sys, json, os\nopen(sys.argv[1], 'a').write(repr(sys.argv[2:]) + '\\n')\n"
-            "n = len(open(sys.argv[1]).read().splitlines())\n"
-            "if n == 1:\n"
-            "    json.dump({'id': 'P-77', 'output': '=== DIR LISTING ===\\n  README.md'}, open(os.path.join(%r, 'llm_harness', 'runs', '000077_P-77.json'), 'w'))\n"
-            "print('root agent idle; waiting for 1 background task(s) to finish' if n == 1 else 'Done.')\n" % gd)
-with open(os.path.join(gd, "llm_harness", "runs", "000070_P-70.json"), "w") as f:
-    json.dump({"id": "P-70", "output": "an older run"}, f)
-hh.save_json(hh.swarm_path(), {"w1": {"leader": "lead", "state": "running", "host": "antigravity", "worktree": wt, "log": log, "host_log": agy_log, "git_dir": gd}})
-run_loop()
-lines = open(calls).read().splitlines()
-check("the continue prompt carries the output of the script that finished in the background", len(lines) == 2 and "P-77" in lines[1] and "README.md" in lines[1] and "word for word" not in lines[1], lines)
+fresh(calls)
+gd = git_dir("gd")
+save(os.path.join(gd, "llm_harness", "runs", "000070_P-70.json"), {"id": "P-70", "output": "an older run"})
+write(fake, LOG_CALL + "pay = ''\nif n == 1:\n    " + RUN_FILE % (repr("=== DIR LISTING ===\n  README.md"), gd) + "print('root agent idle; waiting for 1 background task(s) to finish' if n == 1 else 'Done.')\n")
+roster(git_dir=gd)
+notes = loop(**RESUME)
+lines = read_lines(calls)
+check("the continue prompt carries the output of the script that finished in the background", len(lines) == 2 and "P-81" in lines[1] and "README.md" in lines[1] and "word for word" not in lines[1], (lines, notes))
 
-os.remove(calls)
-gd2 = tempfile.mkdtemp(prefix="swarm-continue-gd2-")
-os.makedirs(os.path.join(gd2, "llm_harness", "runs"))
-with open(fake, "w", encoding="utf-8") as f:
-    f.write("import sys, json, os\nopen(sys.argv[1], 'a').write(repr(sys.argv[2:]) + '\\n')\n"
-            "n = len(open(sys.argv[1]).read().splitlines())\n"
-            "pay = '@SESSION w1 | t\\n@HANDSHAKE' if n == 1 else '@MESSAGE lead | README title | wait none'\n"
-            "json.dump({'id': 'P-%%d' %% (80 + n), 'output': '=== CLAIMED: session w1', 'payload': pay}, open(os.path.join(%r, 'llm_harness', 'runs', '%%06d_P-%%d.json' %% (80 + n, 80 + n)), 'w'))\n" % gd2)
-hh.save_json(hh.swarm_path(), {"w1": {"leader": "lead", "state": "running", "host": "antigravity", "worktree": wt, "log": log, "host_log": agy_log, "git_dir": gd2}})
-notes = run_loop()
-lines = open(calls).read().splitlines()
-check("a run that ends silently after a harness script, before the worker reported, is continued with that script's output", len(lines) == 2 and "P-81" in lines[1] and "before you reported back" in lines[1], lines)
-check("and the loop stops once the worker has reported to its leader, saying so", "not continued: its run ended normally" in notes and "after it reported to lead" in notes, notes)
+fresh(calls)
+gd2 = git_dir("gd2")
+write(fake, LOG_CALL + "pay = '@SESSION w1 | t\\n@HANDSHAKE' if n == 1 else '@MESSAGE lead | README title | wait none'\n" + RUN_FILE % (repr("=== CLAIMED: session w1"), gd2))
+roster(git_dir=gd2)
+notes = loop(**RESUME)
+lines = read_lines(calls)
+check("a run that ends silently before the worker reported is continued with its script's output", len(lines) == 2 and "P-81" in lines[1] and "before you reported back" in lines[1], (lines, notes))
+check("and the loop stops once the worker has reported, saying so", "not continued: its run ended normally" in notes and "after it reported to lead" in notes, notes)
 
-import types  # noqa: E402
-flags, refuse = [], [True]
-
-
-class FakePopen:
-    def __init__(self, cmd, **kw):
-        flags.append(kw.get("creationflags"))
-        if refuse[0] and kw.get("creationflags", 0) & 0x01000000:
-            raise PermissionError(5, "Access is denied")
-        self.pid = 4242
-
-
-real_sub, real_os_name = hh.subprocess, hh.os.name
-hh.subprocess = types.SimpleNamespace(Popen=FakePopen, DEVNULL=-3, STDOUT=-2)
-hh.os.name = "nt"
-try:
-    blog = os.path.join(wt, "spawn.log")
-    pid, err = hh.swarm_spawn(["agy"], wt, {}, blog)
-    refuse[0] = False
-    pid2, err2 = hh.swarm_spawn(["agy"], wt, {}, blog)
-finally:
-    hh.subprocess, hh.os.name = real_sub, real_os_name
-text = open(blog, encoding="utf-8").read()
-check("on Windows a worker is started outside the opening command's job, and inside it when the job refuses", pid == 4242 and flags[:2] == [0x08000000 | 0x00000200 | 0x01000000, 0x08000000 | 0x00000200] and "refused a start outside it (" in text, (flags, text))
-check("and its log says which way it started", pid2 == 4242 and text.rstrip().endswith("started outside the job of the command that opened it"), text)
-
-ran = []
-roster("paused")
-hh.save_json(hh.swarm_run_path("w1"), {"cmd": ["agy", "-p", "x"], "cwd": wt, "log": log})
-stub = types.SimpleNamespace(**vars(real_sub))
-stub.run = lambda cmd, **kw: (ran.append(kw) or types.SimpleNamespace(returncode=0)) if cmd[0] == "agy" else real_sub.run(cmd, **kw)
-hh.subprocess = stub
-hh.os.name = "nt"
-try:
-    run_loop()
-finally:
-    hh.subprocess, hh.os.name = real_sub, real_os_name
-check("on Windows the loop starts agy on a console of its own, so agy ending its console's processes cannot end the loop", ran and ran[0].get("creationflags") == 0x08000000 | 0x00000200, ran)
-
-# the stream-json worker (swarm_stream_cli) against a fake agy that speaks its protocol
-gd3 = tempfile.mkdtemp(prefix="swarm-continue-gd3-")
-os.makedirs(os.path.join(gd3, "llm_harness", "runs"))
+# the stream-json worker against a fake agy that speaks its protocol
+gd3 = git_dir("gd3")
 argv_log = os.path.join(ws, "stream_argv.txt")
-fake_stream = os.path.join(os.path.dirname(fake), "fake_agy_stream.py")
-with open(fake_stream, "w", encoding="utf-8") as f:
-    f.write("import sys, json, os\n"
-            "calls, gd, die = sys.argv[1], sys.argv[2], os.environ.get('FAKE_DIE_FIRST') == '1'\n"
-            "open(%r, 'a').write(repr(sys.argv[3:]) + '\\n')\n"
-            "resumed = '--conversation' in sys.argv\n"
-            "for line in sys.stdin:\n"
-            "    msg = json.loads(line)['message']['content']\n"
-            "    open(calls, 'a').write(msg.replace('\\n', ' ') + '\\n')\n"
-            "    n = len(open(calls).read().splitlines())\n"
-            "    print(json.dumps({'event': 'init', 'conversation_id': 'conv-s'}), flush=True)\n"
-            "    if die and not resumed:\n"
-            "        sys.exit(3)\n"
-            "    pay = '@MESSAGE lead | done | wait none' if n >= 2 else '@HANDSHAKE'\n"
-            "    json.dump({'id': 'P-%%d' %% (90 + n), 'output': 'ok', 'payload': pay}, open(os.path.join(gd, 'llm_harness', 'runs', '%%06d_P-%%d.json' %% (90 + n, 90 + n)), 'w'))\n"
-            "    print(json.dumps({'event': 'step_update', 'step_update': {'step_type': 'tool', 'state': 'DONE', 'tool_name': 'run_command', 'tool_info': {'parameters': {'CommandLine': 'harness %%d' %% n}, 'output': 'out %%d' %% n}}}), flush=True)\n"
-            "    print(json.dumps({'event': 'result', 'result': {'status': 'SUCCESS', 'response': 'turn %%d' %% n}}), flush=True)\n" % argv_log)
 stream_calls = os.path.join(ws, "stream_calls.txt")
+fake_stream = write(os.path.join(bin_dir, "fake_agy_stream.py"), """import sys, json, os
+calls, gd, argv_log = sys.argv[1:4]
+open(argv_log, 'a').write(repr(sys.argv[4:]) + '\\n')
+resumed = '--conversation' in sys.argv
+for line in sys.stdin:
+    msg = json.loads(line)['message']['content']
+    open(calls, 'a').write(msg.replace('\\n', ' ') + '\\n')
+    n = len(open(calls).read().splitlines())
+    print(json.dumps({'event': 'init', 'conversation_id': 'conv-s'}), flush=True)
+    if os.environ.get('FAKE_DIE_FIRST') == '1' and not resumed:
+        sys.exit(3)
+    pay = '@MESSAGE lead | done | wait none' if n >= 2 else '@HANDSHAKE'
+    json.dump({'id': 'P-%d' % (90 + n), 'output': 'ok', 'payload': pay}, open(os.path.join(gd, 'llm_harness', 'runs', '%06d_P-%d.json' % (90 + n, 90 + n)), 'w'))
+    print(json.dumps({'event': 'step_update', 'step_update': {'step_type': 'tool', 'state': 'DONE', 'tool_name': 'run_command', 'tool_info': {'parameters': {'CommandLine': 'harness %d' % n}, 'output': 'out %d' % n}}}), flush=True)
+    print(json.dumps({'event': 'result', 'result': {'status': 'SUCCESS', 'response': 'turn %d' % n}}), flush=True)
+""")
 
 
-def stream_run(die):
-    for pth in (stream_calls, argv_log):
-        if os.path.exists(pth):
-            os.remove(pth)
-    for old in glob.glob(os.path.join(gd3, "llm_harness", "runs", "*.json")):
-        os.remove(old)
-    hh.save_json(hh.swarm_path(), {"w1": {"leader": "lead", "state": "running", "host": "antigravity", "worktree": wt, "log": log, "host_log": agy_log, "git_dir": gd3}})
-    hh.save_json(hh.swarm_run_path("w1"), {"cmd": [sys.executable, fake_stream, stream_calls, gd3, "--log-file", agy_log, "-p", "the task prompt"], "cwd": wt, "log": log, "stream": True})
-    os.environ["FAKE_DIE_FIRST"] = "1" if die else "0"
-    return run_loop()
+def stream(die):
+    fresh(stream_calls, argv_log, *glob.glob(os.path.join(gd3, "llm_harness", "runs", "*.json")))
+    roster(git_dir=gd3)
+    spec([sys.executable, fake_stream, stream_calls, gd3, argv_log, "--log-file", agy_log, "-p", "the task prompt"], stream=True)
+    return loop(FAKE_DIE_FIRST="1" if die else "0")
 
 
-import glob  # noqa: E402
-notes = stream_run(False)
-msgs = open(stream_calls).read().splitlines()
-argv = open(argv_log).read()
-check("a stream worker gets the leader's prompt as its first turn, on one agy process in stream-json mode", len(msgs) == 2 and msgs[0] == "the task prompt" and argv.count("\n") == 1 and "'--input-format', 'stream-json'" in argv and "'-p'" not in argv, (msgs, argv))
-check("a turn that ends before the worker reported gets another turn, and the loop ends once it reported", "not reported back to your leader lead" in msgs[1] and "done: it reported to lead" in notes, notes)
+notes = stream(False)
+msgs, argv = read_lines(stream_calls), read_lines(argv_log)
+check("a stream worker gets the leader's prompt as its first turn, on one agy process in stream-json mode", len(msgs) == 2 and msgs[0] == "the task prompt" and len(argv) == 1 and "'--input-format', 'stream-json'" in argv[0] and "'-p'" not in argv[0], (msgs, argv, notes))
+check("a turn that ends before the worker reported gets another, and the loop ends once it reported", len(msgs) > 1 and "not reported back to your leader lead" in msgs[1] and "done: it reported to lead" in notes, notes)
 check("each command the worker ran and each turn's end go to its log", "[agy] run_command DONE: harness 1 -> out 1" in notes and "[agy] turn 2 ended (SUCCESS)" in notes, notes)
-notes = stream_run(True)
-argv = open(argv_log).read().splitlines()
-check("when agy ends on its own before the worker reported, its conversation is resumed in a new process", len(argv) == 2 and "'--conversation', 'conv-s'" in argv[1] and "is resumed in a new process (restart 1)" in notes and "done: it reported to lead" in notes, (argv, notes))
-check("agy_stream_args takes -p and --conversation out of a swarm command line", hh.agy_stream_args(["agy", "--log-file", "f", "-p", "hi", "--conversation", "c1"]) == (["agy", "--log-file", "f"], "hi", "c1"))
+notes = stream(True)
+argv = read_lines(argv_log)
+check("when agy dies before the worker reported, its conversation is resumed in a new process", len(argv) == 2 and "'--conversation', 'conv-s'" in argv[1] and "is resumed in a new process (restart 1)" in notes and "done: it reported to lead" in notes, (argv, notes))
 
-# the desktop-shell start: the leader hands the loop to the shell and waits for the pid the loop records
-shell_calls = []
-
-
-def fake_shell(exe, args, cwd, show=1, env=None):
-    shell_calls.append((exe, list(args), show))
-    spec = hh.load_json(hh.swarm_run_path("w4"), {})
-    spec["pid"] = 777
-    hh.save_json(hh.swarm_run_path("w4"), spec)
-    return True
-
-
-real_shell, real_os_name = hh.desktop_shell_launch, hh.os.name
-hh.desktop_shell_launch = fake_shell
-hh.os.name = "nt"
-try:
-    pid, err = hh.swarm_spawn_host("w4", "antigravity", ["agy", "-p", "hi"], wt, {"LLM_HARNESS_SWARM_WORKER": "lead/w4", "PATH": "x"}, log)
-finally:
-    hh.desktop_shell_launch, hh.os.name = real_shell, real_os_name
-saved = hh.load_json(hh.swarm_run_path("w4"), {})
-check("on Windows an antigravity worker's loop starts hidden through the desktop shell, and the pid it records comes back", pid == 777 and err is None and shell_calls and shell_calls[0][2] == 0 and "--swarm-log" in shell_calls[0][1] and saved.get("env") == {"LLM_HARNESS_SWARM_WORKER": "lead/w4"}, (pid, err, shell_calls, saved))
-envlog = os.path.join(ws, "env_seen.txt")
-fake_env = os.path.join(os.path.dirname(fake), "fake_env.py")
-with open(fake_env, "w", encoding="utf-8") as f:
-    f.write("import os\nopen(%r, 'w').write(os.environ.get('LLM_HARNESS_SWARM_WORKER', '') + '|' + os.environ.get('LEADER_ONLY_X', 'gone'))\nprint('Done.')\n" % envlog)
-os.environ["LEADER_ONLY_X"] = "1"
+# a loop the desktop shell started (Windows) opens its own log and takes the worker's environment from the saved run
+env_seen, shell_log = os.path.join(ws, "env_seen.txt"), os.path.join(ws, "shell_loop.log")
+fake_env = write(os.path.join(bin_dir, "fake_env.py"), "import os\nopen(%r, 'w').write(os.environ.get('LLM_HARNESS_SWARM_WORKER', '') + '|' + os.environ.get('LEADER_ONLY_X', 'gone'))\nprint('Done.')\n" % env_seen)
 roster()
-shell_log = os.path.join(ws, "shell_loop.log")
-hh.save_json(hh.swarm_run_path("w1"), {"cmd": [sys.executable, fake_env], "cwd": wt, "log": shell_log, "env": {"LLM_HARNESS_SWARM_WORKER": "lead/w1"}, "drop": ["LEADER_ONLY_X"]})
-old_argv, old_out, old_err = sys.argv, sys.stdout, sys.stderr
-sys.argv = ["harness.py", "--workspace", ws, "--swarm-run", "w1", "--swarm-log", shell_log]
-try:
-    hh.swarm_run_cli()
-finally:
-    sys.stdout.flush()
-    sys.argv, sys.stdout, sys.stderr = old_argv, old_out, old_err
-    os.chdir(ws)
-text = open(shell_log, encoding="utf-8").read()
-check("a loop the desktop shell started writes its own log, records its pid, and takes the worker's environment", "started through the desktop shell" in text and hh.load_json(hh.swarm_run_path("w1"), {}).get("pid") == os.getpid() and open(envlog).read() == "lead/w1|gone", (text, open(envlog).read() if os.path.exists(envlog) else None))
+spec([sys.executable, fake_env], log=shell_log, env={"LLM_HARNESS_SWARM_WORKER": "lead/w1"}, drop=["LEADER_ONLY_X"])
+loop("--swarm-log", shell_log, LEADER_ONLY_X="1")
+with open(os.path.join(swarm, "w1.run.json"), encoding="utf-8") as f:
+    pid = json.load(f).get("pid")
+check("a loop the desktop shell started writes its own log, records its pid, and takes the worker's environment", "started through the desktop shell" in "\n".join(read_lines(shell_log)) and isinstance(pid, int) and pid > 0 and read_lines(env_seen) == ["lead/w1|gone"], (read_lines(shell_log), pid, read_lines(env_seen)))
 
-spawned = []
-hh.swarm_spawn = lambda cmd, cwd, env, log: (spawned.append((cmd, cwd)) or (99, None))
-hh.swarm_spawn_host("w2", "antigravity", ["agy", "-p", "hi"], wt, {}, log)
-check("an antigravity worker starts under the --swarm-run loop, its host command saved for it, in stream-json mode", spawned[-1][0][-2:] == ["--swarm-run", "w2"] and hh.load_json(hh.swarm_run_path("w2"), {}).get("cmd") == ["agy", "-p", "hi"] and hh.load_json(hh.swarm_run_path("w2"), {}).get("stream") is True, spawned)
-hh.swarm_spawn_host("w3", "codex", ["codex", "exec", "hi"], wt, {}, log)
-check("another host starts directly", spawned[-1][0] == ["codex", "exec", "hi"], spawned)
-os.chdir(start)
 print("swarm continue: %d/%d checks passed" % (sum(RESULTS), len(RESULTS)))
 sys.exit(0 if all(RESULTS) else 1)

@@ -24,7 +24,6 @@ pub enum Moved {
     Both,
 }
 
-/// Whether this folder is the installed harness itself (~/.llm_harness), which shares the project folder's name and must never move.
 /// Create a folder and its parents, like Python's os.makedirs(p, exist_ok=True): a folder that is already there is never an error.
 // Comment (workaround): PM-212 (2026-12-23): on an SSHFS drive on Windows, mkdir on a folder that already exists answers access denied, and std::fs::create_dir_all returned that error without looking whether the folder was there, so the owner's Antigravity prompts were held back; Python's makedirs(exist_ok=True) passes, so a folder that exists before or after the attempt counts as made
 pub fn make_dirs<P: AsRef<Path>>(p: P) -> std::io::Result<()> {
@@ -56,6 +55,7 @@ mod make_dirs_tests {
     }
 }
 
+/// Whether this folder is the installed harness itself (~/.llm_harness), which shares the project folder's name and must never move.
 pub fn is_install(dir: &Path) -> bool {
     ["bin/llm_harness.exe", "bin/llm_harness", "trust.json", "workflow_commands.txt", "harness.py"].iter().any(|f| dir.join(f).is_file())
 }

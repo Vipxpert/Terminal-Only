@@ -52,7 +52,9 @@ pub fn run_git(args: &[&str]) -> (i32, String, String) {
     let t0 = now();
     let mut argv = vec!["git"];
     argv.extend_from_slice(args);
+    let place = crate::engine::r1::footer_more::hang_place(format!("git {}", args.join(" ")));
     let (rc, out, err) = run_tool(&argv, None);
+    drop(place);
     let res = (rc.unwrap_or(127), out.trim_matches('\n').to_string(), if rc.is_some() { err.trim().to_string() } else { "git not found".to_string() });
     // Comment (workaround): swarm_smoke_w15 (2026-12-14): after the footer stopped repeating git reads, 12 calls still took 20-24 s inside agy's sandbox, about 1.7 s each on average, so a worker's log names which calls were slow
     if let Some(Value::Array(t)) = RUN_MARKS.lock().unwrap().get_mut("git_times") {
@@ -450,7 +452,8 @@ fn read_text_mode(p: &str) -> std::io::Result<String> {
 /// Set aside this checkout's own tokens.json when it is modified (or untracked) and the incoming commits change it too, because git would refuse the fast-forward: returns (local text, committed text) or None. The harness never commits the file alone, so it is dirty on every machine that has copied output.
 pub fn park_tokens(incoming: &[String]) -> Option<(String, String)> {
     let rel = format!("{}/tokens.json", gv(&WORKSPACE_NOTES_DIR));
-    if !incoming.contains(&rel) {
+    // Comment (constraint): git diff --name-only lists a renamed file under its new name alone, so a pull bringing the memory folder's rename did not count as touching this file and git aborted it (2026-12-23)
+    if !incoming.contains(&rel) && !crate::storage::MEMORY_DIRS.iter().any(|d| incoming.contains(&format!("{d}/tokens.json"))) {
         return None;
     }
     let status = run_git(&["status", "--porcelain", "--", &rel]).1;
@@ -475,7 +478,12 @@ pub fn park_tokens(incoming: &[String]) -> Option<(String, String)> {
 
 /// Put the set-aside counts back after the move: merged with the incoming file by the tokens merge rule (the committed text is the base), or unchanged when the move failed or the files cannot be merged. Returns what happened, for the report.
 pub fn unpark_tokens(parked: &(String, String), moved: bool) -> String {
-    let rel = format!("{}/tokens.json", gv(&WORKSPACE_NOTES_DIR));
+    let mut rel = format!("{}/tokens.json", gv(&WORKSPACE_NOTES_DIR));
+    if moved && !Path::new(&rel).exists() {
+        if let Some(there) = crate::storage::MEMORY_DIRS.iter().map(|d| format!("{d}/tokens.json")).find(|p| Path::new(p).exists()) {
+            rel = there;
+        }
+    }
     let (local, base) = parked;
     let (mut text, mut note) = (local.clone(), "kept as they were");
     if moved {

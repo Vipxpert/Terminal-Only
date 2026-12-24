@@ -291,19 +291,71 @@ pub fn create_session(reg: &mut Value, me: &str, kind: &str, arg: &str) {
     NEW_UNCLAIMED.lock().unwrap().push(json!(name));
     let with = if paths.is_empty() { String::new() } else { format!(" with {}", paths.iter().map(|p| format!("/{p}")).collect::<Vec<_>>().join(", ")) };
     println!("  [SESSION CREATED] {name} (UNCLAIMED): {aim}{with}. The user pastes this output into two chats, and each does only its own part:");
-    println!("  -> IF YOU ARE THE CHAT THAT SENT THE @SPLIT: go on with your own session and never send the script below");
-    println!("  -> IF YOU ARE A NEW CHAT reading this pasted output (no harness rules in your context yet): you take session {name}; send exactly the first script below and nothing else; it prints the syntax card, the workflow and rules and the brief, so you need no separate handshake");
-    println!("  --- FIRST SCRIPT FOR THE NEW CHAT (session {name}) ---");
     let state = load_json(Path::new(&g(&STATE_PATH)), json!({}));
-    let shell = machine_shell(vget(&state, "shell").as_str());
-    println!("{}", first_script(Some(&shell), &name, &aim, &abspath(".")));
-    println!("  --- END OF FIRST SCRIPT ---");
+    println!("{}", first_script_card(&name, &aim, "@SPLIT", &machine_shell(vget(&state, "shell").as_str()), &abspath(".")));
     // Comment (decision): a split only warns, since this chat goes on and can still send what is missing; a split with no files is a fresh task whose brief may be just the aim
     let gaps = if paths.is_empty() { vec![] } else { brief_gaps(&brief) };
     if !gaps.is_empty() {
         println!("  [BRIEF THIN] the brief names no {}; the new chat sees nothing else: send @MESSAGE {name} | Decisions: ... Left: ... | wait none", gaps.join(" and no "));
     }
     let _ = kind;
+}
+
+/// What the user pastes into a new chat that takes session name: which of the two chats does what, and the first script for this shell.
+pub fn first_script_card(name: &str, aim: &str, sent: &str, shell: &str, workspace: &str) -> String {
+    [
+        format!("  -> IF YOU ARE THE CHAT THAT SENT THE {sent}: go on with your own session and never send the script below"),
+        format!("  -> IF YOU ARE A NEW CHAT reading this pasted output (no harness rules in your context yet): you take session {name}; send exactly the first script below and nothing else; it prints the syntax card, the workflow and rules and the brief, so you need no separate handshake"),
+        format!("  --- FIRST SCRIPT FOR THE NEW CHAT (session {name}) ---"),
+        first_script(Some(shell), name, aim, workspace),
+        "  --- END OF FIRST SCRIPT ---".to_string(),
+    ]
+    .join("\n")
+}
+
+/// @HANDSHAKE <session>: the first script of a session no chat has claimed yet, printed again with the reads kept for it; a claimed session is refused, naming the chat that holds it.
+pub fn handshake_card(reg: &Value, name: &str, shell: &str, workspace: &str) -> String {
+    // Comment (decision): PM-223 (2026-12-23): a split's output scrolls away or is lost, and the only way back to its first script was a new split; the card is rebuilt from the record, so it needs nothing the split printed
+    let rec = vget(reg, name);
+    if !rec.is_object() {
+        return format!("\n  [HANDSHAKE REFUSED] no session named {name} in this workspace (@SESSIONS lists them); nothing was printed");
+    }
+    if !truthy(vget(rec, "unclaimed")) {
+        let (link, host, sid) = (vtext(vget(rec, "link")), vtext(vget(rec, "host")), vtext(vget(rec, "host_session_id")));
+        let by = if !link.is_empty() {
+            format!("the chat at {link}")
+        } else if !sid.is_empty() {
+            format!("{} session {sid}", if host.is_empty() { "agent" } else { &host })
+        } else {
+            format!("the chat that sent {}", vget_or(rec, "last_script", "?"))
+        };
+        return format!("\n  [HANDSHAKE REFUSED] {name} is claimed, held by {by}: its first script was spent when that chat took it, so it is not printed again; a new chat goes on with that work by @TAKEOVER {name}");
+    }
+    let aim = vtext(vget(rec, "aim"));
+    let kept = super::prefetch::read_only(vget(rec, "prefetch").as_array().into_iter().flatten().filter_map(Value::as_str));
+    let reads = if kept.is_empty() { "  (no reads are kept for it)".to_string() } else { format!("  [PREFETCH] {name}: {} read(s) kept for it run with this first script: {}", kept.len(), kept.join("; ")) };
+    format!("\n=== HANDSHAKE AGAIN: {name} (UNCLAIMED): {aim} ===\n  The user pastes this output into the new chat that takes {name}:\n{}\n{reads}", first_script_card(name, &aim, "@HANDSHAKE", shell, workspace))
+}
+
+#[cfg(test)]
+mod handshake_tests {
+    use super::*;
+
+    #[test]
+    fn an_unclaimed_sessions_first_script_prints_again_and_a_claimed_one_names_its_holder() {
+        let reg = json!({"w1": {"unclaimed": true, "aim": "fix it", "prefetch": ["@PROBE /a.rs | TOC", "@RUN rm x"]}, "w2": {"aim": "b", "host": "claude-code", "host_session_id": "abc"}, "w3": {"unclaimed": true, "aim": "c"}});
+        let card = handshake_card(&reg, "w1", "bare", "/p");
+        assert!(card.contains("@SESSION w1 | fix it") && card.contains("@WORKSPACE /p\n@HANDSHAKE\n") && card.contains("SENT THE @HANDSHAKE"), "{card}");
+        assert!(card.contains("1 read(s) kept for it run with this first script: @PROBE /a.rs | TOC") && !card.contains("@RUN rm x"), "{card}");
+        assert!(handshake_card(&reg, "w3", "bare", "/p").contains("no reads are kept"));
+        let held = handshake_card(&reg, "w2", "bare", "/p");
+        assert!(held.contains("[HANDSHAKE REFUSED] w2 is claimed, held by claude-code session abc") && !held.contains("FIRST SCRIPT"), "{held}");
+        assert!(handshake_card(&reg, "nope", "bare", "/p").contains("no session named nope"));
+        let named = crate::engine::r1::payload::parse_payload("@HANDSHAKE w1\n@HANDSHAKE w2");
+        let bare = crate::engine::r1::payload::parse_payload("@HANDSHAKE");
+        assert_eq!((named.get("handshake_of"), named.get("handshake")), (Some(&json!(["w1", "w2"])), None));
+        assert_eq!((bare.get("handshake_of"), bare.get("handshake")), (None, Some(&json!(true))));
+    }
 }
 
 /// What the harness itself can see at a handoff (@UNCLAIM, @SPLIT): the branch and commit, uncommitted files in the handed-over paths, the waits and the last check.

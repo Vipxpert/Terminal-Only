@@ -93,6 +93,7 @@ pub fn ask_line(prompt: &str) -> Option<String> {
         return Some(ans.trim().to_string());
     }
     let mut ans = String::new();
+    let _place = crate::engine::r1::footer_more::hang_place(crate::engine::r1::footer_more::question_place(prompt));
     match std::io::stdin().read_line(&mut ans) {
         Ok(0) | Err(_) => {
             println!("");

@@ -49,7 +49,11 @@ fn installed_beside(exe: &str) -> Option<(String, String)> {
     let dir = os_path_dirname(&bin);
     let (launcher, core) = (os_path_join(&[&dir, "harness.py"]), os_path_join(&[&dir, "harness_core.py"]));
     let is_file = |p: &str| std::path::Path::new(p).is_file();
-    is_file(&launcher).then(|| (launcher.clone(), if is_file(&core) { core } else { launcher }))
+    if is_file(&launcher) {
+        return Some((launcher.clone(), if is_file(&core) { core } else { launcher }));
+    }
+    // Comment (decision): an install without harness.py is told by the rules file beside bin; the launcher's name still stands for the install folder, and the program is its own code file
+    is_file(&os_path_join(&[&dir, "workflow_commands.txt"])).then(|| (launcher, exe.to_string()))
 }
 
 #[cfg(test)]
@@ -60,6 +64,8 @@ fn an_installed_engine_names_its_launcher() {
     let exe = d.join("bin").join("llm_harness_engine").to_string_lossy().into_owned();
     assert_eq!(installed_beside(&exe), None, "no launcher beside bin");
     let (launcher, core) = (d.join("harness.py"), d.join("harness_core.py"));
+    std::fs::write(d.join("workflow_commands.txt"), "").unwrap();
+    assert_eq!(installed_beside(&exe), Some((launcher.to_string_lossy().into_owned(), exe.clone())), "an install without harness.py is one by its rules file");
     std::fs::write(&launcher, "").unwrap();
     std::fs::write(&core, "").unwrap();
     assert_eq!(installed_beside(&exe), Some((launcher.to_string_lossy().into_owned(), core.to_string_lossy().into_owned())));
