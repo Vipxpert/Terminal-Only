@@ -413,6 +413,7 @@ pub fn restore_line(_anchor: &str) -> Result<(), String> {
     if !kb.is_empty() {
         parts.push(format!("knowledge read or added: {} (@KB <id>)", kb[..kb.len().min(12)].join(", ")));
     }
+    let held_all = held.clone();
     let earlier: Vec<String> = held.into_iter().filter(|i| !kb.contains(i)).collect();
     if !earlier.is_empty() {
         // Comment (decision): the owner (2026-12-08) wants knowledge back by relevance: an entry held from an earlier window returns only when a file of its technology was read or changed since the last full print; the rest is a count, and kb_touch names them again once a file of theirs is touched
@@ -428,7 +429,23 @@ pub fn restore_line(_anchor: &str) -> Result<(), String> {
             parts.push(format!("{rest} more entr{} held from earlier, for technologies no file touched since the last full print (named again when one is)", if rest == 1 { "y" } else { "ies" }));
         }
     }
-    if !parts.is_empty() {
+    // Comment (decision): PM-356 (owner, 2026-12-24): 'the purpose of a refresh is to give back the exact text that would get lost', so a refresh prints the layers reached and the knowledge entries in full instead of naming them
+    if crate::engine::r4::footer_body::refresh_now() {
+        let layers = crate::engine::r4::layer_print::reached_layers_text();
+        let lib = kb_library();
+        let mut ids: Vec<String> = kb.clone();
+        ids.extend(held_all.into_iter().filter(|i| !kb.contains(i)));
+        let entries: Vec<String> = ids.iter().filter_map(|id| lib.iter().find(|e| e["id"] == id.as_str())).map(|e| {
+            let fields: Vec<String> = e.as_object().map(|o| o.iter().filter(|(k, v)| !["tech", "id", "file", "detect", "cls"].contains(&k.as_str()) && v.is_string() && !vtext(v).is_empty()).map(|(k, v)| format!("{k}: {}", vtext(v))).collect()).unwrap_or_default();
+            format!("  KB {} ({}): {}", vtext(&e["id"]), vtext(&e["tech"]), fields.join(" | "))
+        }).collect();
+        if !parts.is_empty() || !layers.is_empty() || !entries.is_empty() {
+            println!("[L1-Restore] given back in full, since this is a refresh: the layered rules, cases and notes at the layer this session reached, and the knowledge it used{}", if tags.is_empty() { String::new() } else { format!(" | tags: {}", tags.iter().map(|k| format!("{k} = {}", vtext(&GLOSSARY[k]))).collect::<Vec<_>>().join("; ")) });
+            for l in layers.iter().chain(entries.iter()) {
+                println!("{l}");
+            }
+        }
+    } else if !parts.is_empty() {
         println!("[L1-Restore] what this session used before this full print, which a summary may have dropped: {} | reread only what the current work still needs; this list starts over now, so what is not reread drops off", parts.join(" | "));
     }
     Ok(())
