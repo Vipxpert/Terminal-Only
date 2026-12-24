@@ -1,4 +1,4 @@
-// /port-r1/rust/crates/harness-core/src/engine/r1/mod.rs
+// /llm_harness/rust/crates/harness-core/src/engine/r1/mod.rs
 //! harness.py lines 1-6633 (constants, IO helpers, payload parsing, edits, probes, ... up to hold_max_s), ported by worker port-r1.
 //!
 //! Module globals harness.py reassigns at run time (rule 4), first assigned in this range: MODE, HARNESS_DIR, SHARED_DIR,
@@ -33,6 +33,8 @@ pub mod execute;
 pub use execute::*;
 pub mod journal;
 pub use journal::*;
+pub mod lan;
+pub use lan::*;
 pub mod git;
 pub use git::*;
 pub mod git_accounts;

@@ -821,6 +821,7 @@ mod tests {
 
     #[test]
     fn sandbox_cache_includes_cargo_and_busy_guard_tracks_pid() {
+        let _serial = crate::engine::suite_ports::SERIAL.lock().unwrap_or_else(|e| e.into_inner());
         assert!(SANDBOX_CACHE_ENV.contains(&("CARGO_HOME", "/cache/cargo")));
         let name = format!("test-sb-{}", std::process::id());
         let path = sandbox_busy_path(&name);

@@ -4,6 +4,8 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- feat(lan,tests): implement `N059` LAN device address rediscovery (`r1/lan.rs`, wired into `r1/run.rs`) — diagnoses failed private-IPv4 SSH/network `@RUN` commands with optional disconnected project-drive hint, remembers device MACs machine-locally from the OS neighbour table on successful runs (never committed), suggests a moved DHCP address from the local neighbour table without scanning or auto-switching, and names the router DHCP reservation fix once; fix `r4b::card::tests::card_bits` (+200 chars from `@XREF`/`@REDO` card updates) and serialize `r3::sandbox::tests::sandbox_cache_includes_cargo_and_busy_guard_tracks_pid` (full `harness-core` suite 424/424 green).
+
 - feat(guard): add parked-branch file-overlap safeguard in `harness-core` (`r1/footer_more.rs`, `r2/guard.rs`, `r4b/mainrun.rs`) — refuses edits touching files modified on an unmerged parked remote branch (ignoring `.llm_harness/` and `.terminal-only/` memory files and leaving unrelated files editable), surfaces `INSIDE YOUR SCOPE:` in the `PARKED:` footer, and supports explicit user override via `--allow-parked <branch>` (`@DESK --allow-parked <branch>` in auto-shell).
 
 - fix(rules,kb): add triple-backtick fence safety (BT3 sentinel / 4-space indented Markdown) to `[L1-Script]` so it survives compaction without needing a manual `@KB` pull, and update `chatui-triple-backticks` in `knowledge/chat-interfaces.txt`

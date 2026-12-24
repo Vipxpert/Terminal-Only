@@ -468,6 +468,9 @@ pub fn run_command(cmd: &str, timeout: Option<u64>, shell: &str, explicit: bool)
     }
     print(&format!("  [exit {} | {:.1}s]", code.shown(), start.elapsed().as_secs_f64()));
     record_run(&cmd, match code { RunCode::Exit(c) => Some(c), RunCode::Timeout => None });
+    if let Some(lan_hint) = super::lan::handle_run_lan_hook(&cmd, code == RunCode::Exit(0), None) {
+        print(&lan_hint);
+    }
     if code != RunCode::Exit(0) {
         RUN_FAILED.store(true, Ordering::SeqCst);
         FAIL_KINDS.lock().unwrap().insert("code".into());
