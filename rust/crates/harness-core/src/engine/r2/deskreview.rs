@@ -542,18 +542,27 @@ pub fn desk_send_cmd(p: &mut Value, args: &str) -> bool {
     let ws = cwd();
     makedirs(&desk_dir());
     // Comment (order): verify/open the desk tab before queuing a fresh command item so an older-stamp tab cannot grab it during desk_open()'s restart wait
-    if !desk_open(&session, &ws).map(|v| truthy(&v)).unwrap_or(false) {
+    let opened = desk_open(&session, &ws).map(|v| truthy(&v)).unwrap_or(false);
+    let rec = load_json(Path::new(&desk_tab_path(&session)), json!({}));
+    if !opened && desk_tab_alive(if rec.is_object() { &rec } else { &Value::Null }) {
         print(&format!("  [REFUSED] @DESK {}: no desk tab could open: hand the user the ready command {} --workspace '{}' {}", args, harness_call(shell), ws, args));
         return false;
     }
     let existing = desk_queued_same(&session, &format!("@DESK {args}"));
-    let item = match existing {
+    let mut item = match existing {
         Some(i) => {
             print(&desk_same_note(&i));
             i
         }
         None => desk_cmd_item(&session, &ws, &json!(argv), args),
     };
+    if !opened && vget(&item, "unseen").as_bool() != Some(true) {
+        item["unseen"] = json!(true);
+        let _ = save_json(Path::new(&desk_item_path(&item)), &item);
+    }
+    if crate::engine::r2::deskguard::desk_waits_unseen(&item, &session, &ws, &format!("the harness command '{args}'")) {
+        return true;
+    }
     print(&format!("  [DESK] the harness command '{args}' went to the tab 'chat {session}' of this project's desk window; the user runs it there with y (or cancels with n) and answers its own questions at that console."));
     let wait = std::env::var("LLM_HARNESS_DESK_WAIT").ok().filter(|v| !v.is_empty()).and_then(|v| v.parse::<f64>().ok()).unwrap_or(900.0);
     match desk_wait(&item, wait, Some(&ws)) {

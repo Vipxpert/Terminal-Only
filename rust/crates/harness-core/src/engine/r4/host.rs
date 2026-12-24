@@ -364,6 +364,23 @@ fn _ensure_antigravity_desk(sess: Option<&str>) {
     }
 }
 
+/// Called by the native Antigravity PreInvocation hook (--hook-turn antigravity), which runs outside the terminal sandbox,
+/// to open the bound session's desk tab automatically on the host desktop.
+pub fn ensure_antigravity_desk_for(ws: &str, sess: &str) {
+    if sess.is_empty() || ws.is_empty() {
+        return;
+    }
+    if !enter_workspace(Some(ws)).is_empty() {
+        return;
+    }
+    if desk_available() && desk_follow_on(None) {
+        let rec = load_json(&desk_tab_path(sess), json!({}));
+        if !desk_tab_alive(&rec) {
+            quietly(|| { desk_open(sess, ws); });
+        }
+    }
+}
+
 /// Host-hook command: harness.py --workspace <folder> --new-turn [<event id>]. Starts a new prompt turn, so the next harness run in agent mode briefs the full standing rules once; the same event id twice counts once, so a retried hook never starts two turns.
 pub fn new_turn_cli() {
     let args: Vec<String> = crate::engine::r2::pyutil::sys_argv().into_iter().skip(1).collect();

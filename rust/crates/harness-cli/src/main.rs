@@ -535,6 +535,7 @@ fn main() -> ExitCode {
             return ExitCode::SUCCESS;
         }
         let cwd = cwd_path.display().to_string();
+        let mut bound_session: Option<String> = None;
         let computed_turn: String;
         let turn_out = match v["turnOutput"].as_str() {
             Some(s) if !s.is_empty() => s,
@@ -560,6 +561,11 @@ fn main() -> ExitCode {
                 if !host.is_object() {
                     *host = serde_json::json!({"turn": 0, "events": []});
                 }
+                bound_session = host["session"]
+                    .as_str()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(String::from);
                 let last_ev = host["events"]
                     .as_array()
                     .and_then(|a| a.last())
@@ -584,12 +590,7 @@ fn main() -> ExitCode {
                             arr.push(serde_json::json!(ev));
                         }
                     }
-                    let bound = host["session"]
-                        .as_str()
-                        .map(str::trim)
-                        .filter(|s| !s.is_empty())
-                        .unwrap_or("none yet")
-                        .to_string();
+                    let bound = bound_session.as_deref().unwrap_or("none yet");
                     if let Some(parent) = turn_path.parent() {
                         let _ = harness_core::storage::make_dirs(parent);
                     }
@@ -599,6 +600,11 @@ fn main() -> ExitCode {
                 &computed_turn
             }
         };
+        if agent == "antigravity" {
+            if let Some(sess) = bound_session.as_deref() {
+                harness_core::engine::r4::host::ensure_antigravity_desk_for(&cwd, sess);
+            }
+        }
         if let Some(resp) = harness_desk::hooks::evaluate_new_turn_hook(agent, &cwd, sid, turn_out) {
             println!("{resp}");
         }

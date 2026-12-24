@@ -295,7 +295,7 @@ pub fn desk_no_tab_cause(session: &str) -> String {
 }
 
 /// A request queued while no desk tab could show it: tell the chat plainly that it waits unseen and what the user opens once. -> True when the item is such a one.
-fn desk_waits_unseen(item: &Value, session: &str, ws: &str, what: &str) -> bool {
+pub fn desk_waits_unseen(item: &Value, session: &str, ws: &str, what: &str) -> bool {
     if vget(item, "unseen").as_bool() != Some(true) {
         return false;
     }

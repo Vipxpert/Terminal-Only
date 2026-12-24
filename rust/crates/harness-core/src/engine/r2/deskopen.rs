@@ -256,8 +256,8 @@ pub fn desk_open(session: &str, ws: &str) -> Option<Value> {
     if no_real_tabs() {
         return None;
     }
-    // Comment (decision): inside Antigravity's Windows sandbox, Explorer COM and wt fail and CREATE_BREAKAWAY_FROM_JOB is denied, so spawning a console here flashes and dies when harness.py exits (2026-12-16); the outside-sandbox PreInvocation hook (--new-turn) opens the desk tab instead
-    if env_is("LLM_HARNESS_AGENT", "antigravity") && !crate::engine::r2::pyutil::sys_argv().into_iter().skip(1).any(|a| a == "--new-turn") {
+    // Comment (decision): inside Antigravity's Windows sandbox, Explorer COM and wt fail and CREATE_BREAKAWAY_FROM_JOB is denied, so spawning a console here flashes and dies when harness.py exits (2026-12-16); the outside-sandbox PreInvocation hook (--new-turn / --hook-turn) opens the desk tab instead
+    if env_is("LLM_HARNESS_AGENT", "antigravity") && !crate::engine::r2::pyutil::sys_argv().into_iter().skip(1).any(|a| a == "--new-turn" || a == "--hook-turn") {
         return None;
     }
     // Comment (workaround): Python runs [sys.executable, harness.py, ...]; the Rust harness is its own executable
@@ -298,11 +298,13 @@ pub fn desk_send(p: &mut Value, raw_txt: &str) -> bool {
     name_session(p);
     let ws = cwd();
     // Comment (order): verify/open the desk tab BEFORE writing a fresh queue item; queuing first let an older-stamp tab grab and execute the script during desk_open()'s restart wait, after which desk_open() timed out and desk_send() returned false (emitting a false '[REFUSED] ... Nothing was run')
-    if !desk_open(&session, &ws).map(|v| truthy(&v)).unwrap_or(false) {
+    let opened = desk_open(&session, &ws).map(|v| truthy(&v)).unwrap_or(false);
+    let rec = load_json(Path::new(&desk_tab_path(&session)), json!({}));
+    if !opened && desk_tab_alive(if rec.is_object() { &rec } else { &Value::Null }) {
         return false;
     }
     let existing = desk_queued_same(&session, &desk_script(raw_txt, &ws, &session));
-    let item = match existing {
+    let mut item = match existing {
         Some(i) => {
             print(&desk_same_note(&i));
             i
@@ -317,6 +319,13 @@ pub fn desk_send(p: &mut Value, raw_txt: &str) -> bool {
             i
         }
     };
+    if !opened && vget(&item, "unseen").as_bool() != Some(true) {
+        item["unseen"] = json!(true);
+        let _ = save_json(Path::new(&desk_item_path(&item)), &item);
+    }
+    if crate::engine::r2::deskguard::desk_waits_unseen(&item, &session, &ws, "this script") {
+        return true;
+    }
     print(&format!("  [DESK] {}: this script went to the tab 'chat {}' of this project's desk window, which shows it in colour against the files as they are now and asks the user y to run it as them or n to cancel. Nothing ran here.", if truthy(vget(p, "desk")) { "you asked to see this script first (@DESK)" } else { "auto-shell applies file and git changes only as the user" }, session));
     // Comment (decision): owner 2026-12-22: 90s timed out before slow answers or Docker builds finished and dropped auto-wakeup; default to 900s (15 min), still overridable via LLM_HARNESS_DESK_WAIT
     let wait = std::env::var("LLM_HARNESS_DESK_WAIT").ok().filter(|v| !v.is_empty()).and_then(|v| v.parse::<f64>().ok()).unwrap_or(900.0);

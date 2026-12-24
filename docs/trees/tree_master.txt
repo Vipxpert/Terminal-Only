@@ -1856,6 +1856,7 @@
                             ├── host_rec() (L346-L348)
                             ├── pct_s() (L351-L353)
                             ├── _ensure_antigravity_desk() (L355-L365)
+                            ├── ensure_antigravity_desk_for() (L369-L382)
                             ├── new_turn_cli() (L368-L453)
                             ├── turn_end_cli() (L456-L480)
                             ├── current_session() (L482-L484)
