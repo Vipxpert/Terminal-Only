@@ -4,6 +4,8 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- feat(scope): add anchor-relative line offsets (`Anchor +N`, `Anchor -N`, `Anchor +N..+M`, `Anchor +N..<+M`) and cross-layer anchor-to-anchor ranges (`AnchorA .. AnchorB` inclusive, `AnchorA ..< AnchorB` exclusive, with optional endpoint offsets) in `r1/scope.rs::resolve_code_scope()`, automatically shared by `@SCOPE`, `@HUNK`, and `@PROBE | Scope`; update `README.md` with recent `main` features and the 7-crate workspace layout.
+
 - feat(guard): extend `r2/guard.rs` and `r1/footer_more.rs::main_drift_file_owners()` to block edits on non-`main` branches to files modified by newer commits on `main`/`origin/main` (or `master`/`origin/master`), safely skipping active merge/rebase/cherry-pick states, shared merge-driver files, `.llm_harness/`/`.terminal-only/` memory, and branch-only files, with explicit override via `--allow-parked <ref>`.
 
 - feat(lan,tests): implement `N059` LAN device address rediscovery (`r1/lan.rs`, wired into `r1/run.rs`) — diagnoses failed private-IPv4 SSH/network `@RUN` commands with optional disconnected project-drive hint, remembers device MACs machine-locally from the OS neighbour table on successful runs (never committed), suggests a moved DHCP address from the local neighbour table without scanning or auto-switching, and names the router DHCP reservation fix once; fix `r4b::card::tests::card_bits` (+200 chars from `@XREF`/`@REDO` card updates) and serialize `r3::sandbox::tests::sandbox_cache_includes_cargo_and_busy_guard_tracks_pid` (full `harness-core` suite 424/424 green).
