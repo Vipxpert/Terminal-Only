@@ -34,8 +34,36 @@ pub fn count_pair(spec: &str) -> (i64, i64) {
 
 static SIGNIN_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)terminal prompts disabled|could not read username|authentication failed|invalid username or password").unwrap());
 
-/// Fetch the upstream at most every LLM_HARNESS_FETCH seconds (default 60; 'off' never; a failure or being offline is silent) and say what it has that this checkout lacks: {"up", "ahead", "behind", "files"}, or None when there is no upstream or nothing is missing. Fetching only moves the remote-tracking refs; no file in the checkout changes.
+// Comment (decision): PM-265 (owner, 2026-12-24: 'Why does "I'm back" lead to an assumption of nothing change?'): a chat woke its workers in its first run after a night away, since the upstream was asked only for the footer, after every directive had acted; the run now asks before any directive, and the footer reads that answer instead of asking again
+static UPSTREAM_SEEN: Mutex<Option<Option<Value>>> = Mutex::new(None);
+
+/// upstream_status asked before any directive acts; the answer stands for the rest of the script until a pull or merge (upstream_forget).
+pub fn upstream_early() -> Option<Value> {
+    let v = upstream_fresh();
+    *UPSTREAM_SEEN.lock().unwrap_or_else(|e| e.into_inner()) = Some(v.clone());
+    v
+}
+
+/// Drop the answer upstream_early kept, after a pull or merge changed what this checkout has.
+pub fn upstream_forget() {
+    *UPSTREAM_SEEN.lock().unwrap_or_else(|e| e.into_inner()) = None;
+}
+
+/// The line under the Workspace line when this checkout lacks commits of its upstream.
+pub fn new_commits_line(st: &Value) -> String {
+    format!("  [NEW COMMITS] {} has {} commit(s) this folder lacks: work was done elsewhere; pull and read them before you plan or hand out work", st["up"].as_str().unwrap_or("the upstream"), st["behind"])
+}
+
+/// What upstream_early found in this script, or a fresh look when it did not run (or a pull or merge came since).
 pub fn upstream_status() -> Option<Value> {
+    if let Some(v) = UPSTREAM_SEEN.lock().unwrap_or_else(|e| e.into_inner()).clone() {
+        return v;
+    }
+    upstream_fresh()
+}
+
+/// Fetch the upstream at most every LLM_HARNESS_FETCH seconds (default 60; 'off' never; a failure or being offline is silent) and say what it has that this checkout lacks: {"up", "ahead", "behind", "files"}, or None when there is no upstream or nothing is missing. Fetching only moves the remote-tracking refs; no file in the checkout changes.
+fn upstream_fresh() -> Option<Value> {
     if gv(&MODE) != "git" {
         return None;
     }
@@ -74,6 +102,63 @@ pub fn upstream_status() -> Option<Value> {
     }
     let files: Vec<String> = py_splitlines(&run_git(&["diff", "--name-only", &format!("HEAD...{}", reference)]).1).into_iter().map(|s| s.to_string()).collect();
     Some(json!({"up": up, "ahead": ahead, "behind": behind, "files": files, "checkpoint": cp}))
+}
+
+#[cfg(test)]
+mod early_tests {
+    use super::*;
+    use std::process::Command;
+
+    fn git(dir: &std::path::Path, args: &[&str]) {
+        let out = Command::new("git").current_dir(dir).args(["-c", "user.name=t", "-c", "user.email=t@x", "-c", "init.defaultBranch=main"]).args(args).output().unwrap();
+        assert!(out.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&out.stderr));
+    }
+
+    struct Back(std::path::PathBuf, String, String);
+    impl Drop for Back {
+        fn drop(&mut self) {
+            let _ = std::env::set_current_dir(&self.0);
+            *MODE.write().unwrap() = self.1.clone();
+            *SHARED_DIR.write().unwrap() = self.2.clone();
+            upstream_forget();
+        }
+    }
+
+    #[test]
+    fn commits_made_elsewhere_show_before_any_directive_and_a_pull_clears_them() {
+        let _s = crate::engine::suite_ports::SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+        let root = std::env::temp_dir().join(format!("early_up_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("shared")).unwrap();
+        let (a, b) = (root.join("a"), root.join("b"));
+        git(&root, &["init", "-q", "--bare", "r.git"]);
+        git(&root, &["clone", "-q", "r.git", "a"]);
+        std::fs::write(a.join("f.txt"), "1\n").unwrap();
+        git(&a, &["add", "f.txt"]);
+        git(&a, &["commit", "-qm", "one"]);
+        git(&a, &["push", "-q", "origin", "HEAD:main"]);
+        git(&a, &["branch", "-q", "--set-upstream-to=origin/main"]);
+        git(&root, &["clone", "-q", "r.git", "b"]);
+        std::fs::write(b.join("f.txt"), "2\n").unwrap();
+        git(&b, &["commit", "-qam", "two"]);
+        git(&b, &["push", "-q", "origin", "HEAD:main"]);
+        let back = Back(std::env::current_dir().unwrap(), gv(&MODE), gv(&SHARED_DIR));
+        *MODE.write().unwrap() = "git".into();
+        *SHARED_DIR.write().unwrap() = root.join("shared").to_string_lossy().into_owned();
+        std::env::set_current_dir(&a).unwrap();
+        let st = upstream_early().expect("the commit made in the other clone is seen");
+        assert_eq!(st["behind"], json!(1));
+        assert!(new_commits_line(&st).starts_with("  [NEW COMMITS] origin/main has 1 commit(s) this folder lacks: work was done elsewhere"), "{}", new_commits_line(&st));
+        assert_eq!(upstream_status(), Some(st.clone()), "the footer asks no second time");
+        git(&a, &["pull", "-q", "--ff-only"]);
+        upstream_forget();
+        assert_eq!(upstream_early(), None, "nothing is lacking once pulled");
+        git(&a, &["remote", "set-url", "origin", root.join("gone.git").to_str().unwrap()]);
+        let _ = std::fs::remove_file(root.join("shared").join("fetch.json"));
+        assert_eq!(upstream_early(), None, "an unreachable remote changes nothing and says nothing");
+        drop(back);
+        let _ = std::fs::remove_dir_all(&root);
+    }
 }
 
 /// On the project's trust checkpoint branch, which never has an upstream of its own: (the checkpoint, its base branch's upstream such as origin/main); (None, None) elsewhere or when the base has no upstream.
