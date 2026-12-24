@@ -144,11 +144,42 @@ pub fn _foot_delegated(_why: &str) -> Value {
             format!("{}{} has {} ({})", to, chat_link(&to), ps.join(", "), vstr(vget(d, "task")))
         })
         .collect();
-    if !crate::engine::r3::glossary::line_due("delegated", &items.join("; ")) {
-        let to: Vec<String> = vget(&foot_mine(), "delegated").as_array().cloned().unwrap_or_default().iter().map(|d| vstr(vget(d, "to"))).collect();
-        return json!(format!("DELEGATED: files are still with {} (unchanged, in full earlier)", to.join(", ")));
+    let to: Vec<String> = vget(&foot_mine(), "delegated").as_array().cloned().unwrap_or_default().iter().map(|d| vstr(vget(d, "to"))).collect();
+    json!(delegated_line(&items, &to, show_full("delegated", &items.join("; "))))
+}
+
+// Comment (decision): owner 2026-12-24 (PM-365): a refresh gives back the exact text a compaction would lose, so on @L1_REFRESH and the first run after a host compaction every line that would say 'in full earlier' prints whole
+/// True on a refresh run; a stand-in reading @L1_REFRESH until rust-direct's r4 refresh_now (which adds the first run after a host compaction) replaces its body.
+pub fn refresh_now() -> bool {
+    *crate::engine::r3::glossary::L1_REFRESH.lock().unwrap()
+}
+
+/// Whether a repeating line prints whole: always on a refresh, else once per rules window (line_due).
+pub fn show_full(rid: &str, text: &str) -> bool {
+    full_after(refresh_now(), || crate::engine::r3::glossary::line_due(rid, text))
+}
+
+/// A refresh decides alone, and the once-per-window check is not consulted (nor marked shown) then.
+pub fn full_after(refresh: bool, due: impl FnOnce() -> bool) -> bool {
+    refresh || due()
+}
+
+/// The DELEGATED line: every hand-out with its files and task when `full`, else who still has files.
+pub fn delegated_line(items: &[String], to: &[String], full: bool) -> String {
+    if full {
+        format!("DELEGATED (handed to other chats; each hands the files back with @RETURN, then claim them again to continue): {}", items.join("; "))
+    } else {
+        format!("DELEGATED: files are still with {} (unchanged, in full earlier)", to.join(", "))
     }
-    json!(format!("DELEGATED (handed to other chats; each hands the files back with @RETURN, then claim them again to continue): {}", items.join("; ")))
+}
+
+/// The CONTRACTS lines: the header and each contract's text when `full`, else their ids.
+pub fn contracts_lines(out: Vec<Value>, ids: &[&str], full: bool) -> Value {
+    if full {
+        Value::Array(out)
+    } else {
+        json!(format!("CONTRACTS: {} still bind your work on their files (unchanged, in full earlier; @CONTRACTS prints them)", ids.join(", ")))
+    }
 }
 
 pub fn _foot_advisor(_why: &str) -> Value {
@@ -186,9 +217,33 @@ pub fn _foot_contracts(_why: &str) -> Value {
     for (k, c) in &all {
         out.push(json!(format!("  {}", contract_line(k, c, &reg))));
     }
-    if !crate::engine::r3::glossary::line_due("contracts", &json!(out).to_string()) {
-        let ids: Vec<&str> = all.iter().map(|(k, _)| k.as_str()).collect();
-        return json!(format!("CONTRACTS: {} still bind your work on their files (unchanged, in full earlier; @CONTRACTS prints them)", ids.join(", ")));
+    let ids: Vec<&str> = all.iter().map(|(k, _)| k.as_str()).collect();
+    let full = show_full("contracts", &json!(out).to_string());
+    contracts_lines(out, &ids, full)
+}
+
+#[cfg(test)]
+mod refresh_tests {
+    use super::*;
+
+    #[test]
+    fn a_refresh_prints_each_short_line_whole() {
+        let mut asked = false;
+        assert!(full_after(true, || { asked = true; false }));
+        assert!(!asked, "a refresh never marks the line shown");
+        assert!(!full_after(false, || false) && full_after(false, || true));
+        let paths = vec!["src/a.rs".to_string(), "src/b.rs".to_string()];
+        assert_eq!(crate::engine::r2::contracts::scope_text("aim", &paths, true, false), "aim (src/a.rs, src/b.rs)");
+        assert_eq!(crate::engine::r2::contracts::scope_text("aim", &paths, true, true), "aim (2 paths, listed in full earlier in this rules window)");
+        let items = vec!["w1 has /a.rs (fix it)".to_string()];
+        assert!(delegated_line(&items, &["w1".into()], true).ends_with(": w1 has /a.rs (fix it)"));
+        assert_eq!(delegated_line(&items, &["w1".into()], false), "DELEGATED: files are still with w1 (unchanged, in full earlier)");
+        let out = vec![json!("CONTRACTS (header)"), json!("  CONTRACT C001 ...: keep it")];
+        assert_eq!(contracts_lines(out.clone(), &["C001"], true), Value::Array(out.clone()));
+        assert!(contracts_lines(out, &["C001"], false).as_str().unwrap().starts_with("CONTRACTS: C001 still bind"));
+        let long = "x".repeat(200);
+        assert_eq!(crate::engine::r2::events::message_text("M-1", &long, true), long);
+        assert!(crate::engine::r2::events::message_text("M-1", &long, false).ends_with("(in full earlier; still waits for its @MSG_ACK or answer)"));
+        assert_eq!(crate::engine::r2::events::message_text("M-1", "short", false), "short");
     }
-    Value::Array(out)
 }
