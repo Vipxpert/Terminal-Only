@@ -733,13 +733,16 @@ pub fn parse_payload(txt: &str) -> Map<String, Value> {
                     j += 1;
                 }
                 let closed = j < n && lines[j].trim_end() == "@END_GIT_COMMIT";
-                let paths: Vec<String> = lines[i + 1..j].iter().filter(|x| !x.trim().is_empty() && !x.starts_with('#')).map(|x| x.trim().to_string()).collect();
+                let listed: Vec<String> = lines[i + 1..j].iter().filter(|x| !x.trim().is_empty() && !x.starts_with('#')).map(|x| x.trim().to_string()).collect();
+                // Comment (decision): PM-496: 'Release-Note:', 'Docs-Impact:' and 'Serves:' lines are trailers, not paths; setting "trailers" (even empty) is what turns on the release check and the Serves tracking in githolder::commit_op_message
+                let (paths, trailers) = crate::engine::r2::githolder::split_commit_lines(&listed);
+                let trailers: Vec<Value> = trailers.into_iter().map(|(k, v)| json!([k, v])).collect();
                 if !closed {
                     warn(&mut p, format!("@GIT_COMMIT at payload line {} had no @END_GIT_COMMIT; its path list was closed at the {} -> end every path list with @END_GIT_COMMIT", i + 1, if j < n { "next directive" } else { "end of the script" }));
                 }
                 if !paths.is_empty() {
                     let (after_run, after_edit) = (truthy(&p["runs"]), truthy(&p["ops"]));
-                    push(&mut p, "git", json!({"kind": "commit", "msg": arg, "paths": paths, "after_run": after_run, "after_edit": after_edit}));
+                    push(&mut p, "git", json!({"kind": "commit", "msg": arg, "paths": paths, "trailers": trailers, "after_run": after_run, "after_edit": after_edit}));
                 } else {
                     warn(&mut p, format!("@GIT_COMMIT at payload line {} lists no paths; ignored", i + 1));
                 }
@@ -889,6 +892,17 @@ mod tests {
     }
 
     #[test]
+    fn a_commit_blocks_trailers_are_not_paths() {
+        let p = parse_payload("@SESSION s | t\n@GIT_COMMIT fix(x): y\n/a.rs\nRelease-Note: x works again\nserves: N058\n/b.rs\n@END_GIT_COMMIT\n@GIT_COMMIT test: z\n/c.rs\n@END_GIT_COMMIT\n");
+        let g = p["git"].as_array().unwrap();
+        assert_eq!(g[0]["paths"], json!(["/a.rs", "/b.rs"]));
+        assert_eq!(g[0]["trailers"], json!([["Release-Note", "x works again"], ["Serves", "N058"]]));
+        assert_eq!(g[1]["trailers"], json!([]), "no trailers is an empty list, so the release check still runs");
+        let only = parse_payload("@GIT_COMMIT fix: q\nRelease-Note: q\n@END_GIT_COMMIT\n");
+        assert!(only["git"].as_array().map_or(true, |a| a.is_empty()) && only["warnings"].to_string().contains("lists no paths"), "a block of trailers alone names no file: {only:?}");
+    }
+
+    #[test]
     fn parse_confirm_block_preserves_nested_directives_and_warns_when_invalid() {
         let txt = [
             "@SCRIPT [CRG: test confirm]",
@@ -934,6 +948,12 @@ mod tests {
         if let Some(m) = got.as_object_mut() {
             m.remove("git_compare");
             m.remove("git_conflicts");
+            // Comment (decision): a commit op's "trailers" exist in Rust only (PM-496); each is a list, then dropped for the comparison
+            for op in m.get_mut("git").and_then(Value::as_array_mut).into_iter().flatten() {
+                if let Some(o) = op.as_object_mut().filter(|o| o.get("kind") == Some(&json!("commit"))) {
+                    assert!(o.remove("trailers").is_some_and(|t| t.is_array()));
+                }
+            }
             if let Some(Value::Array(ws)) = m.get_mut("warnings") {
                 for w in ws.iter_mut() {
                     if let Value::String(s) = w {
