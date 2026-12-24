@@ -509,6 +509,13 @@ pub fn drop_desk_approvals(leader: &str, id: &str) -> usize {
     n
 }
 
+/// Put proposal `id` in its leader's desk tab for the user's y, with its members laid out, in place of any older request for it. -> the queued item.
+// Comment (decision): owner 2026-12-23 (N046): a proposal stood open a day, seen only by opening the page, because the desk tab got it only when the leader also sent '@TEAM approve'; one action, confirmed once, in one place, so propose queues it itself, and an answer on the page or a withdraw clears it (drop_desk_approvals)
+pub fn queue_proposal_for_desk(leader: &str, id: &str, ws: &str) -> Value {
+    drop_desk_approvals(leader, id);
+    super::desk::desk_queue(leader, &with_team_layout(&format!("@TEAM approve {id}\n")), ws)
+}
+
 /// Mark `me`'s open proposal `id` withdrawn.
 fn withdraw_in(rec: &mut Value, me: &str, id: &str) -> Result<(), String> {
     let Some(p) = rec.get_mut("proposals").and_then(|o| o.get_mut(id)) else {
@@ -762,7 +769,13 @@ pub fn team_directive(p: &Value) -> Result<(), String> {
                     o.insert(id.clone(), prop);
                 }
                 save_team_record(&rec)?;
-                println!("  [TEAM SAVED] proposal '{id}': the web page shows it on the session tree, where the user can edit, approve or reject it; without the page, send '@TEAM approve {id}' alone in a script, which shows its members in the desk tab for the user's y. Open no worker before the approval");
+                let ws = std::env::current_dir().map(|d| d.to_string_lossy().into_owned()).unwrap_or_default();
+                if super::stubs::agent_mode() && super::desk::desk_available() && super::deskopen::desk_open(&me, &ws).map_or(false, |v| truthy(&v)) {
+                    queue_proposal_for_desk(&me, &id, &ws);
+                    println!("  [TEAM SAVED] proposal '{id}' waits for the user's y in the desk tab 'chat {me}' and on the web page's session tree; an answer in one place clears the other. Send no '@TEAM approve' for it, and open no worker before the approval: it reaches you in a later footer");
+                } else {
+                    println!("  [TEAM SAVED] proposal '{id}': the web page shows it on the session tree, where the user can edit, approve or reject it; without the page, send '@TEAM approve {id}' alone in a script, which shows its members in the desk tab for the user's y. Open no worker before the approval");
+                }
             }
             TeamCmd::Drop { id, member } => {
                 let _lock = crate::engine::state_lock("team_drop")?;
@@ -954,6 +967,42 @@ mod tests {
         assert_eq!(dropped, 1, "the leader's one waiting approval of team-3 is cancelled, though it was queued from another checkout");
         assert_eq!(seen, (true, false, false, false), "only that request is answered: another proposal's, a plain script and another chat's stay waiting");
         assert_eq!(again, 0, "an answered request is not cancelled twice");
+    }
+
+    #[test]
+    fn a_proposal_waits_in_its_leaders_desk_tab_once_and_an_answer_elsewhere_clears_it() {
+        use crate::engine::r1::consts::{gset, gv, SHARED_DIR};
+        use crate::engine::r2::desk::desk_pending;
+        let _g = crate::engine::suite_ports::SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+        let root = std::env::temp_dir().join(format!("harness-team-desk-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("common").join("llm_harness")).unwrap();
+        let (prev_sd, prev_net, prev_home) = (gv(&SHARED_DIR), std::env::var("LLM_HARNESS_DESK_NETWORK").ok(), std::env::var("LLM_HARNESS_HOME").ok());
+        gset(&SHARED_DIR, &root.join("common").join("llm_harness").to_string_lossy());
+        unsafe {
+            std::env::set_var("LLM_HARNESS_DESK_NETWORK", "0");
+            std::env::set_var("LLM_HARNESS_HOME", root.join("home"));
+        }
+        let member = parse_member_line("new docs-dev | developer | claude-code | write the docs | docs/ | prefetch: none, new files").unwrap();
+        let saved = save_team_record(&json!({"proposals": {"team-5": {"id": "team-5", "leader": "lead", "status": "proposed", "members": [member]}}}));
+        let ws = root.join("leader-checkout").to_string_lossy().into_owned();
+        queue_proposal_for_desk("lead", "team-5", &ws);
+        let first: Vec<String> = desk_pending("lead").iter().map(|i| vtext(vget(i, "script"))).collect();
+        queue_proposal_for_desk("lead", "team-5", &ws);
+        let again = desk_pending("lead").len();
+        let dropped = drop_desk_approvals("lead", "team-5");
+        let after = desk_pending("lead").len();
+        gset(&SHARED_DIR, &prev_sd);
+        unsafe {
+            match prev_net { Some(v) => std::env::set_var("LLM_HARNESS_DESK_NETWORK", v), None => std::env::remove_var("LLM_HARNESS_DESK_NETWORK") }
+            match prev_home { Some(v) => std::env::set_var("LLM_HARNESS_HOME", v), None => std::env::remove_var("LLM_HARNESS_HOME") }
+        }
+        let _ = std::fs::remove_dir_all(&root);
+        assert!(saved.is_ok(), "{saved:?}");
+        assert_eq!(first.len(), 1, "the proposal waits in the leader's desk tab with no '@TEAM approve' script sent");
+        assert!(first[0].contains("@TEAM approve team-5") && first[0].contains("docs-dev") && first[0].contains("@SESSION lead"), "with its members, as the leader's: {}", first[0]);
+        assert_eq!(again, 1, "proposed again, it replaces its older request rather than waiting twice");
+        assert_eq!((dropped, after), (1, 0), "an answer on the page (team-done) or a withdraw clears it from the desk tab");
     }
 
     #[test]
