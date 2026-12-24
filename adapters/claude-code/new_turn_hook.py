@@ -71,9 +71,8 @@ def main():
         rule = "write_file(%s)" % os.path.join(os.path.expanduser("~"), ".llm_harness").replace("\\", "/")
         # Comment (decision): owner 2026-12-16: in a git project the harness keeps its state in .git/llm_harness, which Antigravity's sandbox refused to write, so the first call failed; this hook runs outside the sandbox, so it puts that folder's rule in the app's shared permissions before the chat's call
         try:
-            from install_antigravity_hooks import shared_allow, state_rule
-            srule = state_rule(root)
-            if srule:
+            from install_antigravity_hooks import shared_allow, state_rules
+            for srule in state_rules(root):
                 shared_allow(os.path.join(os.path.expanduser("~"), ".gemini", "config", "config.json"), srule)
                 rule += " and %s" % srule
         except Exception:

@@ -267,14 +267,63 @@ pub fn desk_needs_console(cmd: &str) -> bool {
     DESK_CONSOLE_PROGRAMS.contains(&splitext_root(base).to_lowercase().as_str())
 }
 
-/// Queue a script for the chat's desk tab, or find the same one already waiting, and make sure the tab is open. -> the item, or None when no tab could open.
+#[cfg(test)]
+thread_local! {
+    /// Tests: no desk tab is open and none can open, as inside Antigravity's sandbox with no tab open outside it.
+    pub static TEST_NO_TAB: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+fn desk_tab_opens(session: &str, ws: &str) -> bool {
+    #[cfg(test)]
+    if TEST_NO_TAB.with(|c| c.get()) {
+        return false;
+    }
+    desk_open(session, ws).map(|v| truthy(&v)).unwrap_or(false)
+}
+
+/// Why no desk tab could open for this chat, from the causes the harness can tell apart, with the desk folder, which shows a project seen under two different paths.
+pub fn desk_no_tab_cause(session: &str) -> String {
+    let sandboxed = std::env::var("LLM_HARNESS_AGENT").map(|v| v == "antigravity").unwrap_or(false) && !sys_argv().into_iter().skip(1).any(|a| a == "--new-turn");
+    let why = if sandboxed {
+        "this chat runs inside Antigravity's sandbox, which starts no window, and no desk tab of this chat is open outside it".to_string()
+    } else if super::deskalert::no_real_tabs() {
+        "LLM_HARNESS_NO_REAL_TABS is set, so no window opens".to_string()
+    } else {
+        format!("the desk window did not start (its log: {})", join(&[&desk_dir(), &format!("_tab_{}.log", desk_name(session))]))
+    };
+    format!("{why}; desk folder {}", desk_dir())
+}
+
+/// A request queued while no desk tab could show it: tell the chat plainly that it waits unseen and what the user opens once. -> True when the item is such a one.
+fn desk_waits_unseen(item: &Value, session: &str, ws: &str, what: &str) -> bool {
+    if vget(item, "unseen").as_bool() != Some(true) {
+        return false;
+    }
+    let shell = if cfg!(windows) { "powershell" } else { "sh" };
+    print(&format!("  [DESK] NOT SEEN YET: {what} waits in this project's desk queue, but no desk tab is open to show it ({}). Nothing ran and nobody has seen it. The user opens the desk once, in a terminal outside any sandbox: {} --workspace '{}' --desk {} ; it shows there for y or n, and its output (or the cancel) reaches you in a later harness run's footer.", desk_no_tab_cause(session), harness_call(shell), ws, session));
+    print("  -> for the AI: tell the user in plain words that it waits unseen, and give them that one command to open the desk; never call it sent, never send it again and never hand them a script for it (@DESK --take-back takes it back).");
+    true
+}
+
+/// The warning a request queued while no tab could show it carries once it has waited 5 minutes or more, or None.
+// Comment (decision): 2026-12-24: such a request can come up long after its chat went on, so the tab says so before the key
+pub fn desk_age_warning(item: &Value, t: f64) -> Option<String> {
+    let at = vget(item, "at");
+    let mins = (f64::max(0.0, t - if truthy(at) { py_float(at) } else { t }) / 60.0).floor() as i64;
+    (vget(item, "unseen").as_bool() == Some(true) && mins >= 5).then(|| format!("  it waited {mins} min with no desk tab open to show it, and its chat has gone on since: check that it still fits before y"))
+}
+
+/// Queue a script for the chat's desk tab, or find the same one already waiting, and make sure the tab is open. -> the item (marked unseen when no tab could open), or None when a tab is open but cannot take it.
 pub fn desk_put(session: &str, raw: &str, ws: &str, extra: Option<&Value>) -> Option<Value> {
     let existing = desk_queued_same(session, &desk_script(raw, ws, ""));
     // Comment (order): verify/open the desk tab before queuing a fresh item so an older-stamp tab cannot grab it during desk_open()'s restart wait
-    if !desk_open(session, ws).map(|v| truthy(&v)).unwrap_or(false) {
+    let opened = desk_tab_opens(session, ws);
+    let rec = load_json(Path::new(&desk_tab_path(session)), json!({}));
+    // Comment (invariant): a live tab that runs an older harness and would not restart is never handed a request, as before; only a chat with no live tab at all queues one unseen
+    if !opened && desk_tab_alive(if rec.is_object() { &rec } else { &Value::Null }) {
         return None;
     }
-    let item = match existing {
+    let mut item = match existing {
         Some(i) => {
             print(&desk_same_note(&i));
             i
@@ -290,6 +339,11 @@ pub fn desk_put(session: &str, raw: &str, ws: &str, extra: Option<&Value>) -> Op
             i
         }
     };
+    // Comment (decision): 2026-12-24: an Antigravity chat on an sshfs project got 'no desk tab could open, so nothing was sent' and handed the user a script to paste; the user wants no such hand-overs, so the request waits for a tab the user opens once, marked so that tab warns of its age
+    if !opened && vget(&item, "unseen").as_bool() != Some(true) {
+        item["unseen"] = json!(true);
+        let _ = save_json(Path::new(&desk_item_path(&item)), &item);
+    }
     Some(item)
 }
 
@@ -361,9 +415,12 @@ pub fn desk_run_cmd(p: &mut Value, cmd: &str) -> bool {
     let ws = cwd();
     let aim = session_aim(&session);
     let Some(item) = desk_put(&session, &format!("@SESSION {session} | {aim}\n@RUN_BLOCK\n{cmd}\n@END_RUN_BLOCK\n"), &ws, Some(&json!({"console": true}))) else {
-        print(&format!("  [REFUSED] @DESK --run {cmd}: no desk tab could open, so nothing was sent."));
+        print(&format!("  [REFUSED] @DESK --run {cmd}: the desk tab of chat {session} is open but runs an older harness and could not take it, so nothing was sent."));
         return false;
     };
+    if desk_waits_unseen(&item, &session, &ws, &format!("the command '{cmd}'")) {
+        return true;
+    }
     print(&format!("  [DESK] the command went to the tab 'chat {session}' of this project's desk window; on y it runs there as the user, at their console (outside any sandbox: it may ask them for a password and reaches their network), or n cancels it."));
     match desk_wait(&item, env_f("LLM_HARNESS_DESK_WAIT").unwrap_or(900.0), Some(&ws)) {
         None => print("  -> for the AI: the user has not answered yet; its output (or the cancel) reaches you in a later harness run's footer. Never send it again, and never hand the user the command (to take it back before the user answers: @DESK --take-back)."),
@@ -382,8 +439,11 @@ pub fn desk_send_run(cmd: &str) -> bool {
     let ws = cwd();
     let aim = session_aim(&session);
     let extra = if desk_needs_console(cmd) { Some(json!({"console": true})) } else { None };
-    if desk_put(&session, &format!("@SESSION {session} | {aim}\n@RUN_BLOCK\n{cmd}\n@END_RUN_BLOCK\n"), &ws, extra.as_ref()).is_none() {
+    let Some(item) = desk_put(&session, &format!("@SESSION {session} | {aim}\n@RUN_BLOCK\n{cmd}\n@END_RUN_BLOCK\n"), &ws, extra.as_ref()) else {
         return false;
+    };
+    if desk_waits_unseen(&item, &session, &ws, &format!("the command '{cmd}'")) {
+        return true;
     }
     print(&format!("  [DESK] this command went on its own to the tab 'chat {session}' of this project's desk window, where the user answers y to run it as them (on this computer, outside any sandbox) or n; its output (or the cancel) reaches you in a later harness run's footer. Go on meanwhile and never send it again (to take it back before the user answers: @DESK --take-back)."));
     true

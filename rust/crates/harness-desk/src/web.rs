@@ -248,7 +248,10 @@ pub struct UiState {
     pub messages: Vec<UiMessage>,
     pub notes: Vec<UiNote>,
     pub settings: UiSettings,
+    /// The open proposal the page shows: the one its 'N open: next' chose, else the newest.
     pub team_proposal: Option<TeamProposal>,
+    /// Every open proposal, newest first: id, leader, note, member count, and why it is outdated (null while it can be approved).
+    pub team_open: Vec<serde_json::Value>,
     /// The project's groups as the engine keeps them, each member with its checkout's folder name.
     pub groups: Vec<serde_json::Value>,
     /// The card positions the user set by hand on this machine.
@@ -1348,7 +1351,7 @@ pub fn save_page_layout(workspace: &Path, req: &LayoutSaveRequest) -> Result<Pag
     }
     let path = page_layout_path(workspace);
     let dir = path.parent().unwrap_or(workspace).to_path_buf();
-    fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    harness_core::storage::make_dirs(&dir).map_err(|e| e.to_string())?;
     let text = serde_json::to_string_pretty(&l).map_err(|e| e.to_string())?;
     harness_git::shared_state::with_state_lock(&dir, harness_git::shared_state::LOCK_WAIT, || write_atomic(&path, text.as_bytes()))?;
     Ok(l)
@@ -2036,7 +2039,7 @@ fn build_ui_state_with_flag(workspace: &Path, is_current: bool) -> UiState {
     let desk_done = load_desk_done(workspace);
     let notes = load_notes(workspace);
     let settings = load_ui_settings(workspace);
-    let team_proposal = load_team_proposal(workspace);
+    let (team_proposal, team_open) = page_team(workspace);
     let team_positions = match team_proposal.as_ref().filter(|tp| tp.status == "pending" && !tp.members.is_empty()) {
         Some(tp) => {
             let (gh, gv, slots) = layout_with_team_preview(&mut sessions, tp);
@@ -2105,6 +2108,7 @@ fn build_ui_state_with_flag(workspace: &Path, is_current: bool) -> UiState {
         notes,
         settings,
         team_proposal,
+        team_open,
         groups: load_groups(workspace),
         page_layout,
         page_restored,
@@ -2145,33 +2149,83 @@ fn change_group(workspace: &Path, req: &GroupRequest) -> Result<serde_json::Valu
     }
 }
 
-/// Load the shared `.git/llm_harness/team.json` proposal record (if present and valid).
+/// Load the newest open proposal of the shared `.git/llm_harness/team.json` (if present and valid).
 pub fn load_team_proposal(workspace: &Path) -> Option<TeamProposal> {
-    let raw = fs::read_to_string(team_proposal_path(workspace)).ok()?;
-    let doc: serde_json::Value = serde_json::from_str(&raw).ok()?;
+    load_team_proposals(workspace).into_iter().next()
+}
+
+/// Every open proposal of the shared `.git/llm_harness/team.json`, newest first, in the page's form.
+pub fn load_team_proposals(workspace: &Path) -> Vec<TeamProposal> {
+    let Some(doc) = fs::read_to_string(team_proposal_path(workspace)).ok().and_then(|raw| serde_json::from_str::<serde_json::Value>(&raw).ok()) else {
+        return Vec::new();
+    };
+    // Comment (decision): owner N046: a proposal leaves the page once it is answered, withdrawn or anything else but open, or has no members left
     let Some(props) = doc.get("proposals").and_then(|p| p.as_object()) else {
-        return serde_json::from_value(doc).ok();
+        return serde_json::from_value::<TeamProposal>(doc).ok().filter(|p| p.status == "pending" && !p.members.is_empty()).into_iter().collect();
     };
     let at = |p: &serde_json::Value| p["updated_at"].as_f64().or(p["created_at"].as_f64()).unwrap_or(0.0);
-    let open = |p: &serde_json::Value| p["status"] == "proposed";
-    let mut p = props
-        .values()
-        .filter(|p| p["mode"] == "team")
-        .max_by(|a, b| open(a).cmp(&open(b)).then(at(a).total_cmp(&at(b))))?
-        .clone();
-    if open(&p) {
-        p["status"] = "pending".into();
+    let mut open: Vec<(&String, &serde_json::Value)> = props
+        .iter()
+        .filter(|(_, p)| p["mode"] == "team" && p["status"] == "proposed" && p["members"].as_array().is_some_and(|m| !m.is_empty()))
+        .collect();
+    open.sort_by(|a, b| at(b.1).total_cmp(&at(a.1)));
+    open.into_iter()
+        .filter_map(|(id, p)| {
+            let mut p = p.clone();
+            p["id"] = id.as_str().into();
+            p["status"] = "pending".into();
+            p["created_at"] = (p["created_at"].as_f64().unwrap_or(0.0) as u64).into();
+            if p.get("note").is_none() {
+                p["note"] = p["request"].as_str().unwrap_or("").into();
+            }
+            for m in p["members"].as_array_mut().into_iter().flatten() {
+                if m.get("files").is_none() && m["paths"].is_array() {
+                    m["files"] = m["paths"].clone();
+                }
+            }
+            serde_json::from_value(p).ok()
+        })
+        .collect()
+}
+
+/// Open proposal `id`, or the newest open one when no id is given; an id that is no longer open is refused, never swapped for another.
+fn open_team_proposal(workspace: &Path, id: Option<&str>) -> Result<TeamProposal, String> {
+    let open = load_team_proposals(workspace);
+    match id.filter(|i| !i.is_empty()) {
+        None => open.into_iter().next().ok_or_else(|| "no team proposal found in .git/llm_harness/team.json".to_string()),
+        Some(i) => open.into_iter().find(|p| p.id == i).ok_or_else(|| format!("team proposal '{i}' is no longer open: it was answered or withdrawn elsewhere")),
     }
-    p["created_at"] = (p["created_at"].as_f64().unwrap_or(0.0) as u64).into();
-    if p.get("note").is_none() {
-        p["note"] = p["request"].as_str().unwrap_or("").into();
-    }
-    for m in p["members"].as_array_mut().into_iter().flatten() {
-        if m.get("files").is_none() && m["paths"].is_array() {
-            m["files"] = m["paths"].clone();
+}
+
+/// Which open proposal the page shows, as its 'N open: next' last chose; the newest when none was chosen or that one is no longer open.
+static TEAM_SHOWN: std::sync::LazyLock<std::sync::Mutex<Option<String>>> = std::sync::LazyLock::new(Default::default);
+
+/// Keep the proposal a poll names ('team' query parameter) as the one the page shows.
+fn remember_team_shown(query: &str) {
+    if let Some(id) = query_param(query, "team").filter(|i| valid_id(i)) {
+        if let Ok(mut s) = TEAM_SHOWN.lock() {
+            *s = Some(id.to_string());
         }
     }
-    serde_json::from_value(p).ok()
+}
+
+/// The open proposal the page shows and every open one, newest first, as the page lists them, each marked by the engine when outdated.
+// Comment (constraint): only the engine knows the chats of every checkout, so the outdated mark comes from it, and it is asked only while a proposal is open
+fn page_team(workspace: &Path) -> (Option<TeamProposal>, Vec<serde_json::Value>) {
+    let open = load_team_proposals(workspace);
+    if open.is_empty() {
+        return (None, Vec::new());
+    }
+    let marks = desk_web(workspace, &["team"]).ok();
+    let mark = |id: &str| marks.as_ref().and_then(|v| v["proposals"].as_array()?.iter().find(|p| p["id"] == id)?["outdated"].as_str().map(String::from));
+    let shown = TEAM_SHOWN.lock().ok().and_then(|s| s.clone());
+    let mut tp = shown.and_then(|id| open.iter().find(|p| p.id == id)).unwrap_or(&open[0]).clone();
+    tp.extra.remove("outdated");
+    if let Some(why) = mark(&tp.id) {
+        tp.extra.insert("outdated".into(), why.into());
+    }
+    let list = open.iter().map(|p| serde_json::json!({"id": p.id, "leader": p.leader, "note": p.note, "members": p.members.len(), "outdated": mark(&p.id)})).collect();
+    (Some(tp), list)
 }
 
 /// team.json with prop put in the engine's form: every proposal under its id, "proposed" for a pending one, a member's files as "paths".
@@ -2212,6 +2266,14 @@ pub fn save_team_proposal(workspace: &Path, mut prop: TeamProposal) -> Result<Te
     if prop.status.trim().is_empty() {
         prop.status = "pending".to_string();
     }
+    // Comment (invariant): a save writes only an open proposal: one answered elsewhere stays answered, and a new one from the page (created_at 0) takes a free id rather than write over it
+    let rec: serde_json::Value = fs::read_to_string(&path).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default();
+    if rec["proposals"].get(&prop.id).is_some_and(|p| p["status"] != "proposed") {
+        if prop.created_at != 0 {
+            return Err(format!("team proposal '{}' was already answered or withdrawn, so it is not saved", prop.id));
+        }
+        prop.id = (2..).map(|n| format!("team-{n}")).find(|k| rec["proposals"].get(k).is_none()).unwrap_or_default();
+    }
     if prop.created_at == 0 {
         prop.created_at = SystemTime::now()
             .duration_since(UNIX_EPOCH)
@@ -2251,8 +2313,18 @@ pub fn save_team_proposal(workspace: &Path, mut prop: TeamProposal) -> Result<Te
                 .map(|s| s.trim().to_string())
                 .filter(|s| !s.is_empty());
         }
+        // Comment (invariant): owner N050: a member's prefetch runs in its new chat's first script, so a save keeps only what the engine's @PREFETCH filter calls read-only
+        if let Some(pf) = m.extra.get_mut("prefetch") {
+            let lines: Vec<String> = pf.as_array().map(|a| a.iter().filter_map(|l| l.as_str()).map(|l| l.trim().to_string()).filter(|l| !l.is_empty()).collect()).unwrap_or_default();
+            if let Some(bad) = lines.iter().find(|l| !harness_core::engine::r3::prefetch::is_readonly_prefetch_line(l)) {
+                return Err(format!("{}: '{bad}' is not a read-only @PREFETCH line (@PROBE, @GREP, @FIND, @LIST_DIR, @XREF, @KB, @GIT_STATUS)", m.name));
+            }
+            *pf = serde_json::json!(lines);
+        }
     }
     prop.members.retain(|m| !m.name.is_empty());
+    // Comment (invariant): the outdated mark is the engine's answer at each read, so a page save of the proposal it was shown on never stores it
+    prop.extra.remove("outdated");
     harness_git::shared_state::with_state_lock(
         dir,
         harness_git::shared_state::LOCK_WAIT,
@@ -2342,7 +2414,7 @@ fn copy_work_mode_to_worktree(main_ws: &Path, wt_path: &Path) {
         if wt_proj.work_mode.is_none() {
             wt_proj.work_mode = Some(mode);
             if let Some(parent) = wt_policy_path.parent() {
-                let _ = fs::create_dir_all(parent);
+                let _ = harness_core::storage::make_dirs(parent);
             }
             if let Ok(text) = serde_json::to_string_pretty(&wt_proj) {
                 let _ = fs::write(&wt_policy_path, text);
@@ -2396,8 +2468,32 @@ pub fn approve_team_proposal_with_launch(
     workspace: &Path,
     spawn_workers: bool,
 ) -> Result<(TeamProposal, Vec<String>), String> {
-    let mut prop = load_team_proposal(workspace)
-        .ok_or_else(|| "no team proposal found in .git/llm_harness/team.json".to_string())?;
+    approve_team_proposal_id(workspace, None, spawn_workers)
+}
+
+/// Approve open proposal `id` (the newest open one when None), as approve_team_proposal_with_launch does.
+// Comment (invariant): the page sends the id it shows, so with several open proposals the owner's approval never lands on another one
+pub fn approve_team_proposal_id(workspace: &Path, id: Option<&str>, spawn_workers: bool) -> Result<(TeamProposal, Vec<String>), String> {
+    let done = approve_open(workspace, id, spawn_workers)?;
+    clear_desk_approvals(workspace, &done.0);
+    Ok(done)
+}
+
+/// Cancel the leader's waiting desk requests that would approve this proposal, now that it was answered here.
+// Comment (decision): leader PM-233: an answer in one place clears the proposal in the others at once; the engine finds and cancels them, since the desk is its own
+fn clear_desk_approvals(workspace: &Path, prop: &TeamProposal) {
+    let leader = prop.leader.trim();
+    if !leader.is_empty() && leader != "you" {
+        let _ = desk_web(workspace, &["team-done", leader, &prop.id]);
+    }
+}
+
+fn approve_open(workspace: &Path, id: Option<&str>, spawn_workers: bool) -> Result<(TeamProposal, Vec<String>), String> {
+    let mut prop = open_team_proposal(workspace, id)?;
+    // Comment (invariant): the terminal's --team approve and the menu approve through here as well, so an outdated proposal is refused on every path, not only on the page
+    if let Ok(Some(why)) = team_outdated(workspace, &prop.id) {
+        return Err(format!("team proposal '{}' is outdated: {why}. Its leader proposes it again", prop.id));
+    }
     if prop.status != "pending" {
         return Err(format!("team proposal is already {}", prop.status));
     }
@@ -2534,8 +2630,12 @@ pub fn approve_team_proposal_with_launch(
 
 /// Reject the pending `.git/llm_harness/team.json` proposal and notify the leader.
 pub fn reject_team_proposal(workspace: &Path) -> Result<TeamProposal, String> {
-    let mut prop = load_team_proposal(workspace)
-        .ok_or_else(|| "no team proposal found".to_string())?;
+    reject_team_proposal_id(workspace, None)
+}
+
+/// Reject open proposal `id` (the newest open one when None).
+pub fn reject_team_proposal_id(workspace: &Path, id: Option<&str>) -> Result<TeamProposal, String> {
+    let mut prop = open_team_proposal(workspace, id)?;
     prop.status = "rejected".to_string();
     let leader_notify = prop.leader.trim().to_string();
     let prop_id = prop.id.clone();
@@ -2544,6 +2644,7 @@ pub fn reject_team_proposal(workspace: &Path) -> Result<TeamProposal, String> {
         let msg = format!("[TEAM REJECTED] {prop_id} was rejected by the user");
         let _ = send_merged_message(workspace, "user", &leader_notify, &msg);
     }
+    clear_desk_approvals(workspace, &saved);
     Ok(saved)
 }
 
@@ -2609,7 +2710,7 @@ pub fn discover_projects(primary_workspace: &Path) -> Vec<UiState> {
 
 /// Phase 1 static bundle exporter: writes `projects.json`, `homeData.js`, `index.html`, and `assets/logo.png` into `out_dir`.
 pub fn export_static_bundle(workspace: &Path, out_dir: &Path) -> Result<(), String> {
-    fs::create_dir_all(out_dir).map_err(|e| format!("create export dir failed: {e}"))?;
+    harness_core::storage::make_dirs(out_dir).map_err(|e| format!("create export dir failed: {e}"))?;
     let states = discover_projects(workspace);
     let projects_json = serde_json::to_string_pretty(&states)
         .map_err(|e| format!("serialize projects.json failed: {e}"))?;
@@ -2619,7 +2720,7 @@ pub fn export_static_bundle(workspace: &Path, out_dir: &Path) -> Result<(), Stri
     write_atomic(&out_dir.join("homeData.js"), home_js.as_bytes())?;
 
     let assets_dir = out_dir.join("assets");
-    fs::create_dir_all(&assets_dir).map_err(|e| format!("create export assets dir failed: {e}"))?;
+    harness_core::storage::make_dirs(&assets_dir).map_err(|e| format!("create export assets dir failed: {e}"))?;
     let logo_disk = workspace.join("docs/assets/logo.png");
     let logo_bytes = fs::read(&logo_disk).unwrap_or_else(|_| EMBEDDED_LOGO.to_vec());
     write_atomic(&assets_dir.join("logo.png"), &logo_bytes)?;
@@ -2707,6 +2808,97 @@ mod spa_source_tests {
             assert!(lay_key.contains(form), "layKey lost {form}");
         }
         assert!(EMBEDDED_SPA.contains("id:'goal',root:true") && EMBEDDED_SPA.contains("id:s.name,") && EMBEDDED_SPA.contains("id:'team:'+idx,"));
+    }
+
+    /// One function of the page: from its line to its closing line, or to the next top-level line for a one-line function.
+    fn spa_fn(name: &str) -> &'static str {
+        let at = EMBEDDED_SPA.find(&format!("\nfunction {name}(")).unwrap_or_else(|| panic!("ui.html has no function {name}")) + 1;
+        let rest = &EMBEDDED_SPA[at..];
+        let end = ["\n}\n", "\nfunction ", "\n// ", "\nvar "].iter().filter_map(|m| rest[1..].find(m).map(|e| e + 1 + if *m == "\n}\n" { 2 } else { 0 })).min().unwrap_or(rest.len());
+        &rest[..end]
+    }
+
+    #[test]
+    fn no_card_or_row_has_a_colour_strip_on_a_side() {
+        // Comment (invariant): owner N055: no colour strip on a side of any card or row, anywhere; a 1px hairline between panes is no strip
+        for side in ["border-left:", "border-right:"] {
+            for (at, _) in EMBEDDED_SPA.match_indices(side) {
+                let v: String = EMBEDDED_SPA[at + side.len()..].chars().take_while(|c| *c != ';' && *c != '}' && *c != '"').collect();
+                assert!(v.starts_with("1px") || v.starts_with('0') || v == "none", "a side strip: {side}{v}");
+            }
+        }
+        assert!(!EMBEDDED_SPA.contains("t-node rc") && !EMBEDDED_SPA.contains(".t-node.rc"));
+    }
+
+    #[test]
+    fn every_eased_change_goes_through_one_helper_that_reduced_motion_switches_off() {
+        assert_eq!(EMBEDDED_SPA.matches(".animate(").count(), 1, "only play animates");
+        assert!(spa_fn("play").contains(".animate(") && spa_fn("play").contains("motionMs()"));
+        assert!(spa_fn("motionMs").contains("'--t'") && EMBEDDED_SPA.contains("@media (prefers-reduced-motion:reduce){:root{--t:0s}}"));
+        assert!(spa_fn("syncParts").contains("if(e.html!==p.html)"), "only a changed part is rewritten, so nothing flickers");
+    }
+
+    #[test]
+    fn channel_rows_come_from_the_engine_and_answer_through_the_desk() {
+        let rows = spa_fn("chRows");
+        assert!(rows.contains("e.row||e.id") && rows.contains("e.step") && !rows.contains(".sort("), "the engine decides rows; the page sorts nothing");
+        assert_eq!(EMBEDDED_SPA.matches("'/api/desk/answer'").count(), 1, "one answer path, the desk's own");
+        let keys = spa_fn("chKeys");
+        assert!(keys.contains("if(!rowFree(r))return [];") && keys.contains("{key:'stop',label:'Stop',drop:true"), "buttons only on a free first step; Stop is never the default");
+        let free = spa_fn("rowFree");
+        assert!(free.contains("!h.why") && free.contains("!ANSWERED[h.id]") && free.contains("!h.running"));
+        assert!(spa_fn("chooseKey").contains("k.def?deskAnswer(sess,id,key):askFirst(sess,r,k)"));
+        assert!(spa_fn("chPart").contains("r.steps.slice(1)") && spa_fn("chPart").contains("then: "));
+    }
+
+    #[test]
+    fn a_prompt_borrows_the_console_and_the_dialog_survives_a_poll() {
+        assert!(spa_fn("chArrive").contains("if(!conRow(s))conShow(s,r.id)"), "a new prompt never takes the console from another open prompt");
+        assert!(spa_fn("conShow").contains("conView(id).on"), "a closed or ended prompt gives the console back as it was");
+        assert!(spa_fn("conTurn").contains("cvSave()") && spa_fn("cvSave").contains("localStorage.setItem"));
+        assert!(spa_fn("askDlg").contains("document.body.insertAdjacentHTML"), "the one dialog lives outside the cards a poll rebuilds");
+        assert!(spa_fn("askHolds").contains("r.head.id===a.id") && spa_fn("renderTree").contains("if(CH_ASK&&!askHolds(CH_ASK))askDlg().close();"));
+        assert!(spa_fn("conTarget").contains("l.length===1?l[0]:null"));
+    }
+
+    #[test]
+    fn the_projects_page_shows_only_a_count_that_leads_to_the_card() {
+        let home = spa_fn("renderHome");
+        assert!(!home.contains("wait-approve") && !home.contains("Waiting on you"), "no approval list on the Projects page");
+        assert!(home.contains(" waiting for you: show next") && home.contains("data-act=\"wait-open\""));
+        assert!(!EMBEDDED_SPA.contains("act==='wait-approve'") && !EMBEDDED_SPA.contains("PEEK"));
+        assert!(EMBEDDED_SPA.contains("showCard(sn)") && spa_fn("showCard").contains("CH_FOUND=id") && spa_fn("showNextWait").contains("showCard(id)"));
+    }
+
+    #[test]
+    fn the_page_server_makes_folders_only_through_make_dirs() {
+        // Comment (constraint): on an SSHFS drive a folder that already exists answers access denied and create_dir_all fails, so the page's own code goes through harness_core::storage::make_dirs; only test setup may call create_dir_all
+        let needle = concat!("create_", "dir_all(");
+        for line in include_str!("web.rs").lines().filter(|l| l.contains(needle)) {
+            assert!(line.trim_end().ends_with(".unwrap();"), "outside a test: {}", line.trim());
+        }
+    }
+
+    #[test]
+    fn every_open_proposal_is_one_next_away_and_answers_name_it() {
+        assert!(EMBEDDED_SPA.contains("data-act=\"team-next\"") && EMBEDDED_SPA.contains("act==='team-next'"));
+        assert!(EMBEDDED_SPA.contains("'/api/team/approve',{id:") && EMBEDDED_SPA.contains("'/api/team/reject',{id:"));
+        assert!(EMBEDDED_SPA.contains("'/api/projects'+teamQ()"), "each poll names the proposal shown");
+    }
+
+    #[test]
+    fn the_consoles_button_keeps_on_and_off_across_reloads() {
+        let line = EMBEDDED_SPA.lines().find(|l| l.contains("act==='tog-cons'")).expect("the Consoles button");
+        assert!(line.contains("conTurn(s.name,!any)") && !line.contains("NODE_CONS={}"), "every console turned on or off is kept, as the card's own button keeps it");
+    }
+
+    #[test]
+    fn the_member_form_opens_with_the_members_own_role_chat_and_prefetch() {
+        assert!(EMBEDDED_SPA.contains("listWith(['worker','advisor','worker+advisor','leader+advisor','ba','architect','qa','pm'],m.role)"));
+        assert!(spa_fn("listWith").contains("own&&l.indexOf(own)<0?[own].concat(l):l"));
+        assert!(EMBEDDED_SPA.contains("' (as proposed)</option>'"), "a reuse chat that is not idle now still shows as the member's own");
+        assert!(EMBEDDED_SPA.contains("id=\"tmPrefetch\"") && EMBEDDED_SPA.contains("prefetch:(document.getElementById('tmPrefetch').value||'')"));
+        assert!(EMBEDDED_SPA.contains("<summary class=\"g-flag\">Prefetch: '"), "a proposed member's prefetch opens on its card");
     }
 }
 
@@ -2982,7 +3174,7 @@ pub fn send_merged_message(
 ) -> Result<harness_git::messages::Message, String> {
     let mpath = messages_store_path(workspace);
     if let Some(parent) = mpath.parent() {
-        fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+        harness_core::storage::make_dirs(parent).map_err(|e| e.to_string())?;
     }
     let py_path = own_state_dir(workspace).join("messages.json");
     let mut py_doc: serde_json::Value = fs::read_to_string(&py_path)
@@ -3319,7 +3511,7 @@ pub fn add_standing_contract(
         .unwrap_or(0.0);
 
     if let Some(p) = seq_path.parent() {
-        let _ = fs::create_dir_all(p);
+        let _ = harness_core::storage::make_dirs(p);
     }
     let _ = write_atomic(
         &seq_path,
@@ -3338,7 +3530,7 @@ pub fn add_standing_contract(
         }),
     );
     if let Some(p) = py_path.parent() {
-        fs::create_dir_all(p).map_err(|e| e.to_string())?;
+        harness_core::storage::make_dirs(p).map_err(|e| e.to_string())?;
     }
     let py_txt = serde_json::to_string_pretty(&serde_json::Value::Object(py_map))
         .map_err(|e| e.to_string())?;
@@ -3441,7 +3633,7 @@ pub fn create_unclaimed_session(
 
     let sfile = sessions_store_path(workspace);
     if let Some(p) = sfile.parent() {
-        fs::create_dir_all(p).map_err(|e| e.to_string())?;
+        harness_core::storage::make_dirs(p).map_err(|e| e.to_string())?;
     }
     let mut reg = SessionRegistry::load(&sfile);
     reg.sessions.insert(
@@ -3496,7 +3688,7 @@ pub fn create_unclaimed_session(
 
     if st_now.settings.portable_sessions != "off" {
         let pdir = mem_dir(workspace).join("sessions");
-        let _ = fs::create_dir_all(&pdir);
+        let _ = harness_core::storage::make_dirs(&pdir);
         let portable_doc = serde_json::json!({
             "name": name,
             "machine": if st_now.settings.portable_sessions == "redact" { "" } else { machine.as_str() },
@@ -3587,7 +3779,7 @@ pub fn set_session_scope(
     let workspace = home.as_path();
     let sfile = sessions_store_path(workspace);
     if let Some(p) = sfile.parent() {
-        fs::create_dir_all(p).map_err(|e| e.to_string())?;
+        harness_core::storage::make_dirs(p).map_err(|e| e.to_string())?;
     }
     let mut reg = SessionRegistry::load(&sfile);
     let st_now = build_ui_state(workspace);
@@ -3633,7 +3825,7 @@ pub fn update_ui_settings(
 ) -> Result<UiSettings, String> {
     if let Some(goal) = req.goal {
         let gdir = mem_dir(workspace);
-        fs::create_dir_all(&gdir).map_err(|e| e.to_string())?;
+        harness_core::storage::make_dirs(&gdir).map_err(|e| e.to_string())?;
         let trimmed = goal.trim();
         let content = if trimmed.is_empty() {
             String::new()
@@ -3679,7 +3871,7 @@ pub fn update_ui_settings(
     if let Some(on) = req.steward {
         let st_path = own_state_dir(workspace).join("steward.json");
         if let Some(p) = st_path.parent() {
-            fs::create_dir_all(p).map_err(|e| e.to_string())?;
+            harness_core::storage::make_dirs(p).map_err(|e| e.to_string())?;
         }
         let txt = serde_json::json!({ "on": on }).to_string();
         write_atomic(&st_path, txt.as_bytes())?;
@@ -3798,7 +3990,7 @@ pub fn set_session_role(workspace: &Path, sess: &str, role: &str) -> Result<Stri
     let workspace = home.as_path();
     let sfile = sessions_store_path(workspace);
     if let Some(parent) = sfile.parent() {
-        fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+        harness_core::storage::make_dirs(parent).map_err(|e| e.to_string())?;
     }
     let mut reg = SessionRegistry::load(&sfile);
     if !reg.sessions.contains_key(sess) {
@@ -4113,6 +4305,12 @@ fn desk_web(workspace: &Path, words: &[&str]) -> Result<serde_json::Value, Strin
         Some(e) => Err(e.to_string()),
         None => Ok(v),
     }
+}
+
+/// Why the engine says open proposal `id` can no longer be approved, or None while it can.
+fn team_outdated(workspace: &Path, id: &str) -> Result<Option<String>, String> {
+    let v = desk_web(workspace, &["team"])?;
+    Ok(v["proposals"].as_array().and_then(|a| a.iter().find(|p| p["id"] == id)).and_then(|p| p["outdated"].as_str()).map(String::from))
 }
 
 /// Answer a request from the page: a run starts and is followed in its chat's console, so this returns at once.
@@ -4486,11 +4684,13 @@ pub fn handle_connection_with_mode(
 
             match (method, path) {
                 ("GET", "/api/state") => {
+                    remember_team_shown(query);
                     let st = build_ui_state(workspace);
                     let body = serde_json::to_vec(&st).unwrap_or_else(|_| b"{}".to_vec());
                     send_http(&mut stream, "200 OK", "application/json", &body);
                 }
                 ("GET", "/api/projects") => {
+                    remember_team_shown(query);
                     let projects = discover_projects(primary_ws);
                     let body = serde_json::to_vec(&projects).unwrap_or_else(|_| b"[]".to_vec());
                     send_http(&mut stream, "200 OK", "application/json", &body);
@@ -5002,17 +5202,28 @@ pub fn handle_connection_with_mode(
                 }
                 ("POST", "/api/team/approve") => {
                     let body = read_json_body(&mut reader, content_len).unwrap_or_default();
-                    let launch = serde_json::from_slice::<serde_json::Value>(&body)
-                        .ok()
-                        .and_then(|v| v.get("launch").and_then(|b| b.as_bool()))
-                        .unwrap_or(false);
-                    match approve_team_proposal_with_launch(workspace, launch) {
+                    let req = serde_json::from_slice::<serde_json::Value>(&body).unwrap_or_default();
+                    let launch = req["launch"].as_bool().unwrap_or(false);
+                    let id = req["id"].as_str().filter(|i| !i.is_empty()).map(String::from);
+                    // Comment (invariant): an outdated proposal takes no approval; a check that cannot run refuses too, since the owner's y must not pass unchecked
+                    let refused = match team_outdated(workspace, &id.clone().or_else(|| load_team_proposal(workspace).map(|p| p.id)).unwrap_or_default()) {
+                        Ok(None) => None,
+                        Ok(Some(why)) => Some(format!("this proposal is outdated: {why}. Its leader proposes it again")),
+                        Err(e) => Some(format!("whether this proposal is still current could not be checked: {e}")),
+                    };
+                    if let Some(e) = refused {
+                        send_json(&mut stream, "400 Bad Request", serde_json::json!({"ok": false, "error": e}));
+                        return;
+                    }
+                    match approve_team_proposal_id(workspace, id.as_deref(), launch) {
                         Ok((saved, actions)) => send_json(&mut stream, "200 OK", serde_json::json!({"ok": true, "team_proposal": saved, "actions": actions})),
                         Err(e) => send_json(&mut stream, "400 Bad Request", serde_json::json!({"ok": false, "error": e})),
                     }
                 }
                 ("POST", "/api/team/reject") => {
-                    match reject_team_proposal(workspace) {
+                    let body = read_json_body(&mut reader, content_len).unwrap_or_default();
+                    let id = serde_json::from_slice::<serde_json::Value>(&body).ok().and_then(|v| v["id"].as_str().filter(|i| !i.is_empty()).map(String::from));
+                    match reject_team_proposal_id(workspace, id.as_deref()) {
                         Ok(saved) => send_json(&mut stream, "200 OK", serde_json::json!({"ok": true, "team_proposal": saved})),
                         Err(e) => send_json(&mut stream, "400 Bad Request", serde_json::json!({"ok": false, "error": e})),
                     }
@@ -5117,7 +5328,7 @@ pub fn init_workspace_project(
         return Err(format!("directory does not exist: {}", ws.display()));
     }
     let store_dir = mem_dir(&ws); // Comment (invariant): the folder and goal.md the engine reads; .terminal-only/goal.txt, written here before, reached no chat
-    fs::create_dir_all(&store_dir)
+    harness_core::storage::make_dirs(&store_dir)
         .map_err(|e| format!("create {} failed: {e}", store_dir.display()))?;
     let git_json = store_dir.join("git.json");
     if !git_json.exists() {
@@ -5128,7 +5339,7 @@ pub fn init_workspace_project(
     }
     if register_home {
         if let Some(home) = home_harness_dir() {
-            let _ = fs::create_dir_all(&home);
+            let _ = harness_core::storage::make_dirs(&home);
             let reg_path = home.join("projects.json");
             let mut root = fs::read_to_string(&reg_path)
                 .ok()
@@ -5376,6 +5587,41 @@ mod tests {
     }
 
     #[test]
+    fn every_open_proposal_is_reachable_newest_first_and_answers_go_by_id() {
+        let dir = std::env::temp_dir().join(format!("harness-team-open-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(dir.join(".git/llm_harness")).unwrap();
+        let p = |status: &str, at: f64| serde_json::json!({"mode": "team", "status": status, "leader": "", "request": "r", "updated_at": at, "created_at": at, "members": [{"name": "w1", "paths": ["a.txt"]}]});
+        let rec = serde_json::json!({"proposals": {"A": p("proposed", 1.0), "B": p("proposed", 2.0), "team-1": p("approved", 3.0)}});
+        fs::write(team_proposal_path(&dir), rec.to_string()).unwrap();
+        let ids = |d: &Path| load_team_proposals(d).into_iter().map(|t| t.id).collect::<Vec<_>>();
+        assert_eq!(ids(&dir), ["B", "A"]);
+        reject_team_proposal_id(&dir, Some("A")).unwrap();
+        assert_eq!(ids(&dir), ["B"], "the older one was answered and the newer one stays open");
+        assert!(reject_team_proposal_id(&dir, Some("A")).unwrap_err().contains("no longer open"));
+        let mut old: TeamProposal = serde_json::from_value(serde_json::json!({"id": "A", "created_at": 1, "members": [{"name": "w1"}]})).unwrap();
+        assert!(save_team_proposal(&dir, old.clone()).unwrap_err().contains("already answered"));
+        old.id = "team-1".into();
+        old.created_at = 0;
+        assert_eq!(save_team_proposal(&dir, old).unwrap().id, "team-2", "a new proposal from the page never writes over an answered one");
+        assert_eq!(ids(&dir), ["team-2", "B"]);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_page_save_never_stores_the_outdated_mark() {
+        let dir = std::env::temp_dir().join(format!("harness-team-outdated-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(dir.join(".git/llm_harness")).unwrap();
+        let prop: TeamProposal = serde_json::from_value(serde_json::json!({"id": "t1", "members": [{"name": "w1"}], "outdated": "w1 is gone"})).unwrap();
+        assert!(prop.extra.contains_key("outdated"));
+        save_team_proposal(&dir, prop).unwrap();
+        let raw = fs::read_to_string(team_proposal_path(&dir)).unwrap();
+        assert!(raw.contains("\"t1\"") && !raw.contains("outdated"), "{raw}");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn a_page_save_keeps_the_engines_member_and_proposal_fields() {
         let nanos = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
         let dir = std::env::temp_dir().join(format!("harness-team-keep-{nanos}"));
@@ -5588,7 +5834,7 @@ mod tests {
         assert!(r3.contains("X-Frame-Options: DENY"), "missing X-Frame-Options header");
         assert!(r3.contains("Referrer-Policy: no-referrer"), "missing Referrer-Policy header");
         assert!(r3.contains("Set-Cookie: harness_token=test-secret-token; HttpOnly; SameSite=Strict; Path=/"), "missing reload cookie");
-        assert!(r3.contains("window.__HARNESS_API__") && r3.contains("data-act=\"wait-approve\""), "missing live SPA markers");
+        assert!(r3.contains("window.__HARNESS_API__") && r3.contains("data-act=\"ch-key\""), "missing live SPA markers");
 
         let r4 = send_raw(
             port,
@@ -6235,6 +6481,28 @@ mod tests {
         let t1 = &rec["proposals"]["t1"];
         assert_eq!((&t1["status"], &t1["reason"], &t1["members"][0]["paths"][0]), (&"approved".into(), &"two areas".into(), &"src/a.rs".into()));
         assert!(t1["updated_at"].as_f64().unwrap() > 9.5);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn only_an_open_proposal_with_members_shows_and_its_prefetch_stays_read_only() {
+        let dir = std::env::temp_dir().join(format!("web_team_gone_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(dir.join(".git").join("llm_harness")).unwrap();
+        let chat = |status: &str, members: serde_json::Value| serde_json::json!({"proposals": {"t1": {"id": "t1", "leader": "lead", "mode": "team", "status": status, "members": members, "created_at": 1.0}}});
+        let one = serde_json::json!([{"name": "w1", "mode": "reuse", "role": "page developer", "host": "codex", "aim": "a", "paths": ["src/a.rs"], "reuse_session": "w1", "prefetch": ["@PROBE /src/a.rs | Lines | 1-40"]}]);
+        for (status, members) in [("approved", one.clone()), ("rejected", one.clone()), ("withdrawn", one.clone()), ("proposed", serde_json::json!([]))] {
+            fs::write(team_proposal_path(&dir), chat(status, members).to_string()).unwrap();
+            assert!(load_team_proposal(&dir).is_none(), "a {status} proposal leaves the page");
+        }
+        fs::write(team_proposal_path(&dir), chat("proposed", one).to_string()).unwrap();
+        let mut p = load_team_proposal(&dir).expect("the open proposal");
+        assert_eq!((p.members[0].role.as_str(), p.members[0].reuse_session.as_deref()), ("page developer", Some("w1")), "the form gets the member's own role and chat");
+        p.members[0].extra.insert("prefetch".into(), serde_json::json!(["@GREP nodesList | in src/**", "  ", "@RUN rm -rf src"]));
+        assert!(save_team_proposal(&dir, p.clone()).unwrap_err().contains("@RUN rm -rf src"), "a line that is not read-only is refused");
+        p.members[0].extra.insert("prefetch".into(), serde_json::json!(["@GREP nodesList | in src/**", "  "]));
+        save_team_proposal(&dir, p).unwrap();
+        assert_eq!(load_team_proposal(&dir).unwrap().members[0].extra["prefetch"], serde_json::json!(["@GREP nodesList | in src/**"]));
         let _ = fs::remove_dir_all(&dir);
     }
 

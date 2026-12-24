@@ -17,6 +17,27 @@ use std::sync::Mutex;
 
 pub const INSTALL_FOLDERS: &[&str] = &["knowledge", "playbooks"];
 
+/// Whether src holds the harness's own files: harness.py, as every checkout had it, or without it the rules and the Rust sources.
+pub fn is_harness_folder(src: &str) -> bool {
+    let has = |f: &[&str]| isfile(&join(&[&[src], f].concat()));
+    !src.is_empty() && (has(&["harness.py"]) || (has(&["workflow_commands.txt"]) && has(&["rust", "Cargo.toml"])))
+}
+
+/// The harness installed in inst, to start with these arguments: its Rust program, else harness.py with the Python on PATH.
+fn installed_command(inst: &str, engine: bool) -> Command {
+    let harness = join(&[inst, "harness.py"]);
+    if let Some(exe) = crate::engine::r2::delegate::rust_program(&harness) {
+        let mut c = Command::new(exe);
+        if engine {
+            c.arg("--engine");
+        }
+        return c;
+    }
+    let mut c = Command::new(which("python3").or_else(|| which("python")).unwrap_or_else(|| "python".into()));
+    c.arg(harness);
+    c
+}
+
 /// os.path.realpath: the path with links resolved, without Windows' \\?\ prefix.
 pub fn real_path(p: &str) -> String {
     let r = std::fs::canonicalize(p).map(|x| x.to_string_lossy().into_owned()).unwrap_or_else(|_| abspath(p));
@@ -264,6 +285,62 @@ pub fn install_record(src: &str, path: &str) -> Vec<String> {
     out
 }
 
+#[cfg(test)]
+mod docs_keep_tests {
+    use super::*;
+
+    #[test]
+    fn a_keep_of_docs_notes_or_trees_installs_nothing() {
+        let src = std::env::temp_dir().join(format!("install_docs_{}", std::process::id()));
+        let inst = std::env::temp_dir().join(format!("install_docs_inst_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&src);
+        let _ = std::fs::remove_dir_all(&inst);
+        let put = |rel: &str, t: &str| {
+            let p = src.join(rel);
+            crate::storage::make_dirs(p.parent().unwrap()).unwrap();
+            std::fs::write(p, t).unwrap();
+        };
+        let git = |a: &[&str]| assert!(Command::new("git").arg("-C").arg(&src).args(a).output().unwrap().status.success(), "{a:?}");
+        for (p, t) in [("harness.py", "h"), ("workflow_commands.txt", "w"), ("knowledge/x.txt", "k"), ("rust/src/a.rs", "fn a() {}"), ("docs/trees/tree_master.txt", "t"), (".terminal-only/notes.md", "n")] {
+            put(p, t);
+        }
+        git(&["init", "-q"]);
+        git(&["config", "user.email", "t@example.com"]);
+        git(&["config", "user.name", "t"]);
+        git(&["add", "-A"]);
+        git(&["commit", "-qm", "one"]);
+        let s = src.to_string_lossy().to_string();
+        let i = inst.to_string_lossy().to_string();
+        for (from, rel) in install_shipped(&s) {
+            if isfile(&from) {
+                crate::storage::make_dirs(inst.join(&rel).parent().unwrap()).unwrap();
+                std::fs::copy(&from, inst.join(&rel)).unwrap();
+            }
+        }
+        let rec = inst.join("installed_from.json");
+        std::fs::write(&rec, json!({"rust": src_git(&s, &["rev-parse", "HEAD:rust"]).1}).to_string()).unwrap();
+        let r = rec.to_string_lossy().to_string();
+        put("docs/trees/tree_master.txt", "t2");
+        put("docs/readme.md", "d");
+        put(".terminal-only/notes.md", "n2");
+        put("rust/src/PROGRESS.md", "p");
+        git(&["add", "-A"]);
+        git(&["commit", "-qm", "docs"]);
+        let docs_only = (install_changes(&s, &i), install_same_source(&s, &r));
+        put("rust/src/a.rs", "fn a() { 1; }");
+        git(&["add", "-A"]);
+        git(&["commit", "-qm", "code"]);
+        let code = install_same_source(&s, &r);
+        put("harness.py", "h2");
+        let shipped = install_changes(&s, &i);
+        let _ = std::fs::remove_dir_all(&src);
+        let _ = std::fs::remove_dir_all(&inst);
+        assert_eq!(docs_only, (Vec::<String>::new(), true), "docs, notes and tree files neither ship nor rebuild the programs");
+        assert!(!code, "a rust change rebuilds them");
+        assert_eq!(shipped, vec!["harness_core.py".to_string()].into_iter().filter(|_| false).chain(std::iter::once("harness.py".to_string())).collect::<Vec<_>>(), "a shipped file still installs");
+    }
+}
+
 /// Whether the installed programs were built from the rust/ folder src has committed now. True when src is no git checkout: file times decide there.
 // Comment (constraint): the launchers compare file times, which call a build from another branch up to date when it is newer than this folder's sources
 pub fn install_same_source(src: &str, path: &str) -> bool {
@@ -272,7 +349,13 @@ pub fn install_same_source(src: &str, path: &str) -> bool {
         return true;
     }
     let rec: serde_json::Value = std::fs::read_to_string(path).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default();
-    rec["rust"].as_str() == Some(tree.as_str())
+    let Some(was) = rec["rust"].as_str() else { return false };
+    if was == tree {
+        return true;
+    }
+    // Comment (decision): owner 2026-12-23 (PM-138): a keep that changed only the PROGRESS.md notes under rust/ rebuilt every program; Markdown there is never built into one
+    let (rc, changed) = src_git(src, &["diff-tree", "-r", "--name-only", was, &tree]);
+    rc == 0 && !changed.is_empty() && changed.lines().all(|p| p.to_lowercase().ends_with(".md"))
 }
 
 /// Install from src through its own launcher, as run.cmd --install-only does; returns the launcher's exit code.
@@ -312,7 +395,7 @@ pub fn self_command(args: &[&str]) -> Command {
 pub fn update_install(ask: bool) -> i32 {
     let src = install_source();
     let script = if src.is_empty() { String::new() } else { join(&[&src, launcher_name()]) };
-    if !(!src.is_empty() && isfile(&join(&[&src, "harness.py"])) && isfile(&script)) {
+    if !(is_harness_folder(&src) && isfile(&script)) {
         println!("  [NOT UPDATED] no harness folder to update from ({}): run run.cmd (run.sh on Linux and macOS) in your llm_harness folder once", if src.is_empty() { "none recorded" } else { &src });
         return 1;
     }
@@ -373,7 +456,7 @@ impl Drop for InstallTurn {
 fn install_turn() -> InstallTurn {
     use std::io::Write;
     let path = join(&[&home_dir(), "install_busy.lock"]);
-    let _ = std::fs::create_dir_all(home_dir());
+    let _ = crate::storage::make_dirs(home_dir());
     let mut said = false;
     loop {
         match std::fs::OpenOptions::new().write(true).create_new(true).open(&path) {
@@ -524,10 +607,8 @@ pub fn push_after_keep() -> bool {
         flush_out();
         let side = std::env::temp_dir().join(format!("harness-push-{}-{}.txt", std::process::id(), (now() * 1e6) as u64)).to_string_lossy().into_owned();
         let _ = std::fs::write(&side, "");
-        // Comment (workaround): Python started the installed harness.py with its own interpreter; this starts it with the Python on PATH
-        let py = which("python3").or_else(|| which("python")).unwrap_or_else(|| "python".into());
         let cwd = std::env::current_dir().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default();
-        let rc = Command::new(py).arg(join(&[&inst, "harness.py"])).args(["--workspace", &cwd, "--push-kept"]).env("LLM_HARNESS_PUSH_KEPT_OUT", &side).status().ok().map(|s| s.code().unwrap_or(1));
+        let rc = installed_command(&inst, true).args(["--workspace", &cwd, "--push-kept"]).env("LLM_HARNESS_PUSH_KEPT_OUT", &side).status().ok().map(|s| s.code().unwrap_or(1));
         let told = std::fs::read(&side).map(|b| String::from_utf8_lossy(&b).into_owned()).unwrap_or_default();
         let _ = std::fs::remove_file(&side);
         // Comment (order): the child printed to the terminal itself, so its text joins this run's copy (the review's record) without being printed again
@@ -592,8 +673,7 @@ pub fn launch_cli() -> i32 {
     let code = if normcase(&real_path(&join(&[&target, "harness.py"]))) == normcase(&real_path(&SELF_PATH)) {
         menu_cli()
     } else {
-        let py = which("python3").or_else(|| which("python")).unwrap_or_else(|| "python".into());
-        Command::new(py).arg(join(&[&target, "harness.py"])).arg("--menu").args(&rest).status().map(|s| s.code().unwrap_or(1)).unwrap_or(1)
+        installed_command(&target, false).arg("--menu").args(&rest).status().map(|s| s.code().unwrap_or(1)).unwrap_or(1)
     };
     if env("LLM_HARNESS_PAUSE").is_some_and(|s| !s.is_empty()) && std::io::IsTerminal::is_terminal(&std::io::stdin()) {
         let _ = ask_line("Press Enter to close...");
@@ -624,8 +704,8 @@ mod tests {
     fn kept_copy_holds_the_commit_and_no_later_edit() {
         let d = std::env::temp_dir().join(format!("r4b-copy-{}", std::process::id()));
         let (src, home) = (d.join("src"), d.join("home"));
-        std::fs::create_dir_all(&src).unwrap();
-        std::fs::create_dir_all(&home).unwrap();
+        crate::storage::make_dirs(&src).unwrap();
+        crate::storage::make_dirs(&home).unwrap();
         let s = src.to_string_lossy().into_owned();
         let _g = crate::engine::suite_ports::SERIAL.lock().unwrap_or_else(|e| e.into_inner());
         let old = std::env::var("LLM_HARNESS_HOME").ok();
@@ -666,7 +746,7 @@ mod tests {
         let d = std::env::temp_dir().join(format!("r4b-inst-{}", std::process::id()));
         let (src, tgt) = (d.join("src"), d.join("tgt"));
         for p in [src.join("knowledge").join("a"), tgt.join("knowledge")] {
-            std::fs::create_dir_all(p).unwrap();
+            crate::storage::make_dirs(p).unwrap();
         }
         let (s, t) = (src.to_string_lossy().into_owned(), tgt.to_string_lossy().into_owned());
         std::fs::write(src.join("harness.py"), "x").unwrap();

@@ -610,7 +610,7 @@ mod tests {
             .unwrap()
             .as_nanos();
         let dir = std::env::temp_dir().join(format!("lh_hooks_inst_{nanos}"));
-        fs::create_dir_all(dir.join(".claude")).unwrap();
+        harness_core::storage::make_dirs(dir.join(".claude")).unwrap();
         fs::write(
             dir.join(".claude").join("settings.json"),
             r#"{"permissions":{"allow":["Read"]}}"#,
@@ -630,7 +630,7 @@ mod tests {
 
         assert!(!is_terminal_only_project(&dir));
         for n in harness_core::storage::MEMORY_DIRS {
-            fs::create_dir_all(dir.join(n)).unwrap();
+            harness_core::storage::make_dirs(dir.join(n)).unwrap();
             assert!(is_terminal_only_project(&dir), "{n}");
             assert_eq!(find_terminal_only_root(&dir.join(n)).as_deref(), Some(dir.as_path()), "{n}");
             fs::remove_dir_all(dir.join(n)).unwrap();
@@ -643,22 +643,22 @@ mod tests {
         let base = std::env::temp_dir().join(format!("lh_hooks_home_{}", std::process::id()));
         let _ = fs::remove_dir_all(&base);
         let home = base.join("home");
-        fs::create_dir_all(home.join(".llm_harness").join("bin")).unwrap();
+        harness_core::storage::make_dirs(home.join(".llm_harness").join("bin")).unwrap();
         fs::write(home.join(".llm_harness").join("harness.py"), "").unwrap();
         let plain = home.join("work").join("plain");
-        fs::create_dir_all(&plain).unwrap();
+        harness_core::storage::make_dirs(&plain).unwrap();
         assert_eq!(root_below(&plain, Some(&home)), None, "a plain folder below a home with ~/.llm_harness is no project");
         fs::remove_file(home.join(".llm_harness").join("harness.py")).unwrap();
         assert_eq!(root_below(&plain, Some(&home)), None, "the home folder itself is never a project");
         let proj = home.join("work").join("proj");
-        fs::create_dir_all(proj.join("src")).unwrap();
+        harness_core::storage::make_dirs(proj.join("src")).unwrap();
         for n in harness_core::storage::MEMORY_DIRS {
-            fs::create_dir_all(proj.join(n)).unwrap();
+            harness_core::storage::make_dirs(proj.join(n)).unwrap();
             assert_eq!(root_below(&proj.join("src"), Some(&home)).as_deref(), Some(proj.as_path()), "{n}");
             fs::remove_dir_all(proj.join(n)).unwrap();
         }
         let inst = base.join("inst");
-        fs::create_dir_all(inst.join(".terminal-only").join("bin")).unwrap();
+        harness_core::storage::make_dirs(inst.join(".terminal-only").join("bin")).unwrap();
         fs::write(inst.join(".terminal-only").join("bin").join("llm_harness"), "").unwrap();
         assert_eq!(root_below(&inst, None), None, "a folder holding the installed program is an install");
         let _ = fs::remove_dir_all(&base);
@@ -736,7 +736,7 @@ mod tests {
             .unwrap()
             .as_nanos();
         let dir = std::env::temp_dir().join(format!("lh_hooks_dedup_{nanos}"));
-        fs::create_dir_all(dir.join(".claude")).unwrap();
+        harness_core::storage::make_dirs(dir.join(".claude")).unwrap();
         let existing = json!({
             "permissions": {"allow": ["Read"]},
             "hooks": {

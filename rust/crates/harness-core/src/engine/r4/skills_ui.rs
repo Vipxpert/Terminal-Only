@@ -1,4 +1,4 @@
-// /port-r1/rust/crates/harness-core/src/engine/r4/skills_ui.rs
+// /llm_harness/rust/crates/harness-core/src/engine/r4/skills_ui.rs
 //! harness.py L23807-23995: opening a skill, the skills and playbooks listings, and installing skills from a source.
 
 use super::layered::py_str;
@@ -165,7 +165,7 @@ pub fn license_line(folder: &str) -> String {
 }
 
 fn copy_tree(src: &Path, dst: &Path) -> std::io::Result<()> {
-    std::fs::create_dir_all(dst)?;
+    crate::storage::make_dirs(dst)?;
     for ent in std::fs::read_dir(src)?.flatten() {
         if ent.file_name() == ".git" {
             continue;
@@ -183,7 +183,7 @@ pub fn skills_install(source: &str, sub: &str, to: &str) -> i32 {
     let d = skill_layer_dirs();
     let dest_root = match to { "project" => os_path_join(&[".agents", "skills"]), "personal" => d[2].1.clone(), _ => d[3].1.clone() };
     let tmp = std::env::temp_dir().join(format!("harness-skill-{}-{}", std::process::id(), (now() * 1e6) as u64));
-    let _ = std::fs::create_dir_all(&tmp);
+    let _ = crate::storage::make_dirs(&tmp);
     let code = install_in(&url, &rf, &path, &dest_root, &tmp.to_string_lossy());
     let _ = std::fs::remove_dir_all(&tmp);
     code
@@ -283,7 +283,7 @@ fn install_in(url: &str, rf: &str, path: &str, dest_root: &str, tmp: &str) -> i3
         print("  [NOT INSTALLED] nothing changed");
         return 3;
     }
-    let _ = std::fs::create_dir_all(dest_root);
+    let _ = crate::storage::make_dirs(dest_root);
     for p in &plan {
         let target = py_str(&p["target"]);
         if Path::new(&target).exists() {

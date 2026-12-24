@@ -309,7 +309,7 @@ pub fn host_context_trim(agent: &str, root: Option<&str>, rec_path: Option<&str>
     if off && matches!(new.trim(), "" | "{}") {
         let _ = std::fs::remove_file(&path);
     } else {
-        let _ = std::fs::create_dir_all(dirname(&path));
+        let _ = crate::storage::make_dirs(dirname(&path));
         let tmp = format!("{}.tmp", path);
         std::fs::write(&tmp, py_text(&new)).unwrap_or_else(|e| panic!("OSError: {}", e));
         std::fs::rename(&tmp, &path).unwrap_or_else(|e| panic!("OSError: {}", e));
@@ -325,7 +325,7 @@ pub fn host_context_trim(agent: &str, root: Option<&str>, rec_path: Option<&str>
         let line = format!("/{}", rel);
         let have = if Path::new(&excl).is_file() { py_read(&excl).unwrap_or_default() } else { String::new() };
         if !have.split('\n').any(|l| l == line) {
-            let _ = std::fs::create_dir_all(dirname(&excl));
+            let _ = crate::storage::make_dirs(dirname(&excl));
             let add = format!("{}{}\n", if have.is_empty() || have.ends_with('\n') { "" } else { "\n" }, line);
             use std::io::Write as _;
             let mut f = std::fs::OpenOptions::new().append(true).create(true).open(&excl).unwrap_or_else(|e| panic!("OSError: {}", e));
@@ -375,7 +375,7 @@ pub fn new_turn_cli() {
         return;
     }
     let hid = host_session_id();
-    let _ = std::fs::create_dir_all(gv(&HARNESS_DIR));
+    let _ = crate::storage::make_dirs(gv(&HARNESS_DIR));
     let mut continued = false;
     let t = {
         let _lock = state_lock("new_turn_cli");
@@ -464,7 +464,7 @@ pub fn turn_end_cli() {
         print("TURN END skipped: no host session to mark");
         return;
     }
-    let _ = std::fs::create_dir_all(gv(&HARNESS_DIR));
+    let _ = crate::storage::make_dirs(gv(&HARNESS_DIR));
     {
         let _lock = state_lock("turn_end_cli");
         let mut data = load_json(&agent_turn_path(), json!({}));
@@ -538,7 +538,7 @@ pub fn footer_repeat() -> bool {
     }
     h["footer_mark"] = json!(mark);
     setdefault(&mut data, "hosts", json!({}))[hid.as_str()] = h;
-    let _ = std::fs::create_dir_all(gv(&HARNESS_DIR));
+    let _ = crate::storage::make_dirs(gv(&HARNESS_DIR));
     save_json(&agent_turn_path(), &data);
     false
 }

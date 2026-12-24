@@ -1,4 +1,4 @@
-// /port-r1/rust/crates/harness-core/src/engine/r4/notes_store.rs
+// /llm_harness/rust/crates/harness-core/src/engine/r4/notes_store.rs
 //! harness.py L22387-22631: machine notes, the notes file (load, write, print), the @NOTE_* operations, and how a script calls this file.
 
 use super::layer_print::layer_waiting_snapshot;
@@ -129,7 +129,7 @@ pub fn load_workspace_notes(path: Option<&str>) -> Result<(Vec<Value>, i64), Str
 pub fn write_workspace_notes(notes: &[Value], next_id: i64, path: Option<&str>) -> Result<(), String> {
     let path = path.filter(|p| !p.is_empty()).map(String::from).unwrap_or_else(|| gv(&WORKSPACE_NOTES_PATH));
     let dir = os_path_dirname(&path);
-    std::fs::create_dir_all(if dir.is_empty() { "." } else { &dir }).map_err(|e| e.to_string())?;
+    crate::storage::make_dirs(if dir.is_empty() { "." } else { &dir }).map_err(|e| e.to_string())?;
     let tmp = format!("{}.tmp", path);
     let mut body = format!("<!-- llm_harness_notes_next_id: {} -->\n", next_id);
     for note in notes {
@@ -353,7 +353,7 @@ mod tests {
     #[test]
     fn notes_file_matches_python() {
         let base = std::env::temp_dir().join("r4_notes");
-        let _ = std::fs::create_dir_all(&base);
+        let _ = crate::storage::make_dirs(&base);
         let good = base.join("good.md");
         std::fs::write(&good, "<!-- llm_harness_notes_next_id: 7 -->\r\n- [N001] plain note\n\n- [N003] [pin: a, mig-*] pinned || more\n- [N010] [own: me] my todo\n- [G002] [for: x] old style\n").unwrap();
         let bad = base.join("bad.md");

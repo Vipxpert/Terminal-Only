@@ -213,7 +213,7 @@ impl TrustStore {
     pub fn save(&self, ws: &Path) -> Result<(), String> {
         let path = trust_store_path(ws);
         if let Some(parent) = path.parent() {
-            fs::create_dir_all(parent).map_err(|e| format!("create trust dir failed: {e}"))?;
+            harness_core::storage::make_dirs(parent).map_err(|e| format!("create trust dir failed: {e}"))?;
         }
         let json = serde_json::to_string_pretty(self)
             .map_err(|e| format!("serialize trust store failed: {e}"))?;

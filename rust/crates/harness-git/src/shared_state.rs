@@ -27,7 +27,7 @@ pub fn is_python_sessions(path: &Path) -> bool {
 /// Run `f` holding `<dir>/state.lock`, the lock every Python harness run takes around its state updates.
 // Comment (invariant): Python locks the file with flock (msvcrt.locking on byte 0 on Windows) and never deletes it; std's File::lock is flock on Unix and LockFileEx from offset 0 on Windows, so the two harnesses exclude each other (the Windows overlap is not yet checked on a real machine)
 pub fn with_state_lock<T>(dir: &Path, wait: Duration, f: impl FnOnce() -> Result<T, String>) -> Result<T, String> {
-    fs::create_dir_all(dir).map_err(|e| format!("cannot create {}: {e}", dir.display()))?;
+    harness_core::storage::make_dirs(dir).map_err(|e| format!("cannot create {}: {e}", dir.display()))?;
     let path = dir.join("state.lock");
     let file = OpenOptions::new()
         .read(true)

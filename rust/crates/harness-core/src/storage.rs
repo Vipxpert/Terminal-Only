@@ -24,6 +24,37 @@ pub enum Moved {
     Both,
 }
 
+/// Create a folder and its parents, like Python's os.makedirs(p, exist_ok=True): a folder that is already there is never an error.
+// Comment (workaround): PM-212 (2026-12-23): on an SSHFS drive on Windows, mkdir on a folder that already exists answers access denied, and std::fs::create_dir_all returned that error without looking whether the folder was there, so the owner's Antigravity prompts were held back; Python's makedirs(exist_ok=True) passes, so a folder that exists before or after the attempt counts as made
+pub fn make_dirs<P: AsRef<Path>>(p: P) -> std::io::Result<()> {
+    let p = p.as_ref();
+    if p.is_dir() {
+        return Ok(());
+    }
+    match fs::DirBuilder::new().recursive(true).create(p) {
+        Err(_) if p.is_dir() => Ok(()),
+        r => r,
+    }
+}
+
+#[cfg(test)]
+mod make_dirs_tests {
+    use super::*;
+
+    #[test]
+    fn a_folder_already_there_is_made_and_a_file_in_the_way_is_an_error() {
+        let base = std::env::temp_dir().join(format!("make-dirs-{}", std::process::id()));
+        let deep = base.join("a").join("b");
+        assert!(make_dirs(&deep).is_ok() && deep.is_dir());
+        assert!(make_dirs(&deep).is_ok(), "a folder that is already there");
+        assert!(make_dirs(deep.to_str().unwrap()).is_ok(), "a &str path");
+        fs::write(base.join("f"), "x").unwrap();
+        assert!(make_dirs(base.join("f")).is_err(), "a file in the way");
+        assert!(make_dirs(base.join("f").join("g")).is_err(), "under a file");
+        let _ = fs::remove_dir_all(&base);
+    }
+}
+
 /// Whether this folder is the installed harness itself (~/.llm_harness), which shares the project folder's name and must never move.
 pub fn is_install(dir: &Path) -> bool {
     ["bin/llm_harness.exe", "bin/llm_harness", "trust.json", "workflow_commands.txt", "harness.py"].iter().any(|f| dir.join(f).is_file())
@@ -140,11 +171,11 @@ pub fn renamed_lines(text: &str) -> String {
     format!("{bom}{}", out.join("\n"))
 }
 
-/// The lock every run takes before it moves this project's memory folder: in the git folder all checkouts share, else beside the memory folder, never inside it.
-// Comment (decision): 2026-12-23: a lock in the harness home let runs from two homes move one project at once, and the loser put back the old .gitignore, leaving the moved folder not ignored (rename-qa, 2 of 4 rounds); the project is what both runs share
-// Comment (constraint): without git the state lock is inside the folder being renamed, and Windows refuses to rename a folder with a file open in it
-pub fn move_lock_path(root: &Path) -> PathBuf {
-    common_git_folder(root).map_or_else(|| root.join(format!("{NEW_DIR}.move.lock")), |g| g.join("llm_harness").join("memory_move.lock"))
+/// The lock every run takes before it moves this project's memory folder, in the git folder all checkouts share; None without git, where the caller locks in the harness home.
+// Comment (decision): 2026-12-23: a lock in the harness home let runs from two homes move one project at once, and the loser put back the old .gitignore, leaving the moved folder not ignored (rename-qa, 2 of 4 rounds); the project's git folder is what both runs share
+// Comment (decision): 2026-12-23: without git a lock file beside the memory folder stayed in the project root after every move, where a later git add -A would commit it (rename-qa, 10 of 10), so there the lock stays in the harness home, and move_project_dir's re-check keeps runs from two homes safe; never inside the folder, since Windows refuses to rename a folder with a file open in it
+pub fn move_lock_path(root: &Path) -> Option<PathBuf> {
+    common_git_folder(root).map(|g| g.join("llm_harness").join("memory_move.lock"))
 }
 
 /// Put back the files a failed move changed, but not one somebody changed since.
@@ -196,15 +227,24 @@ pub fn move_project_dir(root: &Path) -> Result<Moved, String> {
         put_back(&plan);
         return Err(format!("{NEW_DIR} appeared during the move; nothing changed"));
     }
-    if let Err(e) = fs::rename(&old, &new) {
+    #[cfg(test)]
+    let renamed = if TEST_RENAME_REFUSED.lock().unwrap_or_else(|e| e.into_inner()).as_deref() == Some(root) { Err(std::io::Error::new(std::io::ErrorKind::PermissionDenied, "Access is denied. (os error 5)")) } else { fs::rename(&old, &new) };
+    #[cfg(not(test))]
+    let renamed = fs::rename(&old, &new);
+    if let Err(e) = renamed {
         if moved_by_another() {
             return Ok(Moved::Nothing);
         }
         put_back(&plan);
-        return Err(format!("{OLD_DIR} could not be renamed ({e}); nothing changed"));
+        // Comment (constraint): Windows refuses to rename a folder while a program holds a file in it open (an editor, a virus scanner, Docker Desktop's file sharing for a running sandbox); the run goes on with the old folder, and the next run tries again
+        return Err(format!("{OLD_DIR} could not be renamed to {NEW_DIR} ({e}); nothing changed, the harness goes on using {OLD_DIR}, and the next run tries again (on Windows a program holding a file in it open stops the rename: close it, or switch trust off for a running sandbox)"));
     }
     Ok(Moved::Moved)
 }
+
+/// The project root whose rename a test refuses, as Windows does for a folder a program holds open.
+#[cfg(test)]
+pub static TEST_RENAME_REFUSED: std::sync::Mutex<Option<PathBuf>> = std::sync::Mutex::new(None);
 
 #[cfg(test)]
 mod tests {
@@ -213,13 +253,13 @@ mod tests {
     fn project(tag: &str) -> std::path::PathBuf {
         let p = std::env::temp_dir().join(format!("storage_{tag}_{}", std::process::id()));
         let _ = fs::remove_dir_all(&p);
-        fs::create_dir_all(&p).unwrap();
+        make_dirs(&p).unwrap();
         p
     }
 
     fn put(root: &Path, rel: &str, text: &str) {
         let p = root.join(rel);
-        fs::create_dir_all(p.parent().unwrap()).unwrap();
+        make_dirs(p.parent().unwrap()).unwrap();
         fs::write(p, text).unwrap();
     }
 
@@ -251,9 +291,9 @@ mod tests {
     #[test]
     fn the_move_lock_is_in_the_project() {
         let r = project("movelock");
-        assert_eq!(move_lock_path(&r), r.join(".terminal-only.move.lock"));
+        assert_eq!(move_lock_path(&r), None, "without git the caller locks in the harness home");
         put(&r, ".git/HEAD", "ref: refs/heads/main\n");
-        assert_eq!(move_lock_path(&r), r.join(".git").join("llm_harness").join("memory_move.lock"));
+        assert_eq!(move_lock_path(&r), Some(r.join(".git").join("llm_harness").join("memory_move.lock")));
         let _ = fs::remove_dir_all(&r);
     }
 
@@ -264,7 +304,7 @@ mod tests {
         put(&main, ".git/HEAD", "ref: refs/heads/main\n");
         put(&main, ".git/worktrees/wt/commondir", "../..\n");
         put(&wt, ".git", &format!("gitdir: {}\n", main.join(".git/worktrees/wt").display()));
-        fs::create_dir_all(&plain).unwrap();
+        make_dirs(&plain).unwrap();
         assert_eq!((own_state_dir(&main), shared_state_dir(&main)), (main.join(".git/llm_harness"), main.join(".git/llm_harness")));
         assert_eq!(own_state_dir(&wt), main.join(".git/worktrees/wt/llm_harness"));
         assert_eq!(shared_state_dir(&wt).parent().unwrap().canonicalize().unwrap(), main.join(".git").canonicalize().unwrap());

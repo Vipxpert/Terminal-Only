@@ -56,6 +56,50 @@ On the page:
 
 First slice: the UI advisor, end to end, with the case above replayed as its test. Done when that session, told to keep going after its design was accepted, hands over instead of building.
 
+### 1d. The git holder
+
+Owner, 2026-12-23: the git duty is essential in every git project and has to begin somewhere, until it is split off. It must reach the same quality in a project of many manual chats as under one leader. The case behind it: a project with many chats, where a git chat opened late had to rebuild from the code what was pushed, whose files were left over and what belonged in the changelog. Only the session that did the work knows what changed; only one session may do the shared git work.
+
+**Who holds it**
+
+- A git project always has exactly one git holder. It is a duty beside a role, not a role that needs its own chat.
+- The first session of the project holds it unasked. A leader who holds it does so for its workers. A later session does not get it.
+- **It moves with the owner's y**: when another session asks for it, or runs an action only the holder may run while the holder is IDLE. One question, in the desk tab for auto-shell and as a [y/N] at the terminal in manual chat. A quiet chat is never declared dead: IDLE only allows the question. While the holder is active, the action is refused and names it; the owner can still move the duty.
+- A holder that ends or is unclaimed hands it to the session it names. With none named, the next session that opens takes it and is told so.
+- **Split**: a session opened with the role `release` takes the duty along, by the same y that opens it. The harness may suggest a split when several sessions are active and unpushed or ownerless work piles up.
+
+**Who does what**
+
+- Every session commits its own files, on its own branch. It may bring the base branch into its own branch, push its own branch, and restore its own files.
+- Only the holder merges into the base branch, pushes it, tags, and writes the changelog and the readme's release parts. It alone restores or discards files that belong to no session. The owner's approvals for push, tag and merge stay as they are.
+- `release` is a role like the others: it delivers a release, and ends when the tag is on the remote and changelog and readme match it. Its files by default are the changelog, the readme, the ignore and attribute files and the version manifests; the owner can widen them.
+
+**The release line**
+
+- A `feat`, `fix` or `perf` commit by a session that is not the holder carries `Release-Note: <what changed for the user, and why>`, and `Docs-Impact: readme` when the readme is affected. The commit is refused without the note. These are git trailers, so they travel with merges and pushes and need no file of their own. They become public with a push and hold nothing private.
+- A holder's own commit writes the changelog line directly, as today. No other session edits the changelog, so [L1-Git Gate] and the reminder after a commit say what fits the session.
+- Folding or re-slicing commits keeps every note.
+- Commits made before this have no note. For those the holder reads the subject and the change, and asks the session that made it; it marks what stays unknown and never guesses.
+
+**What each one sees**
+
+- The holder's footer: what is not pushed, files of no session, open reviews, branches not merged, what blocks the tag, and the number of release lines since the last tag. The lines themselves print on request, grouped by session.
+- Any other terminal chat: its own unfinished work, whatever touches files it holds or waits for, and one line that names the holder with the counts. `@SESSIONS` still prints everything.
+- The page shows all sessions, and a small badge on the holder.
+
+**A release, in order.** This is what one leader does today, written down so that any holder does the same:
+
+1. Every session's work is merged, or named as left out.
+2. The merged result is tested as a whole before it reaches the base branch.
+3. The changelog is written from the lines since the last tag, and every line is used or named as left out.
+4. The readme is compared with each line marked `readme`.
+5. The owner approves, the holder pushes, and checks that the remote has it.
+6. The owner approves the tag, and the holder checks it on the remote.
+
+Slices: (1) the holder is recorded, moved and shown, with the shorter footer; (2) release lines and who writes the changelog; (3) the limits on merge, push, tag and restore; (4) the `release` role and its playbook; (5) the badge on the page.
+
+Done when three manual chats work in one project, a fourth takes the duty with one y, and its changelog names every change of the other three without reading their code; and when a project with one session notices nothing new.
+
 ### What the engine records and the page reads
 
 - Role definitions are data in `workflow_commands.txt`: name, default privileges, what it delivers, when it ends. The page takes the list from the engine and keeps no copy of its own.

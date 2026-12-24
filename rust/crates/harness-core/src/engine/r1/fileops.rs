@@ -218,6 +218,12 @@ fn file_branch_parts(rel: &str, trees: &[Vec<String>], is_dir: impl Fn(&str) -> 
                 continue;
             }
             let file_ind = indent_of(&lines[file_idx]);
+            // Comment (decision): 2026-12-23 (PM-129, harness.py parity): a file node's own description ('m.py (Module with helper_one ...)', 'u.py (Uses # Stage: Tracked Stage)') describes its names and stages too, so a name it already mentions gives no reminder and a stage it names makes the file's stages tracked
+            let (_, own) = tree_split(&lines[file_idx]);
+            if let Some((_, desc)) = own.split_once(" (") {
+                anchors.push(desc.to_string());
+                heads.push(desc.to_string());
+            }
             for ln in &lines[file_idx + 1..] {
                 if ln.trim().is_empty() {
                     continue;
@@ -239,6 +245,25 @@ fn file_branch_parts(rel: &str, trees: &[Vec<String>], is_dir: impl Fn(&str) -> 
         }
     }
     (anchors, heads)
+}
+
+#[cfg(test)]
+mod stage_rename_tests {
+    use super::*;
+
+    // Comment (decision): PM-201 (2026-12-23): a renamed '# Stage' in a file whose stages its tree node lists must give a reminder with both names, as harness.py does; this pins the branch lookup and the check for each name on the real code
+    #[test]
+    fn a_renamed_stage_the_tree_tracks_is_reported_both_ways() {
+        let tree = "# /llm_harness/docs/trees/tree_master.txt\n/llm_harness (fixture)\n\u{2514}\u{2500}\u{2500} a.py (Module)\n    \u{251c}\u{2500}\u{2500} # Stage: Alpha (L2-L2)\n    \u{2514}\u{2500}\u{2500} run() (runs)\n";
+        let trees = vec![lines_of(tree)];
+        let before = structure_sig("# /llm_harness/a.py\n# Stage: Alpha\ndef run():\n    pass\n");
+        let after = structure_sig("# /llm_harness/a.py\n# Stage: Beta\ndef run():\n    pass\n");
+        let branch = file_branch_parts("a.py", &trees, |_| false);
+        assert!(before.contains("# Stage: Alpha") && after.contains("# Stage: Beta"), "{before:?} {after:?}");
+        assert!(branch_documented("# Stage: Alpha", &branch), "the old stage is the tree's: {branch:?}");
+        assert!(!branch_documented("# Stage: Beta", &branch), "the new one is not yet");
+        assert!(branch_documented("run", &branch));
+    }
 }
 
 fn branch_documented(sym: &str, branch: &(Vec<String>, Vec<String>)) -> bool {
@@ -744,6 +769,16 @@ mod tests {
         let Some(want) = want else { return };
         assert_eq!(got.iter().map(|l| format!("{}\n", l)).collect::<String>(), want);
         assert_eq!(got.len(), 3);
+    }
+
+    #[test]
+    fn a_file_nodes_own_description_documents_its_names_and_stages() {
+        let src = format!("/fake_root_no_dir\n    {T_MID}m.py (Module with helper_one and the main loop)\n    {T_END}u.py (Uses # Stage: Tracked Stage)\n");
+        let trees = vec![lines_of(&src)];
+        let (m, u) = (file_branch_parts("m.py", &trees, |_| false), file_branch_parts("u.py", &trees, |_| false));
+        assert!(branch_documented("helper_one", &m) && !branch_documented("brand_new", &m), "{m:?}");
+        assert!(branch_documented("# Stage: Tracked Stage", &u) && !branch_documented("# Stage: Renamed Part", &u), "{u:?}");
+        assert!(!branch_documented("helper_one", &u), "another file's description documents nothing here");
     }
 
     #[test]

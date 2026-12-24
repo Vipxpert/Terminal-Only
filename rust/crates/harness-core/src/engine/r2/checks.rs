@@ -1,4 +1,4 @@
-// /llm_harness.swarm-readme-intro-integrate/rust/crates/harness-core/src/engine/r2/checks.rs
+// /llm_harness/rust/crates/harness-core/src/engine/r2/checks.rs
 // harness.py 7290-7380: the user's project check commands (--check), running them after a change, and --link.
 
 use super::pyutil::*;
@@ -235,6 +235,8 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn run_check_command_reports_exit_and_output() {
+        // Comment (constraint): the suite ports change the process's working folder while they hold SERIAL; beside them the shell here started in a deleted folder and said so in the output
+        let _g = crate::engine::suite_ports::SERIAL.lock().unwrap_or_else(|e| e.into_inner());
         let (rc, out) = run_check_command("echo hi; exit 3");
         assert_eq!(rc, CheckRc::Code(3));
         assert_eq!(out, "hi");

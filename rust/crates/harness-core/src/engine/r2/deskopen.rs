@@ -41,17 +41,48 @@ fn env_is(k: &str, v: &str) -> bool {
 
 
 static REVIEW_DUE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+static REVIEW_ASKED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 /// This script committed trusted work: its review is queued by desk_review_flush, once the script has made its last commit.
 pub fn desk_review_due() {
     REVIEW_DUE.store(true, std::sync::atomic::Ordering::SeqCst);
 }
 
-/// Queue the review this script's commits asked for, if any.
+/// This script recommended an answer: its review opens whatever it holds.
+pub fn desk_review_asked() {
+    REVIEW_ASKED.store(true, std::sync::atomic::Ordering::SeqCst);
+    desk_review_due();
+}
+
+/// Queue the review this script's commits asked for, if any; one that holds only docs or memory waits for the next one, unless the chat recommended an answer.
+// Comment (decision): 2026-12-23: the owner had to answer a review, and wait for the keep, for a mock-up and notes alone; that work stays listed as not reviewed and is part of the next review
 pub fn desk_review_flush() {
-    if REVIEW_DUE.swap(false, std::sync::atomic::Ordering::SeqCst) {
-        desk_queue_review();
+    let asked = REVIEW_ASKED.swap(false, std::sync::atomic::Ordering::SeqCst);
+    if !REVIEW_DUE.swap(false, std::sync::atomic::Ordering::SeqCst) {
+        return;
     }
+    if !asked && review_docs_only() {
+        print("  [DESK] only docs or project memory wait for review, so none was opened: they are part of the next one ('@DESK --recommend <key> | <why>' opens it now)");
+        return;
+    }
+    desk_queue_review();
+}
+
+/// Whether everything the checkpoint holds is docs or project memory; false when git cannot say.
+fn review_docs_only() -> bool {
+    let cp = vget(vget(&load_json(Path::new(&trust_path()), json!({})), &trust_key()), "checkpoint").clone();
+    let (base, branch) = (vtext(vget(&cp, "base_sha")), vtext(vget(&cp, "branch")));
+    if base.is_empty() || branch.is_empty() {
+        return false;
+    }
+    let (rc, out, _) = crate::engine::r1::git::run_git(&["diff", "--name-only", "--no-renames", &base, &branch]);
+    rc == 0 && docs_only(&out)
+}
+
+/// Whether a list of changed paths, one a line, names only docs or project memory; an empty list does not.
+fn docs_only(paths: &str) -> bool {
+    let mut names = paths.lines().map(str::trim).filter(|l| !l.is_empty()).peekable();
+    names.peek().is_some() && names.all(|p| p.starts_with("docs/") || crate::storage::in_memory_dir(p))
 }
 
 /// After a trusted chat's commit: '--trust review' waits in its desk tab, queued once, with no wait.
@@ -409,6 +440,14 @@ pub fn desk_runs_in_view(item: &Value) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_docs_and_memory_wait_for_the_next_review() {
+        assert!(docs_only("docs/prototypes/a.html\n.llm_harness/notes.md\n.terminal-only/notes.md\n"));
+        for other in ["", "docs/a.md\nrun.cmd\n", "src/docs/a.rs\n", "README.md\n"] {
+            assert!(!docs_only(other), "{other:?} opens a review");
+        }
+    }
 
     #[test]
     fn rows_and_flags() {

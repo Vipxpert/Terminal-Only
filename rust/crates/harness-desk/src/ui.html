@@ -104,7 +104,7 @@ h2{font:600 11.5px var(--font-sans);letter-spacing:.04em;text-transform:uppercas
 .msg-bubble{position:absolute;z-index:11;transform:translate(-50%,-50%);width:214px;display:flex;flex-direction:column;gap:3px;padding:6px 9px;border-radius:10px;background:rgba(255,255,255,.82);backdrop-filter:blur(2px);border:1px solid #d4d4d8;box-shadow:0 3px 10px rgba(24,24,27,.08);font:500 10.8px/1.3 var(--font-sans);color:var(--ink-body);cursor:grab;user-select:none;touch-action:none;transition:width .16s ease,border-color .15s ease,box-shadow .18s ease}.msg-bubble.sel{z-index:19;border-color:var(--gold);background:#fffbeb}.msg-bubble:not(.dragging):hover{z-index:24;width:288px;padding:8px 11px;border-color:#71717a;background:rgba(255,255,255,.95);box-shadow:0 12px 28px rgba(24,24,27,.16)}.msg-bubble.dragging{cursor:grabbing;z-index:26}
 .m-top{display:flex;align-items:center;gap:5px;min-width:0}.m-route{font:600 10.4px/1.2 var(--font-sans);color:var(--ink-strong);overflow:hidden;white-space:nowrap;text-overflow:ellipsis}.m-top-r{margin-left:auto;display:inline-flex;align-items:center;gap:4px}.m-st-tag{font:600 9.2px var(--font-mono);color:var(--ink-muted)}.m-txt{font:500 11.1px/1.36 var(--font-sans);color:var(--ink-body);white-space:pre-line;word-break:break-word;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;padding-right:6px}.msg-bubble:not(.dragging):hover .m-txt{display:block;-webkit-line-clamp:unset;max-height:calc(1.36em * 10);overflow-y:auto;overscroll-behavior:contain;margin-top:2px;padding-top:4px;border-top:1px solid var(--hair);cursor:default}.m-foot{display:none;align-items:center;gap:5px;margin-top:4px;padding-top:4px;border-top:1px solid var(--hair)}.msg-bubble:not(.dragging):hover .m-foot{display:flex}.m-id{margin-left:auto;font:600 9.6px var(--font-mono);color:var(--ink-muted)}
 /* Docked drawer & calm monochrome composer */
-.drawer{position:relative;flex:none;width:0;overflow:hidden;background:#fff;border-left:1px solid transparent;transition:width .28s var(--ease-spring),border-color .2s ease}.t-node.front{z-index:20}.t-node.rc{border-left:3px solid var(--rc,#d4d4d8)}.n-role{display:flex;align-items:center;gap:6px;margin-bottom:2px;min-width:0;font:700 12.5px var(--font-sans);color:var(--rc,#3f3f46)}.n-role b{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.n-role b.none{color:#71717a;font-weight:600;font-style:italic}.n-role .hint{font:500 10.5px var(--font-sans);color:#71717a;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.d-st{margin-left:auto;flex:none;font:600 9.8px var(--font-mono);padding:1px 6px;border-radius:99px;background:#dcfce7;color:#166534}.d-st.waiting{background:#fef3c7;color:#92400e}.d-st.delivered{background:#e0e7ff;color:#3730a3}.d-st.handed{background:#e0f2fe;color:#075985}.d-st.ended,.d-st.unknown{background:#f4f4f5;color:#71717a}.n-owes{font:500 11px var(--font-sans);color:#52525b;margin:0 0 3px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.n-owes .to{color:#0369a1;font-weight:600}.chip.priv{font-size:9.6px;opacity:.78}.ft.small{font-size:90%;opacity:.85}.tree-edges path.hand-edge{stroke:#0284c7;stroke-opacity:1;stroke-width:1.6;stroke-dasharray:2 4}.drawer.resizing{transition:none}.drawer.open{width:var(--dw,360px);border-left-color:var(--hair);box-shadow:-12px 0 28px -18px rgba(15,23,42,.18)}.d-grip{position:absolute;left:0;top:0;bottom:0;width:6px;cursor:col-resize;z-index:2;touch-action:none}.d-grip:hover,.drawer.resizing .d-grip{background:rgba(113,113,122,.18)}.d-in{width:var(--dw,360px);height:100%;overflow:auto;padding:16px 18px}.d-head{display:flex;align-items:center;gap:8px}.sec{margin-top:14px;font:700 10px var(--font-display);letter-spacing:.07em;text-transform:uppercase;color:var(--ink-muted)}.val{margin-top:4px;font-size:12.4px;color:var(--ink-body);line-height:1.45;word-break:break-word}.files code{display:inline-block;margin:4px 4px 0 0;font:500 11px var(--font-mono);background:var(--bg-subtle);border:1px solid var(--hair);border-radius:6px;padding:2px 6px}.contract{margin-top:6px;padding:8px 10px;border-radius:8px;background:var(--bg-subtle);border:1px solid var(--hair);font-size:12px}
+.drawer{position:relative;flex:none;width:0;overflow:hidden;background:#fff;border-left:1px solid transparent;transition:width .28s var(--ease-spring),border-color .2s ease}.t-node.front{z-index:20}:root{--t:.22s}@media (prefers-reduced-motion:reduce){:root{--t:0s}}.t-node.has-ch:not(.has-con){width:330px}.t-node.found{border-color:var(--gold);box-shadow:0 0 0 3px rgba(217,119,6,.18)}.chs{overflow:hidden;border-radius:8px;border:1px solid var(--hair);background:#fff;margin-top:3px}.chs:empty{display:none}.ch{padding:7px 9px;border-top:1px solid var(--hair)}.ch:first-child{border-top:0}.ch:hover,.ch.sel{background:var(--bg-subtle)}.ch-l{display:flex;align-items:center;gap:6px;width:100%;border:0;background:none;padding:0;text-align:left;font:600 11.8px/1.35 var(--font-sans);color:var(--ink-strong);cursor:pointer}.ch-l:focus-visible{outline:0}.ch:has(.ch-l:focus-visible){outline:2px solid var(--ink-strong);outline-offset:-2px;border-radius:8px}.ch-t{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis}.ch-on{font:500 9.8px var(--font-mono);color:var(--ink-muted);border:1px solid var(--hair);border-radius:999px;padding:0 6px;background:#fff;white-space:nowrap;max-width:45%;overflow:hidden;text-overflow:ellipsis}.ch-a{display:flex;gap:5px;flex-wrap:wrap;margin:6px 0 1px 13px}.ch-a:empty{display:none}.ch-s{margin:3px 0 0 13px;font-size:10.8px;color:var(--ink-faint)}.ch-b{border:1px solid var(--hair);background:#fff;color:var(--ink-body);font:600 11px var(--font-sans);padding:3px 8px;border-radius:7px;cursor:pointer}.ch-b:hover{border-color:#a1a1aa}.ch-b.ok{background:#18181b;border-color:#18181b;color:#fff}.ch-b.no{background:#b91c1c;border-color:#b91c1c;color:#fff}.ch-b:disabled{opacity:.5;cursor:default}#askDlg{width:360px;border:1px solid var(--hair);border-radius:12px;padding:16px 18px;color:var(--ink-strong);box-shadow:0 18px 44px rgba(24,24,27,.22);opacity:0;transform:translateY(10px) scale(.98);transition:opacity var(--t),transform var(--t) cubic-bezier(.22,1,.36,1),overlay var(--t) allow-discrete,display var(--t) allow-discrete}#askDlg::backdrop{background:rgba(24,24,27,.28);opacity:0;transition:opacity var(--t),overlay var(--t) allow-discrete,display var(--t) allow-discrete}#askDlg[open]{opacity:1;transform:none}#askDlg[open]::backdrop{opacity:1}@starting-style{#askDlg[open]{opacity:0;transform:translateY(10px) scale(.98)}#askDlg[open]::backdrop{opacity:0}}#askDlg h2{margin:0 0 5px;font-size:14px}#askDlg p{margin:0 0 14px;font-size:12.4px;line-height:1.45;color:var(--ink-body)}#askDlg div{display:flex;justify-content:flex-end;gap:7px}#askDlg .ch-b{padding:6px 12px;font-size:12px}.g-pf{display:inline-block;max-width:100%}.g-pf summary{cursor:pointer;list-style:none}.g-pf summary::-webkit-details-marker{display:none}.g-pf-l{margin-top:4px;font:500 10px/1.4 var(--font-mono);color:var(--ink-muted);word-break:break-all}.n-role{display:flex;align-items:center;gap:6px;margin-bottom:2px;min-width:0;font:700 12.5px var(--font-sans);color:var(--rc,#3f3f46)}.n-role b{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.n-role b.none{color:#71717a;font-weight:600;font-style:italic}.n-role .hint{font:500 10.5px var(--font-sans);color:#71717a;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.d-st{margin-left:auto;flex:none;font:600 9.8px var(--font-mono);padding:1px 6px;border-radius:99px;background:#dcfce7;color:#166534}.d-st.waiting{background:#fef3c7;color:#92400e}.d-st.delivered{background:#e0e7ff;color:#3730a3}.d-st.handed{background:#e0f2fe;color:#075985}.d-st.ended,.d-st.unknown{background:#f4f4f5;color:#71717a}.n-owes{font:500 11px var(--font-sans);color:#52525b;margin:0 0 3px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.n-owes .to{color:#0369a1;font-weight:600}.chip.priv{font-size:9.6px;opacity:.78}.ft.small{font-size:90%;opacity:.85}.tree-edges path.hand-edge{stroke:#0284c7;stroke-opacity:1;stroke-width:1.6;stroke-dasharray:2 4}.drawer.resizing{transition:none}.drawer.open{width:var(--dw,360px);border-left-color:var(--hair);box-shadow:-12px 0 28px -18px rgba(15,23,42,.18)}.d-grip{position:absolute;left:0;top:0;bottom:0;width:6px;cursor:col-resize;z-index:2;touch-action:none}.d-grip:hover,.drawer.resizing .d-grip{background:rgba(113,113,122,.18)}.d-in{width:var(--dw,360px);height:100%;overflow:auto;padding:16px 18px}.d-head{display:flex;align-items:center;gap:8px}.sec{margin-top:14px;font:700 10px var(--font-display);letter-spacing:.07em;text-transform:uppercase;color:var(--ink-muted)}.val{margin-top:4px;font-size:12.4px;color:var(--ink-body);line-height:1.45;word-break:break-word}.files code{display:inline-block;margin:4px 4px 0 0;font:500 11px var(--font-mono);background:var(--bg-subtle);border:1px solid var(--hair);border-radius:6px;padding:2px 6px}.contract{margin-top:6px;padding:8px 10px;border-radius:8px;background:var(--bg-subtle);border:1px solid var(--hair);font-size:12px}
 .msg-list{display:flex;flex-direction:column;gap:7px;margin-top:6px}.msg-card{padding:9px 11px;background:#fafafa;border:1px solid var(--hair);border-radius:10px 10px 10px 4px;cursor:pointer;transition:border-color .12s ease,background-color .12s ease}.msg-card:hover{border-color:#a1a1aa;background:#fff}.msg-card.sel{border-color:#71717a;background:#f4f4f5}.msg-card.mine{border-radius:10px 10px 4px 10px;background:#f4f4f5}.msg-card.handled{opacity:.56;background:#f4f4f5;cursor:not-allowed}.msg-meta{display:flex;align-items:center;gap:5px;font-size:10.6px;color:var(--ink-muted);margin-bottom:3px;flex-wrap:wrap}.msg-meta b{font:600 10.4px var(--font-mono);color:var(--ink-strong)}.m-st{margin-left:auto;font:600 9.6px var(--font-mono);padding:1px 6px;border-radius:999px;border:1px solid var(--hair);background:var(--bg-subtle);color:var(--ink-muted)}.msg-body{font-size:12.2px;color:var(--ink-body);line-height:1.42;white-space:pre-line;word-break:break-word;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3;overflow:hidden;padding-right:6px}.msg-card:hover .msg-body{display:block;-webkit-line-clamp:unset;max-height:calc(1.42em * 12);overflow-y:auto;overscroll-behavior:contain}.msg-acts{display:flex;gap:5px;margin-top:6px}.msg-act{border:1px solid var(--hair);background:#fff;color:var(--ink-muted);font:600 10.4px var(--font-sans);padding:2px 7px;border-radius:6px;cursor:pointer}.msg-act:hover:not(:disabled){border-color:#a1a1aa;color:var(--ink-strong);background:var(--bg-subtle)}.msg-act.del:hover:not(:disabled){border-color:#f87171;background:#fef2f2;color:#b91c1c}
 .msg-reply-box{margin-top:10px;padding-top:10px;border-top:1px solid var(--hair);display:flex;flex-direction:column;gap:0}.reply-bar{display:grid;grid-template-rows:0fr;opacity:0;transition:grid-template-rows .2s var(--ease-soft),opacity .16s ease}.reply-bar.open{grid-template-rows:1fr;opacity:1}.reply-bar-in{overflow:hidden;min-height:0}.reply-bar.open .reply-bar-in{padding-bottom:7px}.reply-pill{display:flex;align-items:center;justify-content:space-between;gap:6px;padding:4px 6px 4px 9px;border-radius:7px;background:#f4f4f5;border:1px solid #d4d4d8;font-size:11.2px;color:var(--ink-body)}.reply-x{border:0;background:transparent;color:var(--ink-muted);font:700 13px/1 var(--font-sans);cursor:pointer;width:18px;height:18px;border-radius:5px}.reply-x:hover{background:#e4e4e7;color:var(--ink-strong)}
 .send-btn{position:relative;display:inline-grid;place-items:center;min-width:112px}.send-btn .sb-lbl{grid-area:1/1;white-space:nowrap;transition:opacity .18s ease}.send-btn[data-mode="msg"] .sb-rep{opacity:0;pointer-events:none}.send-btn[data-mode="reply"]{background:#e4e4e7;border-color:#71717a;color:var(--ink-strong)}.send-btn[data-mode="reply"] .sb-msg{opacity:0;pointer-events:none}.send-btn[data-mode="reply"] .sb-rep{opacity:1}
@@ -145,7 +145,7 @@ h2{font:600 11.5px var(--font-sans);letter-spacing:.04em;text-transform:uppercas
   </div></div></section>
   <section class="view" id="view-sessions">
    <div class="tree-head" id="treeHead">
-    <div class="tree-bar"><button type="button" class="tree-title-btn" data-act="tog-head" id="headTog" title="Collapse Session tree header"><span class="ms">expand_less</span><h1>Session tree</h1></button><div class="seg" id="layoutSeg"><button class="on" data-act="layout" data-lay="horizontal">Horizontal</button><button data-act="layout" data-lay="vertical">Vertical</button><button data-act="layout-reset">Reset</button><button data-act="layout-restore" id="layRestore" title="Bring back the card positions you set by hand">My layout</button><button data-act="layout-earlier" id="layEarlier" title="Swap in the hand-placed layout you had before" style="display:none">Earlier</button></div><button class="fc on" data-act="tog-msgs" id="msgTog">Messages <span class="cnt" id="msgLineCnt">0</span></button><button class="fc" data-act="tog-cons" id="conTogBtn">Consoles <span class="cnt" id="openConCnt">0</span></button><button class="fc on" data-act="tog-filts" id="filtTog">Filters</button><button class="btn pri" type="button" data-act="sess-open-form">+ Session</button><button class="btn" type="button" data-act="team-open">+ Team</button><button class="btn" type="button" data-act="msg-open-form">+ Message</button><button class="btn" type="button" data-act="unf-open" title="Sessions holding files, uncommitted changes or unanswered waits">Unfinished work</button><span class="hint">Scroll to zoom &middot; Drag canvas to pan &middot; <kbd>/</kbd> search</span></div>
+    <div class="tree-bar"><button type="button" class="tree-title-btn" data-act="tog-head" id="headTog" title="Collapse Session tree header"><span class="ms">expand_less</span><h1>Session tree</h1></button><div class="seg" id="layoutSeg"><button class="on" data-act="layout" data-lay="horizontal">Horizontal</button><button data-act="layout" data-lay="vertical">Vertical</button><button data-act="layout-reset">Reset</button><button data-act="layout-restore" id="layRestore" title="Bring back the card positions you set by hand">My layout</button><button data-act="layout-earlier" id="layEarlier" title="Swap in the hand-placed layout you had before" style="display:none">Earlier</button></div><button class="fc on" data-act="tog-msgs" id="msgTog">Messages <span class="cnt" id="msgLineCnt">0</span></button><button class="fc" data-act="next-wait" id="nextWait" disabled>Nothing waits for you</button><button class="fc" data-act="tog-cons" id="conTogBtn">Consoles <span class="cnt" id="openConCnt">0</span></button><button class="fc on" data-act="tog-filts" id="filtTog">Filters</button><button class="btn pri" type="button" data-act="sess-open-form">+ Session</button><button class="btn" type="button" data-act="team-open">+ Team</button><button class="btn" type="button" data-act="msg-open-form">+ Message</button><button class="btn" type="button" data-act="unf-open" title="Sessions holding files, uncommitted changes or unanswered waits">Unfinished work</button><span class="hint">Scroll to zoom &middot; Drag canvas to pan &middot; <kbd>/</kbd> search</span></div>
     <div class="tree-extra-wrap"><div class="tree-extra-in"><div class="goal-pill"><b>Goal</b><span id="goalTop">No goal set</span></div><div id="teamBar"></div><div id="groupBar"></div><div class="tree-filters" id="tFilters"></div></div></div>
    </div>
    <div class="tree-body"><div class="tree-vp" id="treeVp"><button type="button" class="head-expand-pill" data-act="tog-head" title="Expand session tree header"><span class="ms" style="font-size:15px">expand_more</span>Session tree</button><div class="tree-stage" id="treeStage"><svg class="tree-edges" id="treeSvg"></svg><div id="treeNodes"></div><div id="treeBubbles"></div><svg class="tree-dots" id="treeDots"></svg></div><div class="zoom-pill"><button type="button" data-act="zoom-out" title="Zoom out">&minus;</button><button type="button" class="zp-val" id="zoomPct" data-act="zoom-reset" title="Reset to 100%">100%</button><button type="button" data-act="zoom-in" title="Zoom in">+</button><button type="button" data-act="zoom-fit" title="Fit all sessions into viewport">Fit</button></div></div><aside class="drawer" id="drawer"><div class="d-grip" id="dGrip" title="Drag to resize; double-click for the default width"></div><div class="d-in" id="dIn"></div></aside></div>
@@ -170,7 +170,7 @@ var API=window.__HARNESS_API__||null;
 var LIVE=!!(API&&API.live&&API.token);
 var STATIC_DATA=Array.isArray(window.homeData)?window.homeData:[];
 var PROJECTS=[],ACTIVE_WS='',ACTIVE_IDX=0,STATE=null,LAST_FETCH=0;
-var VIEW='projects',LAYOUT='horizontal',Q='',XQ=false,SEL_F=[],XF=false,PEEK='';
+var VIEW='projects',LAYOUT='horizontal',Q='',XQ=false,SEL_F=[],XF=false;
 var LAY_PRESET={},FRONT='',POS={},CUSTOM={},MSG_POS={},MSG_CUSTOM={},NODE_CONS={},CON_LOGS={},SEL='',SEL_MSG='',SEL_REPLY='',DRAWER_MODE='',EDIT_NOTE='',SEL_TEAM_IDX=-1,SHOW_MSGS=true,FILT_COL=false,HEAD_COL=false,HIDE=false,OPEN_DD='';
 var TF={q:{v:'',x:false},job:{v:[],x:false},duty:{v:[],x:false},role:{v:[],x:false},lens:{v:[],x:false},work:{v:[],x:false}};
 var ZOOM=1,PAN_X=0,PAN_Y=0,DRAG_ACT=null,DRAG_RAF=0,DKEY='',TKEY='',FKEY='',LAST_POLL_ERR='';
@@ -199,7 +199,7 @@ function isTyping(){var a=document.activeElement;return !!(a&&(a.tagName==='INPU
 function apiCall(method,path,body,wsOverride){
  if(!LIVE)return Promise.reject(new Error('Static Phase 1 bundle is read-only. Launch with --ui for live actions.'));
  var opts={method:method,headers:{'X-Harness-Token':API.token}};
- var targetWs=wsOverride||(path!=='/api/projects'&&STATE&&STATE.workspace?STATE.workspace:'');
+ var targetWs=wsOverride||(path.split('?')[0]!=='/api/projects'&&STATE&&STATE.workspace?STATE.workspace:'');
  if(targetWs)opts.headers['X-Harness-Workspace']=targetWs;
  if(body!==undefined){opts.headers['Content-Type']='application/json';opts.body=JSON.stringify(body);}
  return fetch(path,opts).then(function(r){return r.text().then(function(txt){var data={};try{data=txt?JSON.parse(txt):{};}catch(e){data={raw:txt};}if(!r.ok)throw new Error(data.error||('HTTP '+r.status));return data;});});
@@ -222,9 +222,16 @@ function applyProjects(list){
  if(VIEW==='trust'&&!isTyping())renderTrust();
  if(VIEW==='settings'){if(!isTyping())renderSettings();loadTools(false);}
 }
+// Comment (invariant): each poll names the open proposal the page shows, so the server lays out that one's preview cards; one no longer open falls back to the newest
+var TEAM_SHOW='';
+function teamQ(){return TEAM_SHOW?'?team='+encodeURIComponent(TEAM_SHOW):'';}
+function showNextTeam(){
+ var l=(STATE&&STATE.team_open)||[],tp=STATE&&STATE.team_proposal;if(l.length<2)return;
+ TEAM_SHOW=l[(l.map(function(p){return p.id;}).indexOf(tp?tp.id:'')+1)%l.length].id;DKEY='';TKEY='';fetchState();
+}
 function fetchState(){
  if(!LIVE){if(STATIC_DATA.length)applyProjects(STATIC_DATA);else updateTopBadge();return Promise.resolve();}
- return apiCall('GET','/api/projects').catch(function(){return apiCall('GET','/api/state').then(function(st){return [st];});}).then(function(list){LAST_POLL_ERR='';applyProjects(list);}).catch(function(e){LAST_POLL_ERR=e.message;updateTopBadge();});
+ return apiCall('GET','/api/projects'+teamQ()).catch(function(){return apiCall('GET','/api/state'+teamQ()).then(function(st){return [st];});}).then(function(list){LAST_POLL_ERR='';applyProjects(list);}).catch(function(e){LAST_POLL_ERR=e.message;updateTopBadge();});
 }
 function updateTopBadge(){
  var b=document.getElementById('modeBadge'),u=document.getElementById('upd');if(!b)return;
@@ -279,7 +286,8 @@ function renderHome(){
  var waits=[];PROJECTS.forEach(function(p,pi){(p.waiting||[]).forEach(function(w){waits.push({p:p,pi:pi,w:w});});});
  document.getElementById('pinnedWait').innerHTML=waits.length?waits.map(function(a){return '<button class="r-item" type="button" data-act="wait-open" data-idx="'+a.pi+'" data-sess="'+esc(a.w.session)+'"><i class="dot waiting"></i><span style="overflow:hidden;text-overflow:ellipsis">'+esc(a.w.session)+' ('+esc(a.p.project)+')</span></button>';}).join(''):'<div class="zone-empty">Nothing waiting</div>';
  var wHost=document.getElementById('wait');
- wHost.innerHTML=waits.length?'<h2><span class="ms" style="font-size:16px">hourglass_top</span>Waiting on you <span class="n">'+waits.length+'</span><span class="ws-line"></span></h2><div class="wait-box">'+waits.map(function(a){var w=a.w,p=a.p,dis=ANSWERED[w.id]?' disabled':LIVE?'':' disabled title="Launch --ui for live actions"',isPeek=PEEK===w.id,isRev=String(w.command||'').indexOf('--trust review')===0,firstLine=String(w.command||'').split('\n')[0],scHtml=String(w.command||'').split('\n').map(function(l){var c=l[0]==='+'?'add':l[0]==='-'?'del':l[0]==='@'?'dir':'';return c?'<span class="'+c+'">'+esc(l)+'</span>':esc(l);}).join('\n');return '<div class="w-item'+(isPeek?' peek':'')+(ANSWERED[w.id]?' done':'')+'" data-wid="'+esc(w.id)+'"><div class="w-row"><i class="dot waiting"></i><b>'+esc(w.session)+'</b><span class="proj">'+esc(p.project)+'</span><span class="what">'+esc(ANSWERED[w.id]||firstLine)+'</span><span class="age">'+agoMs(w.created_ms||Date.now())+'</span><div class="w-act">'+(isRev?'<button type="button" class="btn pri" data-act="go" data-view="trust">Review &rarr;</button>':'<button type="button" class="btn ok" data-act="wait-approve" data-ws="'+esc(p.workspace)+'" data-id="'+esc(w.id)+'"'+dis+'>Approve <kbd>y</kbd></button>')+'<button type="button" class="btn no" data-act="wait-deny" data-ws="'+esc(p.workspace)+'" data-id="'+esc(w.id)+'"'+dis+'>Deny <kbd>n</kbd></button><button type="button" class="btn" data-act="wait-peek" data-id="'+esc(w.id)+'">Console</button><button type="button" class="btn" data-act="wait-open" data-idx="'+a.pi+'" data-sess="'+esc(w.session)+'">Open &rarr;</button></div></div><div class="w-con"><div class="w-con-in"><div class="con"><div class="con-h"><b>'+esc(w.session)+'</b><span>'+esc(w.is_script?'script':'command')+' &middot; '+esc(w.id)+'</span></div><pre>'+scHtml+'\n<span class="pr">Run on workspace? [y/n] <i class="cur"></i></span></pre></div></div></div></div>';}).join('')+'</div>':'';
+ // Comment (decision): owner: what waits for an answer is answered in the session tree only; the Projects page shows how many wait, and that leads to the card
+ wHost.innerHTML=waits.length?'<button type="button" class="btn" data-act="wait-open" data-idx="'+waits[0].pi+'" data-sess="'+esc(waits[0].w.session)+'"><span class="ms" style="font-size:15px">hourglass_top</span>'+waits.length+' waiting for you: show next &rarr;</button>':'';
  document.title=(waits.length?'('+waits.length+') ':'')+(STATE?STATE.project+' - ':'')+'Terminal Only';
  var filtered=PROJECTS.filter(function(p){
   var t=Q.trim().toLowerCase();
@@ -412,9 +420,130 @@ function sgrHtml(txt){
 function appendConLog(id,entry){var log=(CON_LOGS[id]=CON_LOGS[id]||[]);log.push(entry);if(log.length>120)CON_LOGS[id]=log.slice(-120);}
 function deskOf(id){return DESKS[(STATE?STATE.workspace:'')+'|'+id]||null;}
 function deskLive(id,what){var d=deskOf(id);return d?d.entries.filter(function(e){return e[what];})[0]||null:null;}
-function conLines(n){
- var d=deskOf(n.id),lines=[];
+var CON_ALL='all',CON_VIEW_ST={},CON_VIEW_DONE={},CH_ASK=null,CH_FOUND='',CH_ROWIDS={};
+try{CON_VIEW_ST=JSON.parse(localStorage.getItem('harness_con_view'))||{};}catch(x){}
+// Comment (decision): owner N055: each card's console comes back on or off, expanded or not, at the height dragged, as the owner left it; kept in this browser per project and session
+function conView(id){var k=(STATE?STATE.workspace:'')+'|'+id;return CON_VIEW_ST[k]=CON_VIEW_ST[k]||{};}
+function cvSave(){try{localStorage.setItem('harness_con_view',JSON.stringify(CON_VIEW_ST));}catch(x){}}
+// Comment (decision): NODE_CONS[id] is what the card's one console shows, the whole feed or one row's id; a row only borrows it, and conView(id).on, which only Console, All and Close change, is what it goes back to
+function conRow(id){var o=NODE_CONS[id];return o&&o!==CON_ALL&&o!==true?o:'';}
+function conShow(id,row){if(row||conView(id).on)NODE_CONS[id]=row||CON_ALL;else delete NODE_CONS[id];}
+function conTurn(id,on){conView(id).on=!!on;cvSave();conShow(id,'');}
+function conKeepHeights(){Array.prototype.forEach.call(document.querySelectorAll('.t-node[data-id] .n-con pre'),function(p){if(p.style.height)conView(p.closest('.t-node').getAttribute('data-id')).h=p.style.height;});cvSave();}
+window.addEventListener('pagehide',conKeepHeights);
+// Comment (invariant): the page's one motion helper: every eased change goes through play, whose duration is --t, which reduced motion sets to 0s
+function motionMs(){return (parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--t'))||0)*1000;}
+function play(el,from,to,then){var t=motionMs();if(!t||!el.animate){if(then)then();return;}el.style.overflow='hidden';var a=el.animate([from,to],{duration:t,easing:'cubic-bezier(.22,1,.36,1)'});a.onfinish=a.oncancel=function(){el.style.overflow='';if(then)then();};}
+function partSize(el){var c=getComputedStyle(el);return {height:el.offsetHeight+'px',paddingTop:c.paddingTop,paddingBottom:c.paddingBottom,opacity:1};}
+var PART_SHUT={height:'0px',paddingTop:'0px',paddingBottom:'0px',opacity:0};
+// Comment (invariant): parts are matched by key and only a changed one is rewritten, so a poll never flickers; a host drawn for the first time fills in without motion
+function syncParts(host,parts){
+ var old={},prev=null,quiet=!host.synced;host.synced=true;
+ Array.prototype.forEach.call(host.children,function(e){if(!e.gone)old[e.dataset.key]=e;});
+ parts.forEach(function(p){
+  var e=old[p.key],was=e?partSize(e):PART_SHUT;delete old[p.key];
+  if(!e){e=document.createElement('div');e.dataset.key=p.key;}
+  if(e.parentNode!==host||e.previousElementSibling!==prev)host.insertBefore(e,prev?prev.nextSibling:host.firstChild);
+  if(e.className!==p.cls)e.className=p.cls;prev=e;
+  if(e.html!==p.html){e.innerHTML=e.html=p.html;if(!quiet)play(e,was,partSize(e));}
+ });
+ Object.keys(old).forEach(function(k){var e=old[k];if(quiet)return e.remove();e.gone=true;play(e,partSize(e),PART_SHUT,function(){e.remove();});});
+}
+function plainTxt(s){return String(s||'').replace(/\x1b\[[0-9;?]*[A-Za-z]/g,'');}
+// Comment (invariant): the engine decides each live entry's row and step (deskchannel desk_channels); the page only places them by those numbers and sorts nothing itself
+function chRows(id){
+ var d=deskOf(id),rows=[],at={};
  if(d)d.entries.forEach(function(e){
+  if(!(e.waiting||e.running||e.queued))return;
+  var k=e.row||e.id,s=e.step||0;
+  if(!(k in at)){at[k]=rows.length;rows.push({id:k,steps:[]});}
+  var st=rows[at[k]].steps;if(st[s])st.push(e);else st[s]=e;
+ });
+ rows.forEach(function(r){r.steps=r.steps.filter(Boolean);r.head=r.steps[0];});
+ return rows;
+}
+function rowFree(r){var h=r.head;return !!(h&&h.waiting&&!h.running&&!h.why&&!ANSWERED[h.id]);}
+var CH_NAMES={k:'Keep',c:'Keep & go on',p:'Keep & push',d:'Discard'},CH_DROP_WHY='It will not run, and the chat is told you said no.',CH_STOP_WHY='It ends now, and what it has done so far stays as it is.';
+// Comment (contract): owner N055: buttons only on a row's first step; only the default (Approve, or the choice the chat recommends) acts at once, Stop and every other choice ask first
+function chKeys(r){
+ var h=r.head;
+ if(h.running)return [{key:'stop',label:'Stop',drop:true,why:CH_STOP_WHY}];
+ if(!rowFree(r))return [];
+ if(h.review){
+  var rec=h.choices.filter(function(c){return c.recommended;})[0],say=rec&&CH_NAMES[rec.key]?'The chat recommends '+CH_NAMES[rec.key]+'. ':'';
+  return h.choices.filter(function(c){return !c.asks&&CH_NAMES[c.key];}).map(function(c){return {key:c.key,label:CH_NAMES[c.key],def:!!c.recommended,drop:c.key==='d',why:say+c.what};}).concat([{key:'n',label:'Drop',drop:true,why:CH_DROP_WHY}]);
+ }
+ return (h.console?[]:[{key:'y',label:'Approve',def:true}]).concat([{key:'n',label:'Deny',drop:true,why:CH_DROP_WHY}]);
+}
+function chOn(h){return (h.on||[]).map(function(t){var m=/^folder (.+)$/.exec(t);return m?'folder '+m[1].replace(/[\\\/]+$/,'').split(/[\\\/]/).pop():t;}).join(', ');}
+function chPart(n,r){
+ var h=r.head,dis=canWrite()?'':' disabled',on=chOn(h),said=ANSWERED[h.id],s=esc(n.id);
+ return {key:r.id,cls:'ch'+(conRow(n.id)===r.id?' sel':''),html:'<button type="button" class="ch-l" data-act="ch-open" data-sess="'+s+'" data-row="'+esc(r.id)+'" title="Show or hide its output"><i class="dot '+(h.running?'running':'waiting')+'"></i><span class="ch-t">'+esc(plainTxt(h.title))+'</span>'+(on?'<span class="ch-on" title="What it touches">'+esc(on)+'</span>':'')+'</button>'
+  +(said?'<div class="ch-s">'+esc(said)+'</div>':h.why&&!h.running?'<div class="ch-s">waits: '+esc(h.why)+'</div>':'')
+  +'<div class="ch-a">'+chKeys(r).map(function(k){return '<button type="button" class="ch-b'+(k.def?' ok':'')+'" data-act="ch-key" data-sess="'+s+'" data-id="'+esc(h.id)+'" data-key="'+k.key+'"'+dis+'>'+esc(k.label)+'</button>';}).join('')+'</div>'
+  +r.steps.slice(1).map(function(x){return '<div class="ch-s">then: '+esc(plainTxt(x.title))+'</div>';}).join('')};
+}
+function drawCard(el,n){
+ var rows=chRows(n.id),host=el.querySelector('.chs');
+ el.classList.toggle('has-ch',rows.length>0);el.classList.toggle('found',CH_FOUND===n.id);
+ if(host)syncParts(host,rows.map(function(r){return chPart(n,r);}));
+}
+function chWaitCount(){return ((STATE&&STATE.sessions)||[]).reduce(function(a,s){return a+chRows(s.name).filter(rowFree).length;},0);}
+function listWith(l,own){return own&&l.indexOf(own)<0?[own].concat(l):l;}
+function showNextWait(){
+ var l=((STATE&&STATE.sessions)||[]).map(function(s){return s.name;}).filter(function(k){return chRows(k).some(rowFree);}),id=l[(l.indexOf(CH_FOUND)+1)%l.length];
+ if(id)showCard(id);
+}
+function showCard(id){
+ CH_FOUND=id;renderTree(false);
+ var vp=document.getElementById('treeVp'),el=document.querySelector('.t-node[data-id="'+cssQ(id)+'"]');if(!vp||!el)return;
+ PAN_X=Math.round(vp.clientWidth/2-(el.offsetLeft+el.offsetWidth/2)*ZOOM);PAN_Y=Math.round(vp.clientHeight/2-(el.offsetTop+el.offsetHeight/2)*ZOOM);applyTransform();
+}
+// Comment (invariant): a typed key answers the row shown, or the only one that waits; with several waiting in the whole feed it answers none, so a key never lands on the wrong prompt
+function conTarget(id){var one=conRow(id),l=chRows(id).filter(function(r){return (!one||r.id===one)&&rowFree(r);});return l.length===1?l[0]:null;}
+function conRunning(id){var one=conRow(id),l=chRows(id).filter(function(r){return (!one||r.id===one)&&r.head.running;});return l.length===1?l[0]:null;}
+function conTitle(n){var one=conRow(n.id),r=one?chRows(n.id).filter(function(x){return x.id===one;})[0]:null;return '$ '+esc(n.id)+(one?' / '+esc(r?chOn(r.head)||plainTxt(r.head.title):one):'');}
+// Comment (decision): owner N055: a new prompt opens its own output by itself, as a click on its row would, but never takes the console from another open prompt; when the shown row ends, the console follows it to its next step or goes back to what it was, on or off
+function chArrive(ss){
+ ss.forEach(function(s){
+  var rows=chRows(s),one=conRow(s);
+  if(one&&!rows.some(function(r){return r.id===one;})){var nx=rows.filter(function(r){return (CH_ROWIDS[s]||[]).indexOf(r.id)>=0;})[0];conShow(s,nx?nx.id:'');}
+  rows.forEach(function(r){if(rowFree(r)&&!SEEN_WAIT[r.head.id]){SEEN_WAIT[r.head.id]=1;if(!conRow(s))conShow(s,r.id);}});
+  var cur=rows.filter(function(r){return r.id===conRow(s);})[0];CH_ROWIDS[s]=cur?cur.steps.map(function(e){return e.id;}):[];
+ });
+}
+function askDlg(){
+ var d=document.getElementById('askDlg');if(d)return d;
+ document.body.insertAdjacentHTML('beforeend','<dialog id="askDlg" aria-labelledby="askT"><h2 id="askT"></h2><p id="askP"></p><div><button type="button" class="ch-b" id="askNo" autofocus>Go back</button><button type="button" class="ch-b" id="askYes"></button></div></dialog>');
+ d=document.getElementById('askDlg');
+ d.addEventListener('close',function(){CH_ASK=null;});
+ d.addEventListener('click',function(e){if(e.target===d)d.close();});
+ document.getElementById('askNo').onclick=function(){d.close();};
+ document.getElementById('askYes').onclick=function(){var a=CH_ASK;d.close();if(a&&askHolds(a))a.go();};
+ return d;
+}
+// Comment (invariant): the question is about one step in one state; when that step starts, ends or stops being first meanwhile, the dialog closes and nothing is done
+function askHolds(a){var r=chRows(a.sess).filter(function(x){return x.id===a.row;})[0];return !!(r&&r.head.id===a.id&&!!r.head.running===a.running&&(a.running||rowFree(r)));}
+function askFirst(sess,r,k){
+ var d=askDlg(),h=r.head;
+ CH_ASK={sess:sess,row:r.id,id:h.id,running:!!h.running,go:function(){deskAnswer(sess,h.id,k.key);}};
+ document.getElementById('askT').textContent=k.label+': '+plainTxt(h.title)+'?';
+ document.getElementById('askP').textContent=k.why||'';
+ var y=document.getElementById('askYes');y.textContent=k.label;y.className='ch-b '+(k.drop?'no':'ok');
+ if(!d.open)d.showModal();
+}
+function chooseKey(sess,id,key){
+ var r=chRows(sess).filter(function(x){return x.head.id===id;})[0];
+ if(!r)return showToast(id+' is not first in its row any more',true);
+ var k=chKeys(r).filter(function(x){return x.key===key;})[0];
+ if(!k&&r.head.review&&rowFree(r)&&/^[rmx] b?\d+$/.test(key)){var c=r.head.choices.filter(function(x){return x.key===key[0];})[0];k={key:key,label:'Answer '+key,why:c?c.what:''};}
+ if(!k)return showToast('that key does not answer '+plainTxt(r.head.title),true);
+ return k.def?deskAnswer(sess,id,key):askFirst(sess,r,k);
+}
+function conLines(n){
+ var d=deskOf(n.id),lines=[],one=conRow(n.id);
+ if(d)d.entries.forEach(function(e){
+  if(one&&(e.row||e.id)!==one)return;
   lines.push('<span class="'+(e.waiting?'pr':'dir')+'">'+(e.waiting?'[waits for you] ':e.running?'[running] ':e.queued?'[queued] ':'')+sgrHtml(e.title)+'</span>');
   e.body.concat(e.out).forEach(function(l){lines.push(sgrHtml(l));});
  });
@@ -425,30 +554,21 @@ function conLines(n){
    if(x.output)String(x.output).split('\n').slice(-10).forEach(function(ol){if(ol.trim())lines.push('<span>  '+esc(ol)+'</span>');});
   });
  }
- (CON_LOGS[n.id]||[]).forEach(function(l){lines.push('<span class="'+l.t+'">'+esc(l.txt)+'</span>');});
+ if(!one)(CON_LOGS[n.id]||[]).forEach(function(l){lines.push('<span class="'+l.t+'">'+esc(l.txt)+'</span>');});
  if(DESK_ERR)lines.push('<span class="del">'+esc(DESK_ERR)+'</span>');
  return lines;
 }
 function conPrompt(n){
- var w=deskLive(n.id,'waiting');
- if(deskLive(n.id,'running'))return 'running';
+ var t=conTarget(n.id),w=t&&t.head;
  if(w)return w.console?'Answer this one in its desk tab, or n to drop it':w.review?'Your choice? ['+w.choices.map(function(c){return c.key;}).join('/')+'/n]':'Approve? [y/n]';
+ if(chRows(n.id).some(rowFree))return 'pick a row to answer, or write a line for the chat';
+ if(deskLive(n.id,'running'))return 'running';
  return n.status==='running'?'active':'ready';
-}
-function conActs(n){
- var dis=canWrite()?'':' disabled',r=deskLive(n.id,'running'),q=deskLive(n.id,'queued'),w=deskLive(n.id,'waiting');
- function b(e,key,cls,lbl,tip){return '<button type="button" class="con-btn '+cls+'" data-act="desk-key" data-sess="'+esc(n.id)+'" data-id="'+esc(e.id)+'" data-key="'+key+'" title="'+esc(tip||lbl)+'"'+dis+'>'+lbl+'</button>';}
- var stop=r?b(r,'stop','no','Stop','Stop this run'):'';
- if(r){if(!q)return stop;w=q;dis=' disabled style="opacity:.4"';}
- if(!w||ANSWERED[w.id])return stop;
- var names={k:'Keep',c:'Keep & go on',p:'Keep & push',d:'Discard'},no=b(w,'n','no',w.review?'Drop n':'Deny n');
- if(w.review)return stop+w.choices.filter(function(c){return !c.asks&&names[c.key];}).map(function(c){return b(w,c.key,c.recommended?'ok':'',esc(names[c.key])+' '+c.key,c.what+(c.recommended?' (the chat recommends this)':''));}).join('')+no;
- return stop+(w.console?'':b(w,'y','ok','Approve y'))+no;
 }
 function conPre(n,lines){return lines.join('\n')+(lines.length?'\n':'')+'<span class="pr">'+esc(conPrompt(n))+' <i class="cur"></i></span>';}
 function nodeConHtml(n){
- var s=esc(n.id),lines=conLines(n),x=!!NODE_CON_EXP[n.id],nw=!!NODE_CON_NOWRAP[n.id];
- return '<div class="n-con'+(nw?' con-nowrap':'')+'"><div class="n-con-h"><span>$ '+s+'</span><span class="n-con-cnt">'+lines.length+'L</span><div class="acts"><span class="n-con-wacts">'+conActs(n)+'</span><button type="button" class="con-btn n-con-wrap'+(nw?' on':'')+'" title="Wrap lines or scroll sideways" data-act="con-wrap" data-sess="'+s+'">Wrap</button><button type="button" class="con-btn n-con-exp'+(x?' on':'')+'" title="A larger or smaller console" data-act="con-exp" data-sess="'+s+'">'+(x?'Compact':'Expand')+'</button><button type="button" class="con-btn x" title="Close the console" data-act="node-con" data-sess="'+s+'">&minus;</button></div></div><pre>'+conPre(n,lines)+'</pre><div class="n-con-cli"><span>&gt;</span><input class="n-con-in" data-sess="'+s+'" placeholder="y, n, or a line for the chat (help)" autocomplete="off" spellcheck="false"'+(canWrite()?'':' disabled')+'></div></div>';
+ var s=esc(n.id),lines=conLines(n),x=!!NODE_CON_EXP[n.id],nw=!!NODE_CON_NOWRAP[n.id],h=conView(n.id).h;
+ return '<div class="n-con'+(nw?' con-nowrap':'')+'"><div class="n-con-h"><span class="n-con-tl">'+conTitle(n)+'</span><span class="n-con-cnt">'+lines.length+'L</span><div class="acts"><button type="button" class="con-btn n-con-all'+(conRow(n.id)?'':' on')+'" title="The whole feed of this chat" data-act="con-all" data-sess="'+s+'">All</button><button type="button" class="con-btn n-con-wrap'+(nw?' on':'')+'" title="Wrap lines or scroll sideways" data-act="con-wrap" data-sess="'+s+'">Wrap</button><button type="button" class="con-btn n-con-exp'+(x?' on':'')+'" title="A larger or smaller console" data-act="con-exp" data-sess="'+s+'">'+(x?'Compact':'Expand')+'</button><button type="button" class="con-btn x" title="Close the console" data-act="con-close" data-sess="'+s+'">&minus;</button></div></div><pre'+(h?' style="height:'+esc(h)+'"':'')+'>'+conPre(n,lines)+'</pre><div class="n-con-cli"><span>&gt;</span><input class="n-con-in" data-sess="'+s+'" placeholder="y, n, or a line for the chat (help)" autocomplete="off" spellcheck="false"'+(canWrite()?'':' disabled')+'></div></div>';
 }
 function setHtml(el,html){if(el&&el.conHtml!==html){el.innerHTML=html;el.conHtml=html;return true;}return false;}
 // Comment (invariant): only the parts that changed are replaced, so a poll never takes the text being typed, the height the user dragged, the place they scrolled to or the rows they are selecting
@@ -459,7 +579,11 @@ function updateCon(con,n){
  if(wb)wb.classList.toggle('on',nw);
  if(xb){xb.classList.toggle('on',x);setHtml(xb,x?'Compact':'Expand');}
  setHtml(con.querySelector('.n-con-cnt'),lines.length+'L');
- setHtml(con.querySelector('.n-con-wacts'),conActs(n));
+ setHtml(con.querySelector('.n-con-tl'),conTitle(n));
+ var ab=con.querySelector('.n-con-all');if(ab)ab.classList.toggle('on',!conRow(n.id));
+ // Comment (invariant): the frame stays when another row is shown and only its text changes; the whole feed opens at its end, one prompt at its top
+ var cur=conRow(n.id)||CON_ALL,moved=con.shown!==undefined&&con.shown!==cur;con.shown=cur;
+ if(pre&&moved){setHtml(pre,conPre(n,lines));pre.scrollTop=cur===CON_ALL?pre.scrollHeight:0;return;}
  if(!pre||(sel&&!sel.isCollapsed&&sel.anchorNode&&pre.contains(sel.anchorNode)))return;
  var bot=pre.scrollHeight-pre.clientHeight-pre.scrollTop<24,top=pre.scrollTop;
  if(setHtml(pre,conPre(n,lines)))pre.scrollTop=bot?pre.scrollHeight:top;
@@ -476,21 +600,24 @@ function conRestore(kept){
  Array.prototype.forEach.call(document.querySelectorAll('.n-con-in'),function(i){
   var k=kept[i.getAttribute('data-sess')],pre=i.closest('.n-con').querySelector('pre');
   if(k){i.value=k.v;pre.style.height=k.h;if(k.f)i.focus();}
-  pre.scrollTop=k&&!k.bot?k.top:pre.scrollHeight;
+  pre.scrollTop=k&&!k.bot?k.top:conRow(i.getAttribute('data-sess'))?0:pre.scrollHeight;
  });
 }
 function pollDesk(){
- var ss=STATE?(STATE.sessions||[]).map(function(s){return s.name;}).filter(function(k){return NODE_CONS[k];}):[];
+ // Comment (decision): every card shows its own channels, so a chat is asked about while it has a request waiting, a row on its card or an open console, not only while its console is open
+ var wq={};((STATE&&STATE.waiting)||[]).forEach(function(w){wq[w.session]=1;});
+ var ss=STATE?(STATE.sessions||[]).map(function(s){return s.name;}).filter(function(k){return NODE_CONS[k]||wq[k]||chRows(k).length;}):[];
  if(!LIVE||DESK_BUSY||!ss.length||VIEW!=='sessions')return Promise.resolve();
  DESK_BUSY=true;var ws=STATE.workspace;
- return apiCall('POST','/api/desk/console',{sessions:ss}).then(function(r){DESK_ERR='';r.result.desks.forEach(function(d){DESKS[ws+'|'+d.session]=d;});}).catch(function(e){DESK_ERR=e.message;}).then(function(){
+ return apiCall('POST','/api/desk/console',{sessions:ss}).then(function(r){DESK_ERR='';r.result.desks.forEach(function(d){DESKS[ws+'|'+d.session]=d;});chArrive(ss);}).catch(function(e){DESK_ERR=e.message;}).then(function(){
   DESK_BUSY=false;if(VIEW==='sessions'&&!DRAG_ACT&&!document.querySelector('.t-node.dragging,.msg-bubble.dragging'))renderTree(false);
   if(ss.some(function(s){return deskLive(s,'running');})){clearTimeout(DESK_T);DESK_T=setTimeout(pollDesk,900);}
  });
 }
-// Comment (decision): the desk tab opens itself when a chat asks, so the page opens that chat's console once per request; one the user closes stays closed
+// Comment (decision): a prompt opens its own row's output (chArrive); here each card's console comes back on or off and expanded or not, as the owner left it, once per project and session
 function openAsking(){
- ((STATE&&STATE.waiting)||[]).forEach(function(w){if(!SEEN_WAIT[w.id]){SEEN_WAIT[w.id]=1;NODE_CONS[w.session]=true;}});
+ var ws=STATE?STATE.workspace:'';
+ ((STATE&&STATE.sessions)||[]).forEach(function(s){var k=ws+'|'+s.name;if(CON_VIEW_DONE[k])return;CON_VIEW_DONE[k]=1;var v=conView(s.name);if(v.on&&!NODE_CONS[s.name])NODE_CONS[s.name]=CON_ALL;if(v.big)NODE_CON_EXP[s.name]=1;});
 }
 function deskAnswer(sess,id,key,ws){
  var said=key==='n'?'denied: cancelled':key==='stop'?'stopping...':'approved: running...',here=!ws||(STATE&&STATE.workspace===ws);
@@ -511,8 +638,8 @@ function runCon(sess,raw){
  if(low==='clear')CON_LOGS[sess]=[];
  else if(low==='help')appendConLog(sess,{t:'pr',txt:CON_HELP});
  else if(low==='dense'){NODE_CON_EXP[sess]=!NODE_CON_EXP[sess];}
- else if(low==='stop'){if(r)return deskAnswer(sess,r.id,'stop');appendConLog(sess,{t:'',txt:'nothing is running'});}
- else if(/^([ynkcpd]|[rmx] b?\d+)$/.test(key)){if(w)return deskAnswer(sess,w.id,key);appendConLog(sess,{t:'',txt:'nothing waits for an answer'});}
+ else if(low==='stop'){var rr=conRunning(sess);if(rr)return chooseKey(sess,rr.head.id,'stop');appendConLog(sess,{t:'',txt:r?'answers nothing here: pick a row first':'nothing is running'});}
+ else if(/^([ynkcpd]|[rmx] b?\d+)$/.test(key)){var tg=conTarget(sess);if(tg)return chooseKey(sess,tg.head.id,key);appendConLog(sess,{t:'',txt:w?'answers nothing here: pick a row first':'nothing waits for an answer'});}
  else return apiCall('POST','/api/desk/tell',{session:sess,text:cmd}).then(function(){appendConLog(sess,{t:'add',txt:'told the chat: it reads this with its next script'});}).catch(function(err){appendConLog(sess,{t:'del',txt:err.message});}).then(function(){renderTree(false);});
  renderTree(false);
 }
@@ -553,7 +680,7 @@ function renderTeamBar(){
  var tp=STATE&&STATE.team_proposal;
  if(!tp||tp.status!=='pending'||!tp.members||!tp.members.length){tb.innerHTML='';return;}
  var dis=canWrite()?'':' disabled',nNew=tp.members.filter(function(m){return m.mode!=='reuse';}).length,nReuse=tp.members.length-nNew;
- tb.innerHTML='<div class="team-bar"><span class="ms" style="color:#d97706;font-size:17px">groups</span><span><b>Team proposal</b>'+(tp.leader?' by <code>'+esc(tp.leader)+'</code>':'')+' &middot; '+tp.members.length+' member(s) ('+nNew+' new, '+nReuse+' reused)'+(tp.note?' &mdash; '+esc(tp.note):'')+'</span><div class="tb-acts"><button type="button" class="btn ok" data-act="team-approve"'+dis+'>Approve all</button><button type="button" class="btn" data-act="team-open"'+dis+'>+ Member</button><button type="button" class="btn no" data-act="team-reject"'+dis+'>Reject</button></div></div>';
+ tb.innerHTML='<div class="team-bar"><span class="ms" style="color:#d97706;font-size:17px">groups</span><span><b>Team proposal</b>'+(tp.leader?' by <code>'+esc(tp.leader)+'</code>':'')+' &middot; '+tp.members.length+' member(s) ('+nNew+' new, '+nReuse+' reused)'+(tp.note?' &mdash; '+esc(tp.note):'')+'</span><div class="tb-acts">'+(tp.outdated?'<span class="g-flag dirty" title="'+esc(tp.outdated)+'">outdated: '+esc(tp.outdated)+'. The leader proposes it again</span>':'<button type="button" class="btn ok" data-act="team-approve"'+dis+'>Approve all</button>')+''+(((STATE.team_open||[]).length>1)?'<button type="button" class="btn" data-act="team-next">'+STATE.team_open.length+' open: next</button>':'')+'<button type="button" class="btn" data-act="team-open"'+dis+'>+ Member</button><button type="button" class="btn no" data-act="team-reject"'+dis+'>Reject</button></div></div>';
 }
 // One row per group: a member's name makes it the representative (again: unpins it), its x removes it. Drawn only when it changed, so the 3s refresh never closes the open list.
 function renderGroupBar(){
@@ -609,15 +736,16 @@ function renderTree(resetPos){
    if(n.preview){
     var m=n.teamMember||{},rHtmlP=n.roles.map(function(r){return '<span class="chip" style="--c:'+(COL[r]||'#a1a1aa')+'"><i></i>'+esc(r)+'</span>';}).join('')+(n.lens?'<span class="chip lens">lens: '+esc(n.lens)+'</span>':'');
     var modeTag=m.mode==='reuse'?'<span class="g-flag" style="background:#fef3c7;border-color:#f59e0b;color:#92400e">reuse: '+esc(m.reuse_session||m.name)+'</span>':'<span class="g-flag unwrapped">new worker</span>';
-    var fTags=modeTag+(m.host?'<span class="g-flag">'+esc(m.host)+'</span>':'')+(n.scope_paths.length?'<span class="g-flag">'+n.scope_paths.length+' file(s)</span>':'')+(m.skills&&m.skills.length?'<span class="g-flag" title="'+esc(m.skills.join(', '))+'">'+m.skills.length+' skill(s)</span>':'')+(m.prefetch&&m.prefetch.length?'<span class="g-flag" title="'+esc(m.prefetch.join('\n'))+'">'+m.prefetch.length+' read(s) first</span>':'');
+    var fTags=modeTag+(m.host?'<span class="g-flag">'+esc(m.host)+'</span>':'')+(n.scope_paths.length?'<span class="g-flag">'+n.scope_paths.length+' file(s)</span>':'')+(m.skills&&m.skills.length?'<span class="g-flag" title="'+esc(m.skills.join(', '))+'">'+m.skills.length+' skill(s)</span>':'')+(m.prefetch&&m.prefetch.length?'<details class="g-pf"><summary class="g-flag">Prefetch: '+m.prefetch.length+' read'+(m.prefetch.length===1?'':'s')+'</summary><div class="g-pf-l">'+m.prefetch.map(esc).join('<br>')+'</div></details>':'');
     return '<div class="t-node is-preview'+(CUSTOM[n.id]?' is-moved':'')+(SEL===n.id?' sel':'')+'" data-id="'+esc(n.id)+'" style="left:'+p.x+'px;top:'+p.y+'px"><div class="n-top"><i class="dot waiting"></i><span class="n-name" title="'+esc(n.name)+'">'+esc(n.name)+'</span><span class="c-badge" style="background:#fef3c7;border-color:#f59e0b;color:#92400e">'+(m.mode==='reuse'?'REUSE':'NEW')+'</span></div><div class="chips">'+rHtmlP+'</div><div class="n-now'+(n.aim?'':' idle')+'">'+esc(n.aim||'Click to edit role, host, or reuse chat')+'</div><div class="n-flags">'+fTags+'</div><div class="n-foot"><span>Click to edit / swap / drop</span><button type="button" class="pos-realign" data-act="node-realign" data-sess="'+esc(n.id)+'"><span class="ms">filter_center_focus</span>Re-align</button></div></div>';
    }
    var st=n.status,rHtml=privHtml(n);
    var cBadge=n.contract_ids.length?'<span class="c-badge">'+esc(n.contract_ids[0])+(n.contract_ids.length>1?'+'+(n.contract_ids.length-1):'')+'</span>':'';
    var fl=nodeFlagsHtml(n),conHtml=co?nodeConHtml(n):'',sumTxt=n.aim||n.brief||'no aim set';
-   return '<div class="t-node rc st-'+esc(st)+(co?' has-con'+(NODE_CON_EXP[n.id]?' con-exp':''):'')+(CUSTOM[n.id]?' is-moved':'')+(SEL===n.id?' sel':'')+(matchNode(n)?'':' dim')+'" data-id="'+esc(n.id)+'" style="left:'+p.x+'px;top:'+p.y+'px;--rc:'+jobCol(n)+'">'+roleHeadHtml(n)+'<div class="n-top"><i class="dot '+esc(st)+'"></i><span class="n-name" title="'+esc(n.name)+'">'+esc(n.name)+'</span>'+cBadge+'<button type="button" class="n-con-btn'+(co?' on':'')+'" data-act="node-con" data-sess="'+esc(n.id)+'"><span class="ms">terminal</span>Console</button></div><div class="chips">'+rHtml+'</div><div class="n-now'+(n.aim||n.brief?'':' idle')+'">'+esc(sumTxt)+'</div>'+fl+conHtml+'<div class="n-foot"><span>'+nodeFootText(n)+'</span><button type="button" class="pos-realign" data-act="node-realign" data-sess="'+esc(n.id)+'"><span class="ms">filter_center_focus</span>Re-align</button></div></div>';
+   return '<div class="t-node st-'+esc(st)+(co?' has-con'+(NODE_CON_EXP[n.id]?' con-exp':''):'')+(CUSTOM[n.id]?' is-moved':'')+(SEL===n.id?' sel':'')+(matchNode(n)?'':' dim')+'" data-id="'+esc(n.id)+'" style="left:'+p.x+'px;top:'+p.y+'px;--rc:'+jobCol(n)+'">'+roleHeadHtml(n)+'<div class="n-top"><i class="dot '+esc(st)+'"></i><span class="n-name" title="'+esc(n.name)+'">'+esc(n.name)+'</span>'+cBadge+'<button type="button" class="n-con-btn'+(co?' on':'')+'" data-act="node-con" data-sess="'+esc(n.id)+'"><span class="ms">terminal</span>Console</button></div><div class="chips">'+rHtml+'</div><div class="n-now'+(n.aim||n.brief?'':' idle')+'">'+esc(sumTxt)+'</div>'+fl+'<div class="chs"></div>'+conHtml+'<div class="n-foot"><span>'+nodeFootText(n)+'</span><button type="button" class="pos-realign" data-act="node-realign" data-sess="'+esc(n.id)+'"><span class="ms">filter_center_focus</span>Re-align</button></div></div>';
   }).join('');
   bindNodeDrags();conRestore(kept);
+  ns.forEach(function(n){if(n.root||n.preview)return;var ce=host.querySelector('.t-node[data-id="'+cssQ(n.id)+'"]');if(ce)drawCard(ce,n);});
  }else{
   ns.forEach(function(n){
    var el=host.querySelector('.t-node[data-id="'+cssQ(n.id)+'"]');if(!el)return;
@@ -636,15 +764,20 @@ function renderTree(resetPos){
    var chEl=el.querySelector('.chips');if(chEl&&chEl.innerHTML!==rHtml)chEl.innerHTML=rHtml;
    var nw=el.querySelector('.n-now'),sumTxt=n.aim||n.brief||'no aim set';if(nw){var nCls='n-now'+(n.aim||n.brief?'':' idle');if(nw.className!==nCls)nw.className=nCls;if(nw.textContent!==sumTxt)nw.textContent=sumTxt;}
    var flEl=el.querySelector('.n-flags'),flOuter=nodeFlagsHtml(n);
-   if(flOuter){var tmp=document.createElement('div');tmp.innerHTML=flOuter;var flInner=tmp.firstChild.innerHTML;if(!flEl){flEl=document.createElement('div');flEl.className='n-flags';el.insertBefore(flEl,el.querySelector('.n-con')||el.querySelector('.n-foot'));}if(flEl.innerHTML!==flInner)flEl.innerHTML=flInner;}else if(flEl)flEl.remove();
+   if(flOuter){var tmp=document.createElement('div');tmp.innerHTML=flOuter;var flInner=tmp.firstChild.innerHTML;if(!flEl){flEl=document.createElement('div');flEl.className='n-flags';el.insertBefore(flEl,el.querySelector('.chs')||el.querySelector('.n-con')||el.querySelector('.n-foot'));}if(flEl.innerHTML!==flInner)flEl.innerHTML=flInner;}else if(flEl)flEl.remove();
    var foot=el.querySelector('.n-foot span');if(foot)foot.innerHTML=nodeFootText(n);
    el.classList.toggle('con-exp',!!(NODE_CONS[n.id]&&NODE_CON_EXP[n.id]));
    var con=el.querySelector('.n-con');if(con)updateCon(con,n);
+   drawCard(el,n);
   });
  }
  var oc=Object.keys(NODE_CONS).filter(function(k){return NODE_CONS[k];}).length;
  document.getElementById('openConCnt').textContent=String(oc);
  document.getElementById('conTogBtn').classList.toggle('on',oc>0);
+ var nwb=document.getElementById('nextWait'),wn=chWaitCount();
+ if(nwb){var nwt=wn?wn+' waiting for you: show next':'Nothing waits for you';if(nwb.textContent!==nwt)nwb.textContent=nwt;nwb.disabled=!wn;}
+ if(CH_ASK&&!askHolds(CH_ASK))askDlg().close();
+ conKeepHeights();
  if(FRONT)bringFront(FRONT);updateLayoutButtons();drawEdgesAndBubbles(ns);
  buildTreeFilters();
 }
@@ -1487,7 +1620,7 @@ function bindNodeDrags(){
  Array.prototype.forEach.call(document.querySelectorAll('.t-node[data-id]'),function(el){
   var id=el.getAttribute('data-id'),dr=null,raf=0;
   el.onpointerdown=function(e){
-   if(e.button!==0||e.target.closest('button,input,select,textarea,.n-con'))return;bringFront(id);
+   if(e.button!==0||e.target.closest('button,input,select,textarea,.n-con,.chs,details'))return;bringFront(id);el.topHit=!!e.target.closest('.n-top,.n-role,.n-owes');
    e.stopPropagation();
    dr={sx:e.clientX,sy:e.clientY,cx:e.clientX,cy:e.clientY,px:PAN_X,py:PAN_Y,ox:el.offsetLeft,oy:el.offsetTop,m:false,apply:function(){
     if(!dr)return;
@@ -1499,7 +1632,7 @@ function bindNodeDrags(){
    el.setPointerCapture(e.pointerId);
   };
   el.onpointermove=function(e){if(!dr)return;dr.cx=e.clientX;dr.cy=e.clientY;if(!dr.m&&Math.hypot(dr.cx-dr.sx,dr.cy-dr.sy)>4){dr.m=true;CUSTOM[id]=1;el.classList.add('dragging');startEdgeScroll(dr);}if(dr.m)dr.apply();};
-  el.onpointerup=el.onpointercancel=function(){if(!dr)return;var moved=dr.m;dr=null;if(raf){cancelAnimationFrame(raf);raf=0;}stopEdgeScroll();el.classList.remove('dragging');if(!moved&&id==='goal'){go('settings');setTimeout(function(){var gi=document.getElementById('goalIn');if(gi)gi.focus();},40);}else if(!moved&&id.indexOf('team:')===0){var ti=+id.slice(5);SEL=SEL===id&&DRAWER_MODE==='team-member'?'':id;SEL_TEAM_IDX=SEL?ti:-1;DRAWER_MODE=SEL?'team-member':'';SEL_MSG='';SEL_REPLY='';DKEY='';renderTree(false);renderDrawer();}else if(!moved){SEL=SEL===id&&DRAWER_MODE==='node'?'':id;SEL_TEAM_IDX=-1;DRAWER_MODE=SEL?'node':'';SEL_MSG='';SEL_REPLY='';DKEY='';renderTree(false);renderDrawer();}else{el.classList.toggle('is-moved',!!CUSTOM[id]);saveSpot(id);drawEdgesAndBubbles(visibleTreeNodes());fitStage();}};
+  el.onpointerup=el.onpointercancel=function(){if(!dr)return;var moved=dr.m;dr=null;if(raf){cancelAnimationFrame(raf);raf=0;}stopEdgeScroll();el.classList.remove('dragging');if(!moved&&id==='goal'){go('settings');setTimeout(function(){var gi=document.getElementById('goalIn');if(gi)gi.focus();},40);}else if(!moved&&id.indexOf('team:')===0){var ti=+id.slice(5);SEL=SEL===id&&DRAWER_MODE==='team-member'?'':id;SEL_TEAM_IDX=SEL?ti:-1;DRAWER_MODE=SEL?'team-member':'';SEL_MSG='';SEL_REPLY='';DKEY='';renderTree(false);renderDrawer();}else if(!moved&&!el.topHit){conTurn(id,!NODE_CONS[id]);TKEY='';renderTree(false);pollDesk();}else if(!moved){SEL=SEL===id&&DRAWER_MODE==='node'?'':id;SEL_TEAM_IDX=-1;DRAWER_MODE=SEL?'node':'';SEL_MSG='';SEL_REPLY='';DKEY='';renderTree(false);renderDrawer();}else{el.classList.toggle('is-moved',!!CUSTOM[id]);saveSpot(id);drawEdgesAndBubbles(visibleTreeNodes());fitStage();}};
  });
 }
 function bindOneBubbleDrag(el){
@@ -1581,13 +1714,14 @@ function renderDrawer(){
   var isEd=DRAWER_MODE==='team-member'&&tp.members&&tp.members[SEL_TEAM_IDX];
   var m=isEd?tp.members[SEL_TEAM_IDX]:{name:'',role:'worker',aim:'',files:[],host:'claude-code',mode:'new',reuse_session:''};
   var reuseList=(STATE&&STATE.reusable_sessions)||[];
-  var dkT='TM|'+STATE.workspace+'|'+DRAWER_MODE+'|'+SEL_TEAM_IDX+'|'+JSON.stringify(m)+'|'+reuseList.join(',');
+  var dkT='TM|'+STATE.workspace+'|'+DRAWER_MODE+'|'+SEL_TEAM_IDX+'|'+JSON.stringify(m)+'|'+reuseList.join(',')+'|'+(tp.outdated||'');
   a.classList.add('open');if(dkT===DKEY)return;DKEY=dkT;
-  var roleOpts=['worker','advisor','worker+advisor','leader+advisor','ba','architect','qa','pm'].map(function(r){return '<option value="'+r+'"'+(m.role===r?' selected':'')+'>'+r+'</option>';}).join('');
+  var roleOpts=listWith(['worker','advisor','worker+advisor','leader+advisor','ba','architect','qa','pm'],m.role).map(function(r){return '<option value="'+r+'"'+(m.role===r?' selected':'')+'>'+r+'</option>';}).join('');
   var hostOpts=['claude-code','codex','opencode','agy','manual'].map(function(h){return '<option value="'+h+'"'+(m.host===h?' selected':'')+'>'+h+'</option>';}).join('');
   var leadOpts='<option value="">(under Goal)</option>'+(STATE.sessions||[]).map(function(s){return '<option value="'+esc(s.name)+'"'+(tp.leader===s.name?' selected':'')+'>'+esc(s.name)+'</option>';}).join('');
-  var reuseOpts=reuseList.length?reuseList.map(function(s){return '<option value="'+esc(s)+'"'+(m.reuse_session===s?' selected':'')+'>'+esc(s)+' (idle, clean)</option>';}).join(''):'<option value="">(no eligible idle chats)</option>';
-  d.innerHTML='<div class="d-head"><span class="n-name" style="font-size:15.5px">'+(isEd?'Edit preview member':'Add team member')+'</span><button type="button" class="ghost-btn" style="margin-left:auto" data-act="drawer-close">&times;</button></div><div class="d-form"><label>Leader session<select id="tmLead"'+dis+'>'+leadOpts+'</select></label><label>Member / session name<input id="tmName" value="'+esc(m.name)+'" placeholder="e.g. port-r3"'+dis+'></label><label>Role / lens<select id="tmRole"'+dis+'>'+roleOpts+'</select></label><label>Assignment mode<select id="tmMode"'+dis+'><option value="new"'+(m.mode!=='reuse'?' selected':'')+'>New worker</option><option value="reuse"'+(m.mode==='reuse'?' selected':'')+'>Reuse existing chat</option></select></label><label>Reuse chat ('+reuseList.length+' eligible)<select id="tmReuse"'+dis+'>'+reuseOpts+'</select></label><label>Host<select id="tmHost"'+dis+'>'+hostOpts+'</select></label><label>Aim<textarea id="tmAim" rows="6" placeholder="What this member owns..."'+dis+'>'+esc(m.aim)+'</textarea></label><label>Scope files (comma-separated)<input id="tmFiles" value="'+esc((m.files||[]).join(', '))+'" placeholder="e.g. rust/crates/harness-desk/**"'+dis+'></label><div style="display:flex;flex-wrap:wrap;gap:6px;margin-top:4px"><button type="button" class="btn pri" data-act="team-member-save"'+dis+'>'+(isEd?'Save member':'Add to preview')+'</button>'+(isEd?'<button type="button" class="btn no" data-act="team-member-drop"'+dis+'>Drop member</button>':'')+'<button type="button" class="btn" data-act="drawer-close">Close</button></div>'+(tp.members&&tp.members.length?'<div style="margin-top:10px;padding-top:10px;border-top:1px solid var(--hair);display:flex;gap:6px"><button type="button" class="btn ok" data-act="team-approve"'+dis+'>Approve all ('+tp.members.length+')</button><button type="button" class="btn no" data-act="team-reject"'+dis+'>Reject proposal</button></div>':'')+'</div>';
+  // Comment (invariant): owner N046: a select with no option for the member's own value shows its first option instead (worker, rust-infra), so the member's own role and chat are always among the choices
+  var reuseOpts=(m.reuse_session&&reuseList.indexOf(m.reuse_session)<0?'<option value="'+esc(m.reuse_session)+'" selected>'+esc(m.reuse_session)+' (as proposed)</option>':'')+(reuseList.length?reuseList.map(function(s){return '<option value="'+esc(s)+'"'+(m.reuse_session===s?' selected':'')+'>'+esc(s)+' (idle, clean)</option>';}).join(''):'<option value="">(no eligible idle chats)</option>');
+  d.innerHTML='<div class="d-head"><span class="n-name" style="font-size:15.5px">'+(isEd?'Edit preview member':'Add team member')+'</span><button type="button" class="ghost-btn" style="margin-left:auto" data-act="drawer-close">&times;</button></div><div class="d-form"><label>Leader session<select id="tmLead"'+dis+'>'+leadOpts+'</select></label><label>Member / session name<input id="tmName" value="'+esc(m.name)+'" placeholder="e.g. port-r3"'+dis+'></label><label>Role / lens<select id="tmRole"'+dis+'>'+roleOpts+'</select></label><label>Assignment mode<select id="tmMode"'+dis+'><option value="new"'+(m.mode!=='reuse'?' selected':'')+'>New worker</option><option value="reuse"'+(m.mode==='reuse'?' selected':'')+'>Reuse existing chat</option></select></label><label>Reuse chat ('+reuseList.length+' eligible)<select id="tmReuse"'+dis+'>'+reuseOpts+'</select></label><label>Host<select id="tmHost"'+dis+'>'+hostOpts+'</select></label><label>Aim<textarea id="tmAim" rows="6" placeholder="What this member owns..."'+dis+'>'+esc(m.aim)+'</textarea></label><label>Scope files (comma-separated)<input id="tmFiles" value="'+esc((m.files||[]).join(', '))+'" placeholder="e.g. rust/crates/harness-desk/**"'+dis+'></label><label>Prefetch: '+(m.prefetch||[]).length+' read(s), one read-only line each<textarea id="tmPrefetch" rows="4" placeholder="@PROBE /path | Lines | 1-40"'+dis+'>'+esc((m.prefetch||[]).join('\n'))+'</textarea></label><div style="display:flex;flex-wrap:wrap;gap:6px;margin-top:4px"><button type="button" class="btn pri" data-act="team-member-save"'+dis+'>'+(isEd?'Save member':'Add to preview')+'</button>'+(isEd?'<button type="button" class="btn no" data-act="team-member-drop"'+dis+'>Drop member</button>':'')+'<button type="button" class="btn" data-act="drawer-close">Close</button></div>'+(tp.members&&tp.members.length?'<div style="margin-top:10px;padding-top:10px;border-top:1px solid var(--hair);display:flex;gap:6px">'+(tp.outdated?'<span class="g-flag dirty">outdated: '+esc(tp.outdated)+'</span>':'<button type="button" class="btn ok" data-act="team-approve"'+dis+'>Approve all ('+tp.members.length+')</button>')+'<button type="button" class="btn no" data-act="team-reject"'+dis+'>Reject proposal</button></div>':'')+'</div>';
   return;
  }
  if(DRAWER_MODE==='new-sess'){
@@ -1718,19 +1852,13 @@ document.addEventListener('click',function(e){
  else if(act==='toast-close')document.getElementById('toast').classList.remove('show');
  else if(act==='proj-filter'){var k=el.getAttribute('data-k'),i=SEL_F.indexOf(k);if(i<0)SEL_F.push(k);else SEL_F.splice(i,1);renderHome();}
  else if(act==='proj-open'){selectProject(+el.getAttribute('data-idx')||0);go('sessions');}
- else if(act==='wait-peek'){var id=el.getAttribute('data-id');PEEK=PEEK===id?'':id;renderHome();}
- else if(act==='wait-open'){var wi=el.getAttribute('data-idx');if(wi!==null&&wi!=='')selectProject(+wi);var sn=el.getAttribute('data-sess');if(sn){NODE_CONS[sn]=true;SEL=sn;DRAWER_MODE='node';DKEY='';}go('sessions');}
- else if(act==='wait-approve'||act==='wait-deny'){
-  var id=el.getAttribute('data-id'),wWs=el.getAttribute('data-ws')||'',wItem=null;
-  PROJECTS.forEach(function(p){if(!wWs||p.workspace===wWs)(p.waiting||[]).forEach(function(x){if(x.id===id)wItem=x;});});
-  if(wItem)deskAnswer(wItem.session,id,act==='wait-approve'?'y':'n',wWs);
- }
+ else if(act==='wait-open'){var wi=el.getAttribute('data-idx');if(wi!==null&&wi!=='')selectProject(+wi);var sn=el.getAttribute('data-sess');go('sessions');if(sn)requestAnimationFrame(function(){requestAnimationFrame(function(){showCard(sn);});});}
  else if(act==='layout'){LAYOUT=el.getAttribute('data-lay');Array.prototype.forEach.call(document.querySelectorAll('#layoutSeg button[data-lay]'),function(b){b.classList.toggle('on',b.getAttribute('data-lay')===LAYOUT);});LAY_PRESET[LAYOUT]=true;CUSTOM={};MSG_CUSTOM={};MSG_POS={};TKEY='';renderTree(true);fitViewport();}
  else if(act==='layout-reset'){LAY_PRESET[LAYOUT]=true;CUSTOM={};MSG_CUSTOM={};MSG_POS={};TKEY='';renderTree(true);fitViewport();}
  else if(act==='layout-restore'){var svR=STATE&&STATE.page_layout&&STATE.page_layout[LAYOUT];if(!svR||!Object.keys(svR).length){showToast('No hand-placed '+LAYOUT+' layout is kept yet');return;}LAY_PRESET[LAYOUT]=false;CUSTOM={};TKEY='';renderTree(true);fitViewport();}
  else if(act==='layout-earlier'){layoutSave({layout:LAYOUT,swap_earlier:true}).then(function(){LAY_PRESET[LAYOUT]=false;CUSTOM={};TKEY='';return fetchState();}).then(function(){renderTree(true);fitViewport();});}
  else if(act==='tog-msgs'){SHOW_MSGS=!SHOW_MSGS;el.classList.toggle('on',SHOW_MSGS);renderTree(false);}
- else if(act==='tog-cons'){var any=Object.keys(NODE_CONS).some(function(k){return NODE_CONS[k];});NODE_CONS={};if(!any&&STATE)(STATE.sessions||[]).forEach(function(s){NODE_CONS[s.name]=true;});TKEY='';renderTree(false);pollDesk();}
+ else if(act==='tog-cons'){var any=Object.keys(NODE_CONS).some(function(k){return NODE_CONS[k];});((STATE&&STATE.sessions)||[]).forEach(function(s){conTurn(s.name,!any);});TKEY='';renderTree(false);pollDesk();}
  else if(act==='tog-filts'){OPEN_DD='';FILT_COL=!FILT_COL;document.getElementById('treeHead').classList.toggle('filt-col',FILT_COL);el.classList.toggle('on',!FILT_COL);FKEY='';buildTreeFilters();}
  else if(act==='tog-head'){OPEN_DD='';HEAD_COL=!HEAD_COL;document.getElementById('view-sessions').classList.toggle('head-col',HEAD_COL);try{localStorage.setItem('to_head_col',HEAD_COL?'1':'0');}catch(e){}}
  else if(act==='proj-init-open'){var io=document.getElementById('initProjOverlay');if(io){io.classList.add('open');var ip=document.getElementById('initPathIn');if(ip)ip.focus();}}
@@ -1767,7 +1895,7 @@ document.addEventListener('click',function(e){
  else if(act==='sw-set')toolCall('sw','POST','/api/switches',{name:el.getAttribute('data-k'),value:el.getAttribute('data-v')});
  else if(act==='al-add'){var ax=document.getElementById('alExe').value.trim(),ag=document.getElementById('alArgs').value.trim();toolCall('al','POST','/api/allowlist',{action:'add',program:ax,args:ag}).then(function(ok){if(!ok)return;document.getElementById('alExe').value='';document.getElementById('alArgs').value='';showToast('Chats may now run '+ax);});}
  else if(act==='al-clear'){if(window.confirm('Remove every program you allowed here?'))toolCall('al','POST','/api/allowlist',{action:'clear'}).then(function(ok){if(ok)showToast('List cleared');});}
- else if(act==='node-con'){var sn=el.getAttribute('data-sess');NODE_CONS[sn]=!NODE_CONS[sn];TKEY='';renderTree(false);pollDesk();} else if(act==='con-exp'||act==='con-wrap'){var cm=act==='con-exp'?NODE_CON_EXP:NODE_CON_NOWRAP,cs=el.getAttribute('data-sess');cm[cs]=!cm[cs];renderTree(false);} else if(act==='desk-key')deskAnswer(el.getAttribute('data-sess'),el.getAttribute('data-id'),el.getAttribute('data-key'));
+ else if(act==='node-con'){var sn=el.getAttribute('data-sess');conTurn(sn,!NODE_CONS[sn]||!!conRow(sn));TKEY='';renderTree(false);pollDesk();} else if(act==='con-close'||act==='con-all'){var sn2=el.getAttribute('data-sess');conTurn(sn2,act==='con-all');TKEY='';renderTree(false);} else if(act==='ch-open'){var cs1=el.getAttribute('data-sess'),cr=el.getAttribute('data-row');conShow(cs1,conRow(cs1)===cr?'':cr);TKEY='';renderTree(false);pollDesk();} else if(act==='ch-key')chooseKey(el.getAttribute('data-sess'),el.getAttribute('data-id'),el.getAttribute('data-key')); else if(act==='next-wait')showNextWait(); else if(act==='con-exp'||act==='con-wrap'){var cm=act==='con-exp'?NODE_CON_EXP:NODE_CON_NOWRAP,cs=el.getAttribute('data-sess'),cpre=document.querySelector('.t-node[data-id="'+cssQ(cs)+'"] .n-con pre'),was=cpre?cpre.offsetHeight:0;cm[cs]=!cm[cs];if(act==='con-exp'){var cv=conView(cs);cv.big=!!cm[cs];cv.h='';cvSave();if(cpre)cpre.style.height='';}renderTree(false);if(cpre&&act==='con-exp')play(cpre,{height:was+'px'},{height:cpre.offsetHeight+'px'});} else if(act==='desk-key')deskAnswer(el.getAttribute('data-sess'),el.getAttribute('data-id'),el.getAttribute('data-key'));
  else if(act==='node-realign'){var sn=el.getAttribute('data-sess');delete CUSTOM[sn];var rnK=nodeMap()[sn];if(rnK)layoutSave({layout:LAYOUT,remove:[layKey(rnK)]});var rn=nodeMap()[sn];if(rn){var rpn=LAYOUT==='horizontal'?rn.pos_h:rn.pos_v;POS[sn]={x:rpn.x+SPACE_SHIFT.x,y:rpn.y+SPACE_SHIFT.y};}else{delete POS[sn];}TKEY='';renderTree(false);}
  else if(act==='msg-realign'){var mid=el.getAttribute('data-mid');delete MSG_CUSTOM[mid];delete MSG_POS[mid];drawEdgesAndBubbles(visibleTreeNodes());}
  else if(act==='msg-open-form'){DRAWER_MODE='msg';SEL='';SEL_MSG='';SEL_REPLY='';DKEY='';renderDrawer();}
@@ -1787,7 +1915,7 @@ document.addEventListener('click',function(e){
   var nmT=(document.getElementById('tmName').value||'').trim(),mdT=document.getElementById('tmMode').value||'new',rsT=document.getElementById('tmReuse').value||'';
   if(mdT==='reuse'&&!nmT&&rsT)nmT=rsT;
   if(!nmT){showToast('Member name is required',true);return;}
-  var mem=Object.assign({},(DRAWER_MODE==='team-member'&&SEL_TEAM_IDX>=0&&tpCur.members[SEL_TEAM_IDX])||{},{name:nmT,role:document.getElementById('tmRole').value||'worker',aim:(document.getElementById('tmAim').value||'').replace(/\s+/g,' ').trim(),files:(document.getElementById('tmFiles').value||'').split(',').map(function(x){return x.trim();}).filter(Boolean),host:document.getElementById('tmHost').value||'claude-code',mode:mdT,reuse_session:mdT==='reuse'?(rsT||nmT):null});
+  var mem=Object.assign({},(DRAWER_MODE==='team-member'&&SEL_TEAM_IDX>=0&&tpCur.members[SEL_TEAM_IDX])||{},{name:nmT,role:document.getElementById('tmRole').value||'worker',aim:(document.getElementById('tmAim').value||'').replace(/\s+/g,' ').trim(),files:(document.getElementById('tmFiles').value||'').split(',').map(function(x){return x.trim();}).filter(Boolean),prefetch:(document.getElementById('tmPrefetch').value||'').split('\n').map(function(x){return x.trim();}).filter(Boolean),host:document.getElementById('tmHost').value||'claude-code',mode:mdT,reuse_session:mdT==='reuse'?(rsT||nmT):null});
   if(DRAWER_MODE==='team-member'&&SEL_TEAM_IDX>=0&&tpCur.members[SEL_TEAM_IDX])tpCur.members[SEL_TEAM_IDX]=mem;else tpCur.members.push(mem);
   apiCall('POST','/api/team/save',tpCur).then(function(){DRAWER_MODE='';SEL='';SEL_TEAM_IDX=-1;DKEY='';TKEY='';showToast('Updated team preview ('+tpCur.members.length+' member(s))');return fetchState();}).catch(function(err){showToast(err.message,true);});
  }
@@ -1797,11 +1925,12 @@ document.addEventListener('click',function(e){
   tpD.members.splice(SEL_TEAM_IDX,1);
   apiCall('POST','/api/team/save',tpD).then(function(){DRAWER_MODE='';SEL='';SEL_TEAM_IDX=-1;DKEY='';TKEY='';showToast('Dropped member from preview');return fetchState();}).catch(function(err){showToast(err.message,true);});
  }
- else if(act==='team-approve'){apiCall('POST','/api/team/approve',{}).then(function(r){DRAWER_MODE='';SEL='';SEL_TEAM_IDX=-1;DKEY='';TKEY='';showToast('Team approved ('+(r.actions?r.actions.length:0)+' action(s))');return fetchState();}).catch(function(err){showToast(err.message,true);});}
+ else if(act==='team-next')showNextTeam();
+ else if(act==='team-approve'){apiCall('POST','/api/team/approve',{id:STATE.team_proposal?STATE.team_proposal.id:''}).then(function(r){DRAWER_MODE='';SEL='';SEL_TEAM_IDX=-1;DKEY='';TKEY='';showToast('Team approved ('+(r.actions?r.actions.length:0)+' action(s))');return fetchState();}).catch(function(err){showToast(err.message,true);});}
  else if(act==='grp-pin')groupAct(el.getAttribute('data-on')==='1'?'unpin':'pin',el.getAttribute('data-g'),el.getAttribute('data-s'),el.getAttribute('data-f'));
  else if(act==='grp-remove')groupAct('remove',el.getAttribute('data-g'),el.getAttribute('data-s'),el.getAttribute('data-f'));
  else if(act==='grp-delete'){if(window.confirm('Delete the group '+el.getAttribute('data-g')+'? Its chats stay as they are.'))groupAct('delete',el.getAttribute('data-g'));}
- else if(act==='team-reject'){apiCall('POST','/api/team/reject',{}).then(function(){DRAWER_MODE='';SEL='';SEL_TEAM_IDX=-1;DKEY='';TKEY='';showToast('Team proposal rejected');return fetchState();}).catch(function(err){showToast(err.message,true);});}
+ else if(act==='team-reject'){apiCall('POST','/api/team/reject',{id:STATE.team_proposal?STATE.team_proposal.id:''}).then(function(){DRAWER_MODE='';SEL='';SEL_TEAM_IDX=-1;DKEY='';TKEY='';showToast('Team proposal rejected');return fetchState();}).catch(function(err){showToast(err.message,true);});}
  else if(act==='sess-copy-hs'){var hsN=nodeMap()[el.getAttribute('data-sess')];if(hsN)copyText(handshakeScript(hsN),'Copied @HANDSHAKE script for '+hsN.id);}
  else if(act==='sess-split-from'){SEL=el.getAttribute('data-sess')||'';DRAWER_MODE='new-sess';SEL_MSG='';SEL_REPLY='';DKEY='';renderDrawer();}
  else if(act==='sess-create-sub'){var nm=document.getElementById('nsName').value.trim(),rl=document.getElementById('nsRole').value,pr=document.getElementById('nsParent').value,am=document.getElementById('nsAim').value.replace(/\s+/g,' ').trim(),br=document.getElementById('nsBrief').value.trim();if(!nm||!am){showToast('Session name and aim are required',true);return;}apiCall('POST','/api/sessions/create',{name:nm,role:rl,parent:pr,aim:am,brief:br}).then(function(r){SEL=r.session||nm;DRAWER_MODE='node';DKEY='';TKEY='';showToast('Created session '+SEL);return fetchState();}).catch(function(err){showToast(err.message,true);});}
@@ -1841,10 +1970,6 @@ document.addEventListener('keydown',function(e){
  else if(e.key==='Enter'&&e.target&&e.target.classList&&e.target.classList.contains('n-con-in')){e.preventDefault();var line=e.target.value;e.target.value='';runCon(e.target.getAttribute('data-sess'),line);}
  else if(e.key==='Escape'){if(OPEN_DD){OPEN_DD='';FKEY='';buildTreeFilters();}closeCmd();if(document.activeElement)document.activeElement.blur();}
  else if(e.key==='/'&&!isTyping()){e.preventDefault();var f=document.getElementById(VIEW==='sessions'?'fq':'pq');if(f)f.focus();}
- else if((e.key==='y'||e.key==='n')&&!e.ctrlKey&&!e.metaKey&&!e.altKey&&!isTyping()&&canWrite()){
-  var ws=(STATE&&STATE.waiting)||[],target=PEEK?ws.find(function(w){return w.id===PEEK;}):(ws.length===1?ws[0]:null);
-  if(target&&String(target.command||'').indexOf('--trust review')!==0){var btn=document.querySelector('[data-act="wait-'+(e.key==='y'?'approve':'deny')+'"][data-id="'+cssQ(target.id)+'"]');if(btn&&!btn.disabled){e.preventDefault();btn.click();}}
- }
  else if(e.target&&e.target.id==='replyIn'&&(e.ctrlKey||e.metaKey)&&e.key==='Enter'){var sb=document.getElementById('sendBtn');if(sb&&!sb.disabled)sb.click();}
  else if(e.target&&e.target.id==='noteIn'&&e.key==='Enter'){e.preventDefault();var nb=document.querySelector('[data-act="note-add"]');if(nb&&!nb.disabled)nb.click();}
 });
