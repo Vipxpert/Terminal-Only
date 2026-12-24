@@ -76,9 +76,53 @@ pub fn block_arg(to: &str, body: &[String], opts: &str) -> String {
     format!("{to} |\n{}{opts}", body[start..end].join("\n"))
 }
 
+/// Where the block an opener at `i` starts ends: the line of its @END_MESSAGE, when that comes before the next @MESSAGE.
+pub fn block_end(lines: &[String], i: usize) -> Option<usize> {
+    let next = lines.get(i + 1..)?.iter().position(|l| l.trim() == "@END_MESSAGE" || l.trim_start().starts_with("@MESSAGE")).map(|k| i + 1 + k)?;
+    (lines[next].trim() == "@END_MESSAGE").then_some(next)
+}
+
+/// A message's text in the footer: its first line after the header, every further line indented under it with its own indentation, bars and empty lines kept; past `max` lines it folds and says how much is hidden and how to open it.
+// Comment (decision): leader PM-463: a several-line message printed raw started its lines at the footer's left edge, where they read as harness lines (an '=== ' or '@RUN' line of a quoted script); the indent keeps them inside the message
+pub fn footer_text(text: &str, id: &str, max: usize) -> String {
+    let lines: Vec<&str> = text.split('\n').collect();
+    if lines.len() == 1 {
+        return text.to_string();
+    }
+    let shown = if lines.len() > max { max.saturating_sub(1).max(1) } else { lines.len() };
+    let mut out = lines[0].to_string();
+    for l in &lines[1..shown] {
+        out.push_str("\n      ");
+        out.push_str(l);
+    }
+    if shown < lines.len() {
+        out.push_str(&format!("\n      ... {} more line(s) hidden: @MORE {id} prints the whole message", lines.len() - shown));
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_footer_keeps_a_messages_lines_inside_it_and_folds_a_long_one() {
+        assert_eq!(footer_text("one line | with bars", "M-1", 40), "one line | with bars");
+        assert_eq!(footer_text("first\n  indented |a| b\n\n| x | y |", "M-1", 40), "first\n        indented |a| b\n      \n      | x | y |");
+        let long: Vec<String> = (1..=50).map(|n| format!("line {n}")).collect();
+        let f = footer_text(&long.join("\n"), "PM-7", 40);
+        assert_eq!(f.lines().count(), 40);
+        assert!(f.ends_with("... 11 more line(s) hidden: @MORE PM-7 prints the whole message") && f.contains("\n      line 39\n"), "{f}");
+    }
+
+    #[test]
+    fn the_desk_tab_shows_a_message_block_as_text_and_never_as_a_run() {
+        let v = crate::engine::r2::deskview::desk_preview("@SESSION s | x\n@MESSAGE lead | wait none\n    let f = |a| a;\n\n@RUN echo inside\n@END_MESSAGE\n@RUN echo outside\n", ".");
+        let plain: Vec<String> = v.iter().map(|l| regex::Regex::new("\x1b\\[[0-9;]*m").unwrap().replace_all(l, "").into_owned()).collect();
+        assert!(plain.iter().any(|l| l == "        let f = |a| a;") && plain.iter().any(|l| l == "    @RUN echo inside"), "{plain:#?}");
+        assert!(plain.iter().any(|l| l.contains("a message of 3 line(s)")), "{plain:#?}");
+        assert_eq!(plain.iter().filter(|l| l.contains("RUNS ON THIS COMPUTER")).count(), 1, "only the @RUN outside the message runs: {plain:#?}");
+    }
 
     #[test]
     fn a_one_line_message_keeps_its_bars_and_still_takes_its_options() {

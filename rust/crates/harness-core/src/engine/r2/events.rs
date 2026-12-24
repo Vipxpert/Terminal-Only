@@ -88,7 +88,7 @@ pub fn announce_scope_changes(me: &str, ack: bool) -> Result<(), String> {
             let mid = py_str(vget(m, "id"));
             let sender = pget(m, "from", "?");
             let req = format_incoming_message_req(&reg, &mid, &sender, me);
-            println!("  [{mid}] {req} {} from {sender}: {}{}", pget(m, "kind", "message"), text_once(&mid, &pget(m, "text", "")), crate::engine::r3::passreads::note(m, me));
+            println!("  [{mid}] {req} {} from {sender}: {}{}", pget(m, "kind", "message"), crate::engine::r3::msgtext::footer_text(&text_once(&mid, &pget(m, "text", "")), &mid, 40), crate::engine::r3::passreads::note(m, me));
             ctx("message", &mid, "shown", &format!("from {sender}, {req}; repeated until @MSG_ACK"));
         }
         for e in &legacy {
@@ -109,7 +109,8 @@ pub fn announce_scope_changes(me: &str, ack: bool) -> Result<(), String> {
             for m in &peer_pending {
                 let fa = vget(m, "from_alias");
                 let from_alias = _peer_alias_for_ws(&peers_doc, &_norm_ws(&or_empty(vget(m, "from_ws"))), &if truthy(fa) { py_str(fa) } else { "peer".to_string() });
-                println!("  [{}] from {}:{}: {}{}", py_str(vget(m, "id")), from_alias, pget(m, "from_session", "?"), text_once(&py_str(vget(m, "id")), &pget(m, "text", "")), crate::engine::r3::passreads::note(m, me));
+                let pid = py_str(vget(m, "id"));
+                println!("  [{pid}] from {}:{}: {}{}", from_alias, pget(m, "from_session", "?"), crate::engine::r3::msgtext::footer_text(&text_once(&pid, &pget(m, "text", "")), &pid, 40), crate::engine::r3::passreads::note(m, me));
             }
         }
     }

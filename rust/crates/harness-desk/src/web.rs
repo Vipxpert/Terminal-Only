@@ -5856,6 +5856,18 @@ mod tests {
     }
 
     #[test]
+    fn a_message_of_several_lines_shows_its_lines_as_text_and_says_what_is_folded() {
+        let f = include_str!("ui.html");
+        for rule in [".m-txt{font:500 11.1px/1.36 var(--font-sans);color:var(--ink-body);white-space:pre-wrap;", ".msg-body{font-size:12.2px;color:var(--ink-body);line-height:1.42;white-space:pre-wrap;"] {
+            assert!(f.contains(rule), "indentation and empty lines stay: {rule}");
+        }
+        assert!(f.contains("<div class=\"m-txt\">'+esc(m.body)+'</div>'+foldNote(m.body,2,") && f.contains("<div class=\"msg-body\">'+esc(m.body)+'</div>'+foldNote(m.body,3,"), "the text goes through esc, and a fold says so");
+        assert!(f.contains("function foldNote(body,shown,how){var k=String(body||'').split('\\n').length-shown;"), "the note counts the hidden lines");
+        // Comment: '+m.body+' alone also appears in the bubble's cache key (rk), which is no markup; these are the forms that would put the text into the page as HTML
+        assert!(!f.contains(">'+m.body+'") && !f.contains("'+m.body+'<") && !f.contains("innerHTML=m.body"), "a message's text is never markup");
+    }
+
+    #[test]
     fn a_card_reads_a_rename_request_and_answers_it_only_yes_or_no_through_the_engine() {
         let nanos = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
         let dir = std::env::temp_dir().join(format!("harness-card-rename-{nanos}"));

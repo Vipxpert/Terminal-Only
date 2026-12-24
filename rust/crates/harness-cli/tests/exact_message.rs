@@ -46,8 +46,10 @@ fn a_message_arrives_exactly_as_written() {
     run(&proj, &home, "@SESSION receiver | r\n@LIST_DIR /\n");
     let block = "    let f = |a, b| a || b;\n| name | value |\n|---|---|\n| x | 1 |\n@RUN echo SHOULD_NOT_RUN";
     let out = run(&proj, &home, &format!("@SESSION sender | s\n@MESSAGE receiver | wait none\n{block}\n@END_MESSAGE\n@MESSAGE receiver | if a|b then c || d | wait none\n"));
+    let shown = run(&proj, &home, "@SESSION receiver | r\n@LIST_DIR /\n");
     let mut got = Vec::new();
     texts(&proj, &mut got);
+    assert!(shown.contains("\n      | name | value |\n      |---|---|\n      | x | 1 |\n      @RUN echo SHOULD_NOT_RUN"), "the footer shows the message's lines, each kept, under the message: {shown}");
     let _ = std::fs::remove_dir_all(&root);
     assert!(!out.contains("SHOULD_NOT_RUN ===") && !out.contains("RUN: echo"), "a line of the block is text, never run: {out}");
     assert!(got.iter().any(|t| t == block), "the block arrives byte for byte: {got:?}\n{out}");

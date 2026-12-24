@@ -195,8 +195,7 @@ pub fn parse_payload(txt: &str) -> Map<String, Value> {
                 // Comment (decision): leader PM-431: a longer message is a block, '@MESSAGE <to> [| options]', its lines, '@END_MESSAGE', like @RUN_BLOCK; only a line with no text opens one, and only when @END_MESSAGE comes before the next @MESSAGE, so a one-line message never swallows the lines after it
                 if kind == "message" {
                     if let Some((to, opts)) = crate::engine::r3::msgtext::block_opener(&arg) {
-                        let next = lines[i + 1..].iter().position(|l| l.trim() == "@END_MESSAGE" || l.trim_start().starts_with("@MESSAGE")).map(|k| i + 1 + k);
-                        if let Some(j) = next.filter(|&j| lines[j].trim() == "@END_MESSAGE") {
+                        if let Some(j) = crate::engine::r3::msgtext::block_end(&lines, i) {
                             arg = crate::engine::r3::msgtext::block_arg(&to, &lines[i + 1..j], &opts);
                             i = j;
                         }
