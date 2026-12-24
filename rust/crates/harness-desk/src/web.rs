@@ -73,6 +73,12 @@ pub struct UiSession {
     pub job_hint: String,
     /// What the role owes and how far it is (working, waiting, delivered, handed, ended); None when the record has none.
     pub duty: Option<UiDuty>,
+    /// Every role it holds, the first being the headline and the colour (docs/specs/team-and-roles.md 1); an older record's job and duty read as a list of one, and job and duty above stay the first entry's.
+    pub jobs: Vec<UiJob>,
+    /// Its area in free words, empty when the record has none.
+    pub area: String,
+    /// Its older names, each leading to it (a hand-over to an old name still finds this card).
+    pub aliases: Vec<String>,
     /// The folder it works in when that is another checkout of this repository; empty for this one.
     pub checkout: String,
     pub contract_ids: Vec<String>,
@@ -1166,7 +1172,9 @@ fn est_card_h(s: &UiSession) -> i32 {
     }
     // Comment (invariant): every card now leads with its role line, plus a second line when it owes something or was handed over; the page draws both above the name.
     let owes = s.duty.as_ref().is_some_and(|d| !d.owes.is_empty() || (d.state == "handed" && !d.to.is_empty()));
-    160 + if owes { 16 } else { 0 } + 26 * ((flags + 1) / 2).min(3)
+    // Comment (invariant): the page adds a 'next:' line while a role waits with a due step, and one row of chips for the roles after the headline
+    let due = s.jobs.iter().any(|j| j.duty.state == "waiting" && !j.duty.due.is_empty()) || s.duty.as_ref().is_some_and(|d| d.state == "waiting" && !d.due.is_empty());
+    160 + if owes { 16 } else { 0 } + if due { 20 } else { 0 } + if s.jobs.len() > 1 { 20 } else { 0 } + 26 * ((flags + 1) / 2).min(3)
 }
 
 /// Lays the pending proposal's preview cards out with the real sessions (a reuse preview under the card it reuses, a new one under the leader), so they take tree slots instead of a row of their own; the real sessions keep only their new positions.
@@ -1193,7 +1201,7 @@ fn layout_with_team_preview(sessions: &mut Vec<UiSession>, tp: &TeamProposal) ->
             last_active_ms: 0,
             machine: String::new(),
             host: m.host.clone(),
-            chat_link: String::new(), kind: String::new(), tags: Vec::new(), job: String::new(), skills: Vec::new(), job_hint: String::new(), duty: None,
+            chat_link: String::new(), kind: String::new(), tags: Vec::new(), job: String::new(), skills: Vec::new(), job_hint: String::new(), duty: None, jobs: Vec::new(), area: String::new(), aliases: Vec::new(),
             checkout: String::new(),
             contract_ids: Vec::new(),
             unread_in: 0,
@@ -1221,7 +1229,30 @@ pub struct UiDuty {
     pub accepted: String,
     /// What the chat says it delivered; its own report, never the owner's confirmation.
     pub result: String,
+    /// The next step the role owes; the card makes it stand out while the role waits for the owner.
+    pub due: String,
     pub at: String,
+}
+
+/// One role a session holds and its duty, as an entry of the record's 'jobs' keeps them.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct UiJob {
+    pub role: String,
+    #[serde(flatten)]
+    pub duty: UiDuty,
+}
+
+/// A record's roles, the headline first: its 'jobs' list, or else an older record's 'job' and 'duty' as a list of one; none when it has neither.
+fn read_jobs(list: Option<&serde_json::Value>, job: &str, duty: Option<&UiDuty>) -> Vec<UiJob> {
+    if let Some(l) = list.and_then(|x| x.as_array()).filter(|l| !l.is_empty()) {
+        return l.iter().filter(|e| e.is_object()).map(|e| UiJob { role: e.get("role").and_then(|x| x.as_str()).unwrap_or("").trim().to_string(), duty: read_duty(Some(e)).unwrap_or_default() }).collect();
+    }
+    match duty {
+        Some(d) => vec![UiJob { role: job.to_string(), duty: d.clone() }],
+        None if !job.is_empty() => vec![UiJob { role: job.to_string(), duty: UiDuty::default() }],
+        None => Vec::new(),
+    }
 }
 
 /// One role the Set role box suggests: a duty or a lens as workflow_commands.txt defines it.
@@ -1263,7 +1294,7 @@ fn read_duty(v: Option<&serde_json::Value>) -> Option<UiDuty> {
         Some(serde_json::Value::Null) | None => String::new(),
         Some(o) => o.to_string(),
     };
-    Some(UiDuty { owes: t("owes"), state: t("state"), to: t("to"), why: t("why"), accepted: t("accepted"), result: t("result"), at })
+    Some(UiDuty { owes: t("owes"), state: t("state"), to: t("to"), why: t("why"), accepted: t("accepted"), result: t("result"), due: t("due"), at })
 }
 
 /// The words of the engine's own --session-role command that sets a session's role.
@@ -1612,7 +1643,7 @@ fn load_merged_sessions(
                 last_active_ms: 0,
                 machine: String::new(),
                 host: String::new(),
-                chat_link: String::new(), kind: String::new(), tags: Vec::new(), job: String::new(), skills: Vec::new(), job_hint: String::new(), duty: None,
+                chat_link: String::new(), kind: String::new(), tags: Vec::new(), job: String::new(), skills: Vec::new(), job_hint: String::new(), duty: None, jobs: Vec::new(), area: String::new(), aliases: Vec::new(),
                 checkout: String::new(),
                 contract_ids: Vec::new(),
                 unread_in: 0,
@@ -1739,6 +1770,18 @@ fn load_merged_sessions(
                 let job = obj.get("job").and_then(|x| x.as_str()).unwrap_or("").trim().to_string();
                 let job_hint = obj.get("job_hint").and_then(|x| x.as_str()).unwrap_or("").trim().to_string();
                 let duty = read_duty(obj.get("duty"));
+                let jobs = read_jobs(obj.get("jobs"), &job, duty.as_ref());
+                // Comment (decision): leader PM-277: the engine is built beside the page, so a record with 'jobs' gives job and duty from its first entry, and every older reader of job and duty keeps working
+                let (job, duty) = match jobs.first().filter(|_| obj.get("jobs").and_then(|x| x.as_array()).is_some_and(|l| !l.is_empty())) {
+                    Some(f) => (f.role.clone(), Some(f.duty.clone())),
+                    None => (job, duty),
+                };
+                let area = obj.get("area").and_then(|x| x.as_str()).unwrap_or("").trim().to_string();
+                let aliases: Vec<String> = obj
+                    .get("aliases")
+                    .and_then(|x| x.as_array())
+                    .map(|a| a.iter().filter_map(|t| t.as_str()).map(|t| t.trim().to_string()).filter(|t| !t.is_empty()).collect())
+                    .unwrap_or_default();
                 let skills: Vec<String> = obj
                     .get("skills")
                     .and_then(|x| x.as_array())
@@ -1799,7 +1842,7 @@ fn load_merged_sessions(
                             last_active_ms,
                             machine,
                             host,
-                            chat_link, kind: String::new(), tags: Vec::new(), job: String::new(), skills: Vec::new(), job_hint: String::new(), duty: None,
+                            chat_link, kind: String::new(), tags: Vec::new(), job: String::new(), skills: Vec::new(), job_hint: String::new(), duty: None, jobs: Vec::new(), area: String::new(), aliases: Vec::new(),
                             checkout: String::new(),
                             contract_ids: Vec::new(),
                             unread_in: 0,
@@ -1816,6 +1859,9 @@ fn load_merged_sessions(
                     s.skills = skills;
                     s.job_hint = job_hint;
                     s.duty = duty;
+                    s.jobs = jobs;
+                    s.area = area;
+                    s.aliases = aliases;
                 }
             }
         }
@@ -1910,7 +1956,7 @@ fn load_merged_sessions(
                         last_active_ms: updated_ms,
                         machine,
                         host: String::new(),
-                        chat_link, kind: String::new(), tags: Vec::new(), job: String::new(), skills: Vec::new(), job_hint: String::new(), duty: None,
+                        chat_link, kind: String::new(), tags: Vec::new(), job: String::new(), skills: Vec::new(), job_hint: String::new(), duty: None, jobs: Vec::new(), area: String::new(), aliases: Vec::new(),
                         checkout: String::new(),
                         contract_ids: Vec::new(),
                         unread_in: 0,
@@ -2816,6 +2862,16 @@ mod spa_source_tests {
         let rest = &EMBEDDED_SPA[at..];
         let end = ["\n}\n", "\nfunction ", "\n// ", "\nvar "].iter().filter_map(|m| rest[1..].find(m).map(|e| e + 1 + if *m == "\n}\n" { 2 } else { 0 })).min().unwrap_or(rest.len());
         &rest[..end]
+    }
+
+    #[test]
+    fn a_card_leads_with_its_first_role_and_shows_the_due_step_only_while_it_waits() {
+        assert!(EMBEDDED_SPA.contains("jobs:s.jobs||[]") && EMBEDDED_SPA.contains("aliases:s.aliases||[]"), "the page keeps every role and the older names");
+        let head = spa_fn("roleHeadHtml");
+        assert!(head.contains("dueHtml(n)") && head.contains("moreRolesHtml(n)"), "{head}");
+        assert!(spa_fn("dueHtml").contains("j.state==='waiting'&&j.due"), "the due step stands out only while a role waits");
+        assert!(spa_fn("moreRolesHtml").contains("slice(1)"), "roles after the headline are small chips");
+        assert!(EMBEDDED_SPA.contains("JSON.stringify(n.jobs)+'/'+n.area"), "a change to any role redraws the card");
     }
 
     #[test]
@@ -5498,6 +5554,31 @@ mod tests {
         fs::create_dir_all(old_only.join(".llm_harness")).unwrap();
         fs::write(old_only.join(".llm_harness/notes.md"), "<!-- llm_harness_notes_next_id: 2 -->\n - [N001] x\n").unwrap();
         assert_eq!(build_ui_state(&old_only).project_dir, ".llm_harness");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_card_reads_every_role_with_the_first_as_headline_and_an_older_record_as_one() {
+        let nanos = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
+        let dir = std::env::temp_dir().join(format!("harness-card-jobs-{nanos}"));
+        fs::create_dir_all(dir.join(".git/llm_harness")).unwrap();
+        let recs = r#"{
+            "two":{"aim":"A","role":"worker","area":"ui","aliases":["page-dev"],"job":"old words","jobs":[{"role":"developer","owes":"the roles page","state":"waiting","due":"look at the filters","at":"x"},{"role":"qa","state":"working"}],"last_active":1797650000.0},
+            "old":{"aim":"B","role":"worker","job":"ui-advisor","duty":{"owes":"design","state":"handed","to":"page-dev"},"last_active":1797640000.0},
+            "bare":{"aim":"C","role":"worker","last_active":1797630000.0}
+        }"#;
+        fs::write(dir.join(".git/llm_harness/sessions.json"), recs).unwrap();
+        let st = build_ui_state(&dir);
+        let get = |n: &str| st.sessions.iter().find(|s| s.name == n).unwrap().clone();
+        let (two, old, bare) = (get("two"), get("old"), get("bare"));
+        assert_eq!(two.jobs.iter().map(|j| j.role.as_str()).collect::<Vec<_>>(), vec!["developer", "qa"]);
+        assert_eq!((two.job.as_str(), two.duty.clone().unwrap().due.as_str()), ("developer", "look at the filters"), "the first entry is the headline, over an older job field");
+        assert_eq!((two.area.as_str(), two.aliases.clone()), ("ui", vec!["page-dev".to_string()]));
+        assert!(old.jobs.len() == 1 && old.jobs[0].role == "ui-advisor" && old.jobs[0].duty.to == "page-dev", "an older record's job and duty read as a list of one");
+        assert!(bare.jobs.is_empty() && bare.area.is_empty() && bare.aliases.is_empty() && bare.duty.is_none(), "a missing field reads as empty");
+        assert!(est_card_h(&two) > est_card_h(&old) && est_card_h(&old) > est_card_h(&bare), "the due line and the further roles take room");
+        let wire = serde_json::to_value(&two.jobs[0]).unwrap();
+        assert_eq!((wire["role"].as_str(), wire["due"].as_str(), wire["state"].as_str()), (Some("developer"), Some("look at the filters"), Some("waiting")), "a role reaches the page flat");
         let _ = fs::remove_dir_all(&dir);
     }
 
