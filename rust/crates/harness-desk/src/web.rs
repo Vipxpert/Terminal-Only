@@ -1185,13 +1185,15 @@ pub struct UiRename {
     pub at: String,
     /// The owner said yes while the session was busy: it takes the name once it is idle.
     pub approved: bool,
+    /// The engine's one rename question (names::rename_question), as the terminal and the desk tab ask it.
+    pub question: String,
 }
 
 fn read_rename(v: Option<&serde_json::Value>) -> Option<UiRename> {
     let v = v?;
     let s = |k: &str| v.get(k).map(|x| x.as_str().map(str::to_string).unwrap_or_else(|| if x.is_null() { String::new() } else { x.to_string() })).unwrap_or_default().trim().to_string();
     let to = s("to");
-    (!to.is_empty()).then(|| UiRename { to, why: s("why"), at: s("at"), approved: v.get("approved").and_then(|x| x.as_bool()).unwrap_or(false) })
+    (!to.is_empty()).then(|| UiRename { to, why: s("why"), at: s("at"), approved: v.get("approved").and_then(|x| x.as_bool()).unwrap_or(false), question: s("question") })
 }
 
 /// The engine's words for the owner's answer to a rename: '--session-name <session> yes' or 'no', nothing else.
@@ -5859,14 +5861,15 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("harness-card-rename-{nanos}"));
         fs::create_dir_all(dir.join(".git/llm_harness")).unwrap();
         let recs = r#"{
-            "w1":{"aim":"A","role":"worker","job":"developer","rename":{"to":"page-dev","why":"it builds the page","at":1797650000.5},"last_active":1797650000.0},
+            "w1":{"aim":"A","role":"worker","job":"developer","rename":{"to":"page-dev","why":"it builds the page","at":1797650000.5,"question":"Rename session w1 to page-dev?"},"last_active":1797650000.0},
             "w2":{"aim":"B","role":"worker","job":"developer","rename":{"to":"api-dev","why":"","approved":true},"last_active":1797640000.0},
             "w3":{"aim":"C","role":"worker","job":"developer","rename":{"to":" "},"last_active":1797630000.0}
         }"#;
         fs::write(dir.join(".git/llm_harness/sessions.json"), recs).unwrap();
         let st = build_ui_state(&dir);
         let get = |n: &str| st.sessions.iter().find(|s| s.name == n).unwrap().clone();
-        assert_eq!(get("w1").rename, Some(UiRename { to: "page-dev".into(), why: "it builds the page".into(), at: "1797650000.5".into(), approved: false }));
+        assert_eq!(get("w1").rename, Some(UiRename { to: "page-dev".into(), why: "it builds the page".into(), at: "1797650000.5".into(), question: "Rename session w1 to page-dev?".into(), approved: false }));
+        assert!(include_str!("ui.html").contains("(r.question?esc(r.question):'asks to be renamed '"), "the page prints the engine's own question, the old words only for an older record");
         assert!(get("w2").rename.unwrap().approved);
         assert_eq!(get("w3").rename, None, "a request with no name is none");
         assert!(est_card_h(&get("w1")) > est_card_h(&get("w3")), "the question has its line");
