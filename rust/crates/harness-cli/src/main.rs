@@ -70,6 +70,7 @@ fn main() -> ExitCode {
         println!("  --install-hooks <agent> [--bin P]  Install native Rust hooks (antigravity|claude-code)");
         println!("  --hook-pretool <agent>             Native PreToolUse JSON guard (stdin)");
         println!("  --hook-turn <agent>                Native PreInvocation/UserPromptSubmit hook (stdin)");
+        println!("  --hook-stop <agent>                Native Stop end-of-turn hook (stdin)");
         println!("  --new-turn [<event>] [--last-only] Advance host prompt turn counter");
         println!("  --kb <query>                       Search shared knowledge/*.txt");
         println!("  --check-tree [path]                Check docs/trees/tree_master.txt");
@@ -579,6 +580,23 @@ fn main() -> ExitCode {
         if let Some(resp) = harness_desk::hooks::evaluate_new_turn_hook(agent, &cwd, sid, turn_out) {
             println!("{resp}");
         }
+        return ExitCode::SUCCESS;
+    }
+
+    if args.first().map(|s| s.as_str()) == Some("--hook-stop") {
+        let mut raw = String::new();
+        let _ = io::stdin().read_to_string(&mut raw);
+        let v: serde_json::Value = serde_json::from_str(&raw).unwrap_or_else(|_| serde_json::json!({}));
+        let fallback_cwd = env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+        let cwd_path = harness_desk::hooks::resolve_hook_workspace(&v, &fallback_cwd);
+        if harness_desk::hooks::is_terminal_only_project(&cwd_path) {
+            let now_secs = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_secs_f64())
+                .unwrap_or(0.0);
+            let _ = harness_desk::hooks::record_hook_stop(&cwd_path, &v, now_secs);
+        }
+        println!("{{}}");
         return ExitCode::SUCCESS;
     }
 
