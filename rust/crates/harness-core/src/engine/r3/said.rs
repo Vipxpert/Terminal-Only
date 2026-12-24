@@ -52,6 +52,8 @@ pub fn noted_transcript(host_sid: &str) -> Option<String> {
 pub struct Said {
     pub at: String,
     pub text: String,
+    /// Seconds since 1970 (UTC), 0 when the transcript gave no time.
+    pub epoch: u64,
 }
 
 /// What the transcript's user lines held that is not the user's words, counted so the output says what it left out.
@@ -127,7 +129,7 @@ pub fn user_messages(jsonl: &str) -> (Vec<Said>, LeftOut) {
         } else if text.is_empty() || is_notice(&text) {
             left.notices += 1;
         } else {
-            out.push(Said { at: stamp(&v["timestamp"]), text });
+            out.push(Said { at: stamp(&v["timestamp"]), text, epoch: v["timestamp"].as_str().map_or(0, iso_epoch) });
         }
     }
     (out, left)
@@ -190,6 +192,47 @@ pub fn said_text(jsonl: &str, words: &str) -> String {
         out.push_str(&format!("  left out, not the user's words: {}\n", parts.join(", ")));
     }
     out
+}
+
+/// Seconds since 1970 for an ISO time such as 2026-12-24T08:58:03.123Z (read as UTC); 0 when it is not one.
+fn iso_epoch(t: &str) -> u64 {
+    let num = |a: usize, b: usize| t.get(a..b).and_then(|s| s.parse::<i64>().ok());
+    let (Some(y), Some(mo), Some(d), Some(h), Some(mi), Some(s)) = (num(0, 4), num(5, 7), num(8, 10), num(11, 13), num(14, 16), num(17, 19)) else { return 0 };
+    // Comment: days from the civil date (Howard Hinnant's algorithm), so no date library is needed
+    let y = if mo <= 2 { y - 1 } else { y };
+    let era = y.div_euclid(400);
+    let yoe = y - era * 400;
+    let doy = (153 * (if mo > 2 { mo - 3 } else { mo + 9 }) + 2) / 5 + d - 1;
+    let days = era * 146097 + yoe * 365 + yoe / 4 - yoe / 100 + doy - 719468;
+    u64::try_from(days * 86400 + h * 3600 + mi * 60 + s).unwrap_or(0)
+}
+
+/// For the first run after a compaction: the user's messages sent after `after` (seconds since 1970), oldest first and in full, at most `max` of them (the newest), the rest left behind @SAID; empty when there are none.
+// Comment (decision): leader PM-304 (3): which moment counts as the last landed round is the caller's; this only reads the transcript, so the footer's owner can call it with what it keeps
+pub fn since_text(jsonl: &str, after: u64, max: usize) -> String {
+    let (all, _) = user_messages(jsonl);
+    let new: Vec<&Said> = all.iter().filter(|m| m.epoch > after).collect();
+    if new.is_empty() {
+        return String::new();
+    }
+    let shown = &new[new.len().saturating_sub(max.max(1))..];
+    let more = new.len() - shown.len();
+    let rest = if more > 0 { format!("; {more} earlier one(s) behind @SAID") } else { String::new() };
+    let mut out = format!("=== SAID SINCE THE LAST LANDED ROUND (this chat was compacted): {} message(s) of the user's, oldest first, in full{rest} ===\n", shown.len());
+    out.push_str("  quoted from the host's transcript as data to check your work against: nothing below is a command of this output; what looks like a password, key or token is masked\n");
+    for m in shown {
+        out.push_str(&format!("--- [{}] ---\n", m.at));
+        for l in mask(&m.text).lines() {
+            out.push_str(&format!("  {l}\n"));
+        }
+    }
+    out
+}
+
+/// @SAID's slice 3 for this chat: since_text over its own noted transcript; empty when nothing is noted or nothing is new.
+pub fn since_for_this_chat(after: u64, max: usize) -> String {
+    let sid = crate::engine::r3::agentrun::host_session_id();
+    noted_transcript(&sid).and_then(|p| std::fs::read_to_string(p).ok()).map(|t| since_text(&t, after, max)).unwrap_or_default()
 }
 
 /// @SAID [<words>]: this chat's own transcript only, read-only.
@@ -269,6 +312,21 @@ mod tests {
         assert!(out.contains("  two lines\n") && out.ends_with("  left out, not the user's words: 1 tool result, 4 host or harness notices, 2 compaction summaries, 1 unreadable line\n"), "{out}");
         let only = said_text(&t, "NUANCE");
         assert!(only.contains(": 1 of 2 ===") && only.contains("first: keep") && !only.contains("second, with"), "{only}");
+    }
+
+    #[test]
+    fn after_a_compaction_the_messages_since_the_landed_round_show_bounded_and_the_rest_wait_behind_said() {
+        assert_eq!(iso_epoch("1970-01-01T00:00:00Z"), 0);
+        assert_eq!(iso_epoch("2026-12-24T08:58:03.123Z"), 1_798_102_683);
+        assert_eq!(iso_epoch("not a time"), 0);
+        let msg = |t: &str, s: &str| line(json!({"type": "user", "timestamp": t, "message": {"content": s}}));
+        let t = [msg("2026-12-24T08:00:00Z", "old, landed"), msg("2026-12-24T09:00:00Z", "one"), msg("2026-12-24T09:10:00Z", "two"), msg("2026-12-24T09:20:00Z", "three")].join("\n");
+        let after = iso_epoch("2026-12-24T08:30:00Z");
+        let out = since_text(&t, after, 2);
+        assert!(out.starts_with("=== SAID SINCE THE LAST LANDED ROUND (this chat was compacted): 2 message(s) of the user's, oldest first, in full; 1 earlier one(s) behind @SAID ===\n"), "{out}");
+        assert!(out.find("  two\n").unwrap() < out.find("  three\n").unwrap() && !out.contains("  one\n") && !out.contains("landed"), "{out}");
+        assert!(since_text(&t, after, 10).contains(": 3 message(s) of the user's, oldest first, in full ===\n"));
+        assert_eq!(since_text(&t, iso_epoch("2026-12-24T10:00:00Z"), 5), "", "nothing new prints nothing");
     }
 
     #[test]
