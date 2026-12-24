@@ -1411,6 +1411,7 @@
                             ├── installsteps() (L79-L79)
                             ├── hookreach() (L80-L80)
                             ├── hookturn() (L84-L84)
+                            ├── hookpretool() (L85-L85)
                             ├── swarm() (L77-L77)
                             ├── team() (L79-L79)
                             ├── swarmwatch() (L81-L81)
@@ -1866,7 +1867,7 @@
                                 ├── temp() (L142-L146)
                                 ├── a_call_from_outside_into_a_project_is_refused_as_python_refuses_it() (L150-L165)
                                 └── a_project_by_machine_state_counts_and_the_home_folder_never_does() (L168-L183)
-                        └── hookturn.rs
+                        ├── hookturn.rs
                             ├── HookOut() (L9-L13)
                             ├── env_s() (L15-L17)
                             ├── home() (L19-L21)
@@ -1886,6 +1887,16 @@
                             └── tests() (L169-L195)
                                 ├── the_call_names_the_program_only_when_it_is_there_and_not_switched_off() (L173-L184)
                                 └── outside_every_project_the_hooks_say_nothing() (L187-L194)
+                        └── hookpretool.rs
+                            ├── home() (L13-L15)
+                            ├── norm_path() (L18-L33)
+                            ├── allowed_command() (L36-L63)
+                            ├── task_output() (L66-L77)
+                            ├── decide() (L79-L88)
+                            ├── pretool_hook() (L91-L121)
+                            └── tests() (L124-L152)
+                                ├── only_one_here_string_into_the_installed_harness_passes() (L129-L142)
+                                └── only_claude_codes_task_output_counts() (L145-L151)
                     ├── /r4
                         ├── layered.rs
                             ├── py_repr() (L20-L48)

@@ -94,7 +94,7 @@ def run_rs(w, flag, payload, cwd):
     return p.returncode, p.stdout.decode("utf-8", "replace"), p.stderr.decode("utf-8", "replace")
 
 
-def answer(out):
+def answer(out, fix=lambda s: s):
     """The part of a hook's answer Claude Code acts on: the decision and the first line of any added context."""
     s = out.strip()
     if not s:
@@ -110,7 +110,8 @@ def answer(out):
             parts.append("%s=%s" % (k, v.get(k) or h.get(k)))
     ctx = h.get("additionalContext") or v.get("systemMessage") or v.get("reason") or h.get("permissionDecisionReason") or ""
     if ctx:
-        parts.append("context: " + ctx.splitlines()[0][:110])
+        # Comment (order): the world's folder is replaced before the cut, or a path cut short stays unreplaced and two equal answers differ
+        parts.append("context: " + fix(ctx).splitlines()[0][:110])
     return "; ".join(parts) or "(JSON) " + s[:120]
 
 
@@ -161,7 +162,7 @@ def side(kind):
             if r is None:
                 out[(folder, name)] = ("no hook", "", tuple(changed), "")
             else:
-                out[(folder, name)] = (r[0], norm(answer(r[1]), w), tuple(changed), norm(context(r[1]), w))
+                out[(folder, name)] = (r[0], norm(answer(r[1], lambda s: norm(s, w)), w), tuple(changed), norm(context(r[1]), w))
         shutil.rmtree(w["base"], ignore_errors=True)
     return out
 
@@ -170,11 +171,8 @@ TOOLS_IN = ("tool allowed (program form)", "tool allowed (python form)", "tool r
 
 # Each entry: (folders, step, what) -> why. A difference must match one entry, and every entry must still match one.
 WANTED = {
-    (("plain",), TOOLS_IN, ("answer",)): "outside every project Python prints nothing and Rust prints {}; Claude Code reads both as no decision, so the tool runs as it would without the hook",
-    (("proj", "wt"), ("tool allowed (program form)", "tool allowed (python form)"), ("answer",)): "an allow with or without a reason text: Claude Code shows an allow's reason to the user only, so the chat and the call are the same",
 }
 GAPS = {
-    (("proj", "wt"), ("tool refused (Read)", "tool refused (other command)", "tool reaching into the project from outside"), ("answer",)): "G5 deny reasons: Rust's are generic; Python's name the file or what is wrong with the command and give the exact call to send, which is what the chat corrects itself from",
 }
 
 

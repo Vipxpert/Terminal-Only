@@ -82,6 +82,7 @@ pub mod deviceline;
 pub mod installsteps;
 pub mod hookreach;
 pub mod hookturn;
+pub mod hookpretool;
 pub mod swarm;
 pub use swarm::*;
 pub mod team;
