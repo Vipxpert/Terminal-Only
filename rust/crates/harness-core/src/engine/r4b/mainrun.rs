@@ -1443,8 +1443,31 @@ pub static WAIT_ONLY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicB
 
 // Comment (decision): PM-461 (owner via the leader, 2026-12-24): a listener run (@WAIT_MSG inbox, often in the host's background) between a refresh and the chat's next run took about 12,000 characters of waiting rules and notes into an output the chat never reads; a run that only waits takes none of the held-back text, cut results or unread notices, and they stay for the chat's next ordinary run, word for word and in order
 fn mark_wait_only(p: &Value) {
-    let only = truthy(vget(p, "wait_msgs")) && crate::engine::r3::opsexpand::idle_script(p) && !["more", "l1_refresh", "context", "handshake", "handshake_of"].iter().any(|k| truthy(vget(p, k)));
-    WAIT_ONLY.store(only, std::sync::atomic::Ordering::SeqCst);
+    WAIT_ONLY.store(wait_only_script(p), std::sync::atomic::Ordering::SeqCst);
+}
+
+// Comment (constraint): PM-500 (leader, 2026-12-24): idle_script is being changed to count a script of only @WAIT_MSG, @PING or @MORE as not idle (page-ui-dev 6d92c66), so the mark looks at the script's own directives and depends on nothing else
+/// True for a script whose directives are @WAIT_MSG and, besides it, only @SESSION, @WORKSPACE or @SCRIPT.
+fn wait_only_script(p: &Value) -> bool {
+    let d: Vec<String> = seen(p).into_iter().collect();
+    d.iter().any(|x| x == "@WAIT_MSG") && d.iter().all(|x| ["@WAIT_MSG", "@SESSION", "@WORKSPACE", "@SCRIPT"].contains(&x.as_str()))
+}
+
+#[cfg(test)]
+mod wait_only_tests {
+    use super::*;
+
+    #[test]
+    fn only_a_script_that_just_waits_is_marked() {
+        let of = |s: &str| wait_only_script(&Value::Object(parse_payload(s)));
+        assert!(of("@SCRIPT [P: x]\n@WORKSPACE /w\n@SESSION a | b\n@WAIT_MSG inbox | 2\n"));
+        assert!(of("@SESSION a | b\n@WAIT_MSG inbox\n"));
+        assert!(!of("@SESSION a | b\n@WAIT_MSG inbox\n@MORE\n"));
+        assert!(!of("@SESSION a | b\n@WAIT_MSG inbox\n@L1_REFRESH x | High\n"));
+        assert!(!of("@SESSION a | b\n@WAIT_MSG inbox\n@PROBE /a.txt | Lines | 1-2\n"));
+        assert!(!of("@SESSION a | b\n@LIST_DIR /\n"));
+        assert!(!of("@SESSION a | b\n"));
+    }
 }
 
 fn sys_exit(code: i32) -> Result<i32, String> {
