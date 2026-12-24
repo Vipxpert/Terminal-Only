@@ -14,7 +14,7 @@ BASE = {k: v for k, v in os.environ.items() if not k.startswith(("LLM_HARNESS_",
 BASE.update(LLM_HARNESS_HOME=tempfile.mkdtemp(prefix="harness-recommend-home-"), LLM_SKIP_DOCKER="1", LLM_HARNESS_FETCH="0")
 GIT = ["git", "-c", "user.name=t", "-c", "user.email=t@t"]
 RESULTS = []
-BAR = ["with no recommendation the bar names only the keys", "the bar names the recommended key"]
+BAR = ["with no recommendation the chat's review is refused with the review's keys, and nothing waits in the tab", "the bar names the recommended key"]
 
 
 def check(name, ok, out=""):
@@ -58,20 +58,23 @@ def trusted_project():
     return ws
 
 
-def bar(ws):
-    """The desk tab's bar while the chat's '@DESK --trust review' waits there."""
+def bar(ws, waits=True):
+    """The desk tab's text after the chat sends '@DESK --trust review', and the chat's own output; waits=False when the chat's request is to be refused, so nothing comes to wait for."""
     env = dict(BASE, LLM_HARNESS_DESK_TEST_TAB="1", LLM_HARNESS_DESK_WAIT="0.3")
     s = T.Screen([sys.executable, HARNESS, "--workspace", ws, "--desk", "s"], env)
     try:
         if s.wait_for(("Install it now with pip", "nothing waits"), 15) == "Install it now with pip":
             s.press("n")
         # Comment (constraint): off Windows a chat's @DESK reaches the tab only when the chat's own run also has LLM_HARNESS_DESK_TEST_TAB; without it the harness refuses with 'no desk tab here'
-        subprocess.Popen([sys.executable, HARNESS], stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=dict(env, CLAUDE_CODE_SESSION_ID="rec-host", LLM_HARNESS_NO_PROMPT="1"), cwd=ws).communicate(("@WORKSPACE %s\n@SESSION s | recommend test\n@DESK --trust review\n" % ws).encode("utf-8"), timeout=60)
-        s.wait_for("answers it here", 30)
-        s.pump(1)
-        return T.plain(s.since())
+        sent = subprocess.Popen([sys.executable, HARNESS], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=dict(env, CLAUDE_CODE_SESSION_ID="rec-host", LLM_HARNESS_NO_PROMPT="1"), cwd=ws).communicate(("@WORKSPACE %s\n@SESSION s | recommend test\n@DESK --trust review\n" % ws).encode("utf-8"), timeout=60)[0]
+        if waits:
+            s.wait_for("answers it here", 30)
+            s.pump(1)
+        else:
+            s.pump(3)
+        return T.plain(s.since()), sent.decode("utf-8", "replace").replace("\r", "")
     except subprocess.TimeoutExpired:
-        return T.plain(s.since())
+        return T.plain(s.since()), ""
     finally:
         s.close()
 
@@ -100,10 +103,12 @@ commit(ws, "work on the next checkpoint")
 review = user(ws, "--trust", "review")
 check("a later checkpoint does not inherit it", "KEPT:" in text and later.startswith("trust/s-") and later != first and "RECOMMENDED by chat" not in review, (first, later, text[-600:], review[-600:]))
 if T.AVAILABLE:
-    shown = bar(other)
-    check(BAR[0], "k, c, p or d answers it here, y opens the whole review" in shown and "THE CHAT RECOMMENDS" not in shown, shown[-900:])
+    # Comment (decision): the owner's rule (2026-12-24): whatever a chat puts in the desk tab names its recommended key, and for '@DESK --trust review' one saved earlier for the same checkpoint counts; with none the request is refused in the chat, so the bar with only the keys no longer comes from a chat
+    shown, sent = bar(other, waits=False)
+    refusal = [l for l in sent.splitlines() if l.startswith("  [DESK REFUSED] ")]
+    check(BAR[0], refusal and "@DESK --recommend <k | c | p | d> | <why>" in sent and "answers it here" not in shown and "THE CHAT RECOMMENDS" not in shown, sent[-600:] + "\n----\n" + shown[-600:])
     chat(other, "@DESK --recommend c | keep it on the branch")
-    shown = bar(other)
+    shown = bar(other)[0]
     check(BAR[1], "| THE CHAT RECOMMENDS c" in shown, shown[-900:])
 else:
     for n in BAR:
