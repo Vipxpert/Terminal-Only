@@ -320,6 +320,12 @@ fn print_rules(state: Option<&Value>, rules: &[(String, String)], briefs: &HashM
             print(s.trim_end());
         }
     }
+    // Comment (decision): PM-410 R1: session_l1_anchor above popped the hook's compacted_reason, so a refresh_now asked later in this print no longer saw the compaction and [L1-Restore] only named the knowledge; the latch is set here, where both ways are known. PM-395: what is given back comes before the standing rules (about 30 KB), so a cut never pushes it into a later run
+    let restore_first = compact_active && (refresh || (!hook_reason.is_empty() && !hook_reason.starts_with("L1-PROOF")));
+    if restore_first {
+        REFRESHING.store(true, Ordering::Relaxed);
+        let _ = restore_line("");
+    }
     let (mut hidden, mut compact_hidden) = (0usize, 0usize);
     let ptokens: HashMap<String, String> = if px && compact_skip.is_empty() { rules.iter().map(|(t, _)| (t.clone(), format!("{:04x}", rand_u64() & 0xffff))).collect() } else { HashMap::new() };
     let tok = |t: &str| ptokens.get(t).map_or(String::new(), |k| format!(" {{{}}}", k));
@@ -370,7 +376,9 @@ fn print_rules(state: Option<&Value>, rules: &[(String, String)], briefs: &HashM
     } else {
         let (new_anchor, _, _) = session_l1_anchor(state, true, false, false).unwrap_or_else(|e| panic!("{}", e));
         core_positions_save(rules, brief_conds, &now_shown_full, Some(&new_anchor));
-        restore_line(&new_anchor);
+        if !restore_first {
+            let _ = restore_line(&new_anchor);
+        }
         let full_reason = if !hook_reason.is_empty() {
             (if hook_reason.starts_with("L1-PROOF") { "proof check" } else if hook_reason.starts_with("NEW CHAT") { "new host chat" } else { "host --compacted" }).to_string()
         } else if refresh {
