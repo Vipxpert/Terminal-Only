@@ -168,7 +168,7 @@ pub fn name_check_line(name: &str, rec: &Value, busy: bool, agent: bool) -> Opti
     // Comment (decision): owner 2026-12-24 (PM-286): the line shows on every run until the owner answers, also while work is unmerged; only applying a y waits for the merge
     let wait = if busy { "; this session has unmerged work or a run in progress, so a y is applied once that work is merged" } else { "" };
     Some(format!(
-        "NAME CHECK: the name '{name}' does not say this session's work (roles: {}; area: {}{}): ask the owner now to rename it to '{suggested}' (or a better <area>-<role> name): {}; a y renames it and '{name}' stays an alias that still receives messages, an n keeps '{name}' until the roles or the area change{wait}",
+        "NAME CHECK (shown on every run until the owner answers): the name '{name}' does not say this session's work (roles: {}; area: {}{}), so a wrong name drifts from the workflow: ask the owner now, without waiting to be told, to rename it to '{suggested}' (or a better <area>-<role> name): {}; a y renames it and '{name}' stays an alias that still receives messages, an n keeps '{name}' until the roles or the area change{wait}",
         roles.join(", "),
         area.join(", "),
         if recorded { "" } else { ", taken from the name until one is recorded" },
