@@ -54,6 +54,7 @@ pub mod checks;
 pub use checks::*;
 pub mod unfinished;
 pub use unfinished::*;
+pub mod githolder;
 pub mod advisors;
 pub use advisors::*;
 pub mod contracts;

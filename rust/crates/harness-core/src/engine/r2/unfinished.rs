@@ -240,7 +240,15 @@ pub fn print_unfinished_report() {
     if !tp.is_empty() {
         println!("{tp}");
     }
-    let r = unfinished_report(cur.as_deref());
+    let mut r = unfinished_report(cur.as_deref());
+    // Comment (decision): docs/specs/team-and-roles.md 1d: only the git holder sees every session's unfinished work; another chat sees its own, what it waits on and one line naming the holder; the user's terminal commands (unfinished_tail) keep the full list
+    if let (Some(c), true) = (cur.as_deref(), r.starts_with(UNFINISHED_HEAD)) {
+        let reg = load_json(Path::new(&sessions_path()), json!({}));
+        let rows: Vec<String> = r.lines().skip(1).map(String::from).collect();
+        if let Some(short) = super::githolder::shorten_rows(&rows, &reg, c, super::githolder::holder(&super::githolder::load()).as_deref()) {
+            r = if short.is_empty() { UNFINISHED_NONE.to_string() } else { format!("{}\n{}", UNFINISHED_HEAD, short.join("\n")) };
+        }
+    }
     // Comment (constraint): only an auto-shell chat gets the short form: in a manual chat the user reads this report in their own terminal, where nothing earlier shows it
     if r.starts_with(UNFINISHED_HEAD) && crate::engine::r1::stubs::agent_mode() && !crate::engine::r3::glossary::line_due("unfinished", &r) {
         println!("=== UNFINISHED WORK: {} item(s), unchanged since they were listed in full earlier in this prompt ===", r.lines().count() - 1);
