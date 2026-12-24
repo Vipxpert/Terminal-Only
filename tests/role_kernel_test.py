@@ -27,6 +27,12 @@ def run(ws, session, *lines):
     return p.stdout.decode("utf-8", "replace").replace("\r", "")
 
 
+def owner(ws, session, role):
+    """The owner's own command: --session-role <session> <role>. A chat's @ROLE keeps the privileges it holds, and only the owner narrows them (owner, settled 2026-12-24, PM-416)."""
+    run(ws, session, "@LIST_DIR /")
+    return subprocess.run([sys.executable, HARNESS, "--workspace", ws, "--session-role", session, role], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, timeout=60, env=ENV).stdout.decode("utf-8", "replace")
+
+
 def reg(ws):
     with open(os.path.join(ws, MEMORY_DIR, "sessions.json"), encoding="utf-8") as f:
         return json.load(f)
@@ -77,8 +83,10 @@ def main():
         os.makedirs(os.path.dirname(full), exist_ok=True)
         with open(full, "w", encoding="utf-8") as f:
             f.write(body)
-    out = run(ws2, "pm1", "@ROLE pm")
-    check("pm lens expands to [leader+advisor]", "[ROLE] pm1 now holds [leader+advisor]" in out and reg(ws2)["pm1"].get("roles") == ["leader", "advisor"], out[:1500])
+    out = run(ws2, "pmc", "@ROLE pm")
+    check("a chat's own '@ROLE pm' picks the role and keeps the privileges it holds", "[ROLE] pmc picked the role pm" in out and "privileges stay as they were" in out and reg(ws2)["pmc"].get("roles") in (None, ["worker", "advisor"]), (out[:1500], reg(ws2).get("pmc")))
+    out = owner(ws2, "pm1", "pm")
+    check("the owner's --session-role pm narrows the session to [leader+advisor]", "pm1 now holds [leader+advisor]" in out and reg(ws2)["pm1"].get("roles") == ["leader", "advisor"], (out[:1500], reg(ws2).get("pm1")))
     out = run(ws2, "pm1", "@PROBE /src/a.py | Lines | 1-5")
     check("leader+advisor CAN read/probe files", "x = 1" in out and "pure leader cannot read" not in out, out[:1500])
     out = run(ws2, "pm1", "@SCOPE pm | docs/plan.md")
@@ -113,31 +121,42 @@ def main():
         os.makedirs(os.path.dirname(full), exist_ok=True)
         with open(full, "w", encoding="utf-8") as f:
             f.write(body)
-    out = run(ws3, "ba1", "@ROLE ba on src/ui/**")
+    # Comment: the limits themselves, reached the way the owner sets them now: --session-role <session> ba narrows the privileges; a chat cannot widen them back
+    out = owner(ws3, "ba0", "ba")
+    check("the owner's --session-role ba narrows to [advisor+worker] limited to docs/prototypes/, docs/specs/", reg(ws3)["ba0"].get("roles") == ["advisor", "worker"] and reg(ws3)["ba0"].get("worker_limit") == ["docs/prototypes/", "docs/specs/"], (out[:1200], reg(ws3).get("ba0")))
+    out = run(ws3, "ba0", "@SCOPE code | src/ui/a.py")
+    check("a ba the owner narrowed is refused code", "[REFUSED]" in out and "docs/prototypes/, docs/specs/" in out and "[SCOPE] ba0 scope set" not in out, out[:1500])
+    out = run(ws3, "ba0", "@ROLE developer")
+    check("and cannot widen its own privileges by picking another role", "[ROLE REFUSED]" in out and reg(ws3)["ba0"].get("worker_limit") == ["docs/prototypes/", "docs/specs/"], (out[:1500], reg(ws3).get("ba0")))
+    # Comment: an advisor's territory ('on <globs>') was a chat's '@ROLE ba on src/ui/**'; the owner's --session-role must reach it too (PM-416: no owner way left is a fault, not a test to drop)
+    out = owner(ws3, "ba1", "ba on src/ui/**")
     check("ba lens expands to [advisor+worker] with narrowed docs/prototypes/, docs/specs/ limit",
-          reg(ws3)["ba1"].get("roles") == ["advisor", "worker"] and reg(ws3)["ba1"].get("worker_limit") == ["docs/prototypes/", "docs/specs/"] and reg(ws3)["ba1"].get("advisor_domain") == "ba", out[:1500])
+          reg(ws3)["ba1"].get("roles") == ["advisor", "worker"] and reg(ws3)["ba1"].get("worker_limit") == ["docs/prototypes/", "docs/specs/"] and reg(ws3)["ba1"].get("advisor_domain") == "ba", (out[:1500], reg(ws3).get("ba1")))
     out = run(ws3, "ba1", "@SCOPE spec | docs/specs/ui.md", "@CONTRACT src/ui/** | keep ui responsive")
     check("ba claims docs/specs/ and sets behavioral @CONTRACT on src/ui/**", "[SCOPE] ba1 scope set" in out and "[CONTRACT SET] C001" in out, out[:2000])
-    out = run(ws3, "ba1", "@SCOPE tree | docs/trees/tree_master.txt")
+    out = run(ws3, "ba0", "@SCOPE tree | docs/trees/tree_master.txt")
     check("ba cannot claim docs/trees/tree_master.txt", "[REFUSED]" in out and "docs/prototypes/, docs/specs/" in out, out[:1500])
 
     # Architect coexists with BA on overlapping src/ui/** territory, owns docs/trees/ and docs/plan.md.
-    out = run(ws3, "arch1", "@ROLE architect on src/ui/**")
+    out = owner(ws3, "arch1", "architect on src/ui/**")
     check("architect coexists with ba on overlapping src/ui/** territory",
-          "[ROLE] arch1 now holds [advisor+worker]" in out and reg(ws3)["arch1"].get("advisor_domain") == "architect" and reg(ws3)["arch1"].get("worker_limit") == ["docs/trees/", "docs/plan.md"], out[:1500])
-    out = run(ws3, "ba2", "@ROLE ba on src/ui/**")
-    check("second ba on overlapping src/ui/** is still refused", "[ROLE REFUSED]" in out and "ba1 is already the advisor" in out, out[:1500])
+          "arch1 now holds [advisor+worker]" in out and reg(ws3)["arch1"].get("advisor_domain") == "architect" and reg(ws3)["arch1"].get("worker_limit") == ["docs/trees/", "docs/plan.md"], out[:1500])
+    out = owner(ws3, "ba2", "ba on src/ui/**")
+    check("second ba on overlapping src/ui/** is still refused", "ba1 is already the advisor" in out and reg(ws3)["ba2"].get("advisor_domain") != "ba", (out[:1500], reg(ws3).get("ba2")))
 
     # QA is watch-only on src/ui/**: sees BA's @CONTRACT on src/ui/**, cannot set @CONTRACT, claims non-existent tests/new_suite/invite_test.py preemptively, and gets no TREE SYNC REMINDER.
-    out = run(ws3, "qa1", "@ROLE qa on src/ui/**")
+    out = owner(ws3, "qa0", "qa")
+    check("the owner's --session-role qa makes a watch-only advisor limited to tests/, docs/debug/", reg(ws3)["qa0"].get("advisor_watch") is True and reg(ws3)["qa0"].get("worker_limit") == ["tests/", "docs/debug/"], (out[:1200], reg(ws3).get("qa0")))
+    out = owner(ws3, "qa1", "qa on src/ui/**")
+    out += run(ws3, "qa1", "@LIST_DIR /")
     check("qa lens is watch-only on src/ui/** and sees BA contract",
           reg(ws3)["qa1"].get("advisor_watch") is True and reg(ws3)["qa1"].get("worker_limit") == ["tests/", "docs/debug/"] and "CONTRACT C001" in out, out[-3000:])
-    out = run(ws3, "qa1", "@CONTRACT src/ui/** | qa try")
+    out = run(ws3, "qa0", "@CONTRACT src/ui/** | qa try")
     check("watch-only qa cannot set @CONTRACT", "[CONTRACT REFUSED]" in out, out[:1500])
-    out2 = run(ws3, "qa1", "@SCOPE new tests | tests/new_suite/invite_test.py", "@NEW_FILE /tests/new_suite/invite_test.py", "def test_invite():\n    assert True", "@END_NEW_FILE")
+    out2 = run(ws3, "qa0", "@SCOPE new tests | tests/new_suite/invite_test.py", "@NEW_FILE /tests/new_suite/invite_test.py", "def test_invite():\n    assert True", "@END_NEW_FILE")
     check("qa preemptively claims non-existent subfolder and gets no TREE SYNC REMINDER",
-          "[SCOPE] qa1 scope set" in out2 and "TREE SYNC REMINDER" not in out2 and os.path.isfile(os.path.join(ws3, "tests", "new_suite", "invite_test.py")), out2[:2500])
-    out3 = run(ws3, "qa1", "@SCOPE code | src/ui/a.py")
+          "[SCOPE] qa0 scope set" in out2 and "TREE SYNC REMINDER" not in out2 and os.path.isfile(os.path.join(ws3, "tests", "new_suite", "invite_test.py")), out2[:2500])
+    out3 = run(ws3, "qa0", "@SCOPE code | src/ui/a.py")
     check("qa is refused src/", "[REFUSED]" in out3 and "tests/, docs/debug/" in out3, out3[:1500])
 
     # 7. Manual chat in-script @ROLE change confirmed interactively at the terminal (N015/N031 parity): the question is answered at a pseudo-terminal as a person does.
@@ -147,19 +166,20 @@ def main():
     run(ws4, "proj-advisor", "@LIST_DIR /")
     # Comment: the session starts as a plain advisor; its record is set in the registry file, as an earlier @ROLE advisor would have left it
     sessions = reg(ws4)
-    sessions["proj-advisor"].update(role="advisor", roles=["advisor"])
+    # Comment: with a role picked (job), '@ROLE ba' is a change, which is the user's and asked at the terminal; a first pick asks nothing
+    sessions["proj-advisor"].update(role="advisor", roles=["advisor"], job="developer")
     with open(os.path.join(ws4, MEMORY_DIR, "sessions.json"), "w", encoding="utf-8") as f:
         json.dump(sessions, f)
     script = ("@WORKSPACE %s\n@SESSION proj-advisor | kernel test\n@ROLE ba\n" % ws4).encode("utf-8")
-    no = T.at_terminal([sys.executable, HARNESS], script, [("to keep [", "n")], ENV)
+    no = T.at_terminal([sys.executable, HARNESS], script, [("or type n to keep", "n")], ENV)
     name = "manual chat @ROLE change refused when user answers n at terminal"
     if T.typed(no, name):
-        check(name, no.done and "you answered no" in no.out and reg(ws4)["proj-advisor"]["roles"] == ["advisor"], no.out[-1500:])
+        check(name, no.done and "you answered no" in no.out and reg(ws4)["proj-advisor"].get("job") == "developer" and reg(ws4)["proj-advisor"]["roles"] == ["advisor"], (no.out[-1500:], reg(ws4).get("proj-advisor")))
     # Comment (constraint): the same script text again is taken as a replay ('This script already ran'), so the y run sends a script of its own
-    yes = T.at_terminal([sys.executable, HARNESS], script + b"@LIST_DIR /\n", [("to keep [", "y")], ENV)
+    yes = T.at_terminal([sys.executable, HARNESS], script + b"@LIST_DIR /\n", [("or type n to keep", "y")], ENV)
     r4 = reg(ws4)["proj-advisor"]
-    check("manual chat @ROLE ba confirmed with y switches advisor -> ba in-script",
-          yes.done and "changed from [advisor]" in yes.out and r4.get("roles") == ["advisor", "worker"] and r4.get("lens") == "ba" and r4.get("worker_limit") == ["docs/prototypes/", "docs/specs/"], (yes.done, yes.out[:1500], yes.out[-700:]))
+    check("manual chat @ROLE ba confirmed with y at the terminal changes the role from developer to ba in-script",
+          yes.done and r4.get("job") == "ba", (yes.done, yes.out[-1200:], r4))
 
     # 8. @SCOPE_END + @ROLE in the same script runs @SCOPE_END first so releasing files and switching to a narrower/no-files role works in one step.
     out_sr = run(ws3, "release-and-lead", "@SCOPE temp | src/ui/a.py")
