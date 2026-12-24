@@ -97,7 +97,8 @@ def push(ws, base, n, extra, gh=True):
     open(os.path.join(ws, "f.txt"), "a").write("%d\n" % n)
     git(ws, "commit", "-qam", "c%d" % n)
     state = os.path.join(base, "gh%d" % n)
-    env = {"LLM_HARNESS_WORK_MODE": "collab"} | {k: v for k, v in os.environ.items() if not k.startswith(("LLM_HARNESS_", "CLAUDE_CODE_SESSION", "CODEX_", "OPENCODE_")) and k not in ("GH_TOKEN", "GITHUB_TOKEN")}
+    # Comment: LLM_HARNESS_ROLE stands in for a recorded role, which the role gate asks of every session that changes something (PM-292); role_gate_test checks the gate itself
+    env = {"LLM_HARNESS_WORK_MODE": "collab", "LLM_HARNESS_ROLE": "developer"} | {k: v for k, v in os.environ.items() if not k.startswith(("LLM_HARNESS_", "CLAUDE_CODE_SESSION", "CODEX_", "OPENCODE_")) and k not in ("GH_TOKEN", "GITHUB_TOKEN")}
     env.update(PATH=(os.path.join(base, "bin") + os.pathsep if gh else "") + os.environ.get("PATH", ""), FAKE_GH_STATE=state, LLM_HARNESS_HOME=os.path.join(base, "home"),
                LLM_HARNESS_CI_POLL="0.3", LLM_HARNESS_CI_GRACE="2", LLM_HARNESS_CI_SETTLE="0.5")
     env.update(extra)
@@ -140,7 +141,8 @@ def main():
     check("LLM_HARNESS_PUSH_WAIT=0 keeps it quiet", "[PUSHED]" in out and "[CI" not in out and not asked, out)
     open(os.path.join(ws, "f.txt"), "a").write("kept\n")
     git(ws, "commit", "-qam", "kept")
-    env = {"LLM_HARNESS_WORK_MODE": "collab"} | {k: v for k, v in os.environ.items() if not k.startswith(("LLM_HARNESS_", "CLAUDE_CODE_SESSION", "CODEX_", "OPENCODE_"))}
+    # Comment: LLM_HARNESS_ROLE stands in for a recorded role, which the role gate asks of every session that changes something (PM-292); role_gate_test checks the gate itself
+    env = {"LLM_HARNESS_WORK_MODE": "collab", "LLM_HARNESS_ROLE": "developer"} | {k: v for k, v in os.environ.items() if not k.startswith(("LLM_HARNESS_", "CLAUDE_CODE_SESSION", "CODEX_", "OPENCODE_"))}
     env.update(LLM_HARNESS_HOME=os.path.join(base, "home"), LLM_HARNESS_PUSH_WAIT="0")
     env["LLM_HARNESS_PUSH_KEPT_OUT"] = os.path.join(base, "kept.txt")
     p = subprocess.run([sys.executable, HARNESS, "--workspace", ws, "--push-kept"], env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=120)
