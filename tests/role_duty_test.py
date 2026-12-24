@@ -118,12 +118,7 @@ def main():
     out = run("qa1", "@DUTY handed dev | findings in tests/c.txt | " + ACCEPTED)
     check("uncommitted work blocks handed", record("qa1").get("duty", {}).get("state") != "handed" and "REFUSED" in tags(out), (tags(out), record("qa1")))
 
-    out = run("plain", "@SCOPE odd job | d.txt")
-    check("a session with no role claims files", claimed("plain", out) and not record("plain").get("job"), (tags(out), record("plain")))
-    run("plain", "@SCOPE_END")
-    run("plain", "@DUTY ended | no longer needed")
-    out = run("plain", "@SCOPE odd job | d.txt")
-    check("a session with no role is never blocked from claiming files", claimed("plain", out), (tags(out), record("plain")))
+    # Comment (decision): the owner's role gate (cli-redesign, PM-292 and PM-317, 2026-12-24): a session with no role claims nothing, so the checks that it claims files went; role_gate_test holds the opposite
     print("%d/%d checks passed" % (sum(RESULTS), len(RESULTS)))
     return 0 if all(RESULTS) else 1
 
