@@ -196,7 +196,7 @@ pub fn create_session(reg: &mut Value, me: &str, kind: &str, arg: &str) {
         (watch_only, adv_domain) = role_spec_flags(&m.1);
         raw_role = Some(m.1);
     }
-    let name = NAME_BAD.replace_all(parts.first().map(|s| s.as_str()).unwrap_or(""), "-").trim_matches('-').to_string();
+    let name = crate::engine::r2::names::clean_session_name(parts.first().map(|s| s.as_str()).unwrap_or(""));
     let need = 4;
     let form = "@SPLIT <name> [as <role>] | <aim> | <paths, or nothing for a session with no files> | <brief>";
     if parts.len() < need || name.is_empty() || parts[1].is_empty() || parts[3..].join(" | ").trim().is_empty() {

@@ -140,7 +140,7 @@ pub fn parse_payload(txt: &str) -> Map<String, Value> {
             }
             "SESSION" => {
                 let (name, aim) = arg.split_once('|').unwrap_or((&arg, ""));
-                let nm = SESSION_NAME_BAD.replace_all(name.trim(), "-").trim_matches('-').to_string();
+                let nm = crate::engine::r2::names::clean_session_name(name);
                 p.insert("session".into(), if nm.is_empty() { Value::Null } else { json!(nm) });
                 // Comment (decision): a session tags its task at the end of its @SESSION line (docs/plan-library.md decision 4); None keeps the tags it has, an empty '| tags:' clears them
                 let mut aim = aim.to_string();

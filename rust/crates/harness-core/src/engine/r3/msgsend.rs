@@ -39,8 +39,7 @@ fn msgs(store: &Value) -> Vec<Value> {
 }
 
 fn clean(s: &str) -> String {
-    static RX: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"[^A-Za-z0-9_.-]+").unwrap());
-    RX.replace_all(s, "-").trim_matches('-').to_string()
+    crate::engine::r2::names::clean_session_name(s)
 }
 
 fn nap(deadline: f64) {

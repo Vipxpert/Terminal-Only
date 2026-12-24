@@ -20,8 +20,7 @@ fn yes(ans: &str) -> bool {
 }
 
 fn clean(s: &str) -> String {
-    static RX: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"[^A-Za-z0-9_.-]+").unwrap());
-    RX.replace_all(s, "-").trim_matches('-').to_string()
+    crate::engine::r2::names::clean_session_name(s)
 }
 
 /// Sets role, roles and the role's optional keys on a session record (a None drops the key).
