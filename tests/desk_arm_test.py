@@ -21,7 +21,8 @@ def check(name, ok, out=""):
 
 
 def tab_keys():
-    base = {k: v for k, v in os.environ.items() if not k.startswith(("LLM_HARNESS_", "CLAUDE_CODE", "CODEX_")) or k in ("LLM_HARNESS_SELF", "LLM_HARNESS_BIN")}
+    # Comment: LLM_HARNESS_ROLE stands in for a recorded role, which the role gate asks of every session that changes something (PM-292); role_gate_test checks the gate itself
+    base = dict({k: v for k, v in os.environ.items() if not k.startswith(("LLM_HARNESS_", "CLAUDE_CODE", "CODEX_")) or k in ("LLM_HARNESS_SELF", "LLM_HARNESS_BIN")}, LLM_HARNESS_ROLE="developer")
     base.update(LLM_HARNESS_HOME=tempfile.mkdtemp(prefix="arm-home-"), LLM_HARNESS_DESK_TEST_TAB="1", LLM_HARNESS_DESK_WAIT="0.3")
     ws = os.path.realpath(tempfile.mkdtemp(prefix="arm-tab-"))
     a = os.path.join(ws, "a.txt")
