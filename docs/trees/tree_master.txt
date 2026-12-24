@@ -534,9 +534,12 @@
                             ├── show_lines() (L39-L46)
                             ├── not_found_label() (L50-L54)
                             ├── unreadable_label() (L57-L66)
+                            ├── worker_path_hint() (L70-L86)
+                            ├── worker_hint_here() (L89-L93)
                             ├── run_probe() (L48-L168)
                             └── unreadable_tests() (L191-L207)
-                                └── only_no_such_file_says_not_found() (L196-L206)
+                                ├── only_no_such_file_says_not_found() (L196-L206)
+                                └── a_workers_full_path_names_the_worker_form() (L236-L243)
                         ├── refs.rs
                             ├── const_name() (L25-L31)
                             ├── RepoLines() (L37-L37)
@@ -4929,13 +4932,18 @@
             ├── record() (L59-L67)
             ├── owner_sets_role() (L70-L74)
             └── claimed() (L76-L77)
-    └── harness_source.py
+    ├── harness_source.py
         ├── is_rust() (L15-L21)
         ├── source_text() (L24-L33)
         ├── directives() (L36-L43)
         ├── approve_team() (L46-L51)
         ├── move_on() (L54-L63)
         └── project_dir() (L66-L71)
+    └── swarm_read_test.py
+        ├── check() (L10-L14)
+        ├── snapshot() (L17-L26)
+        └── main() (L29-L84)
+            └── run() (L47-L50)
 ├── workflow_commands.txt (Workflow rules the AI follows; its L1 Rule lines are printed by the harness after every run)
     ├── #* Utility setup (Install checklist and session start)
     ├── #* Turn manifest & standing rules (11-label manifest with Talk and the goal line with the session aim; [L1-Harness], [L1-Sessions])
