@@ -245,6 +245,7 @@ fn main_run() -> Result<i32, String> {
     }
     start_tty_focus(false);
     let mut p = Value::Object(parse_payload(&raw_txt));
+    mark_wait_only(&p);
     if agent_mode() {
         // Comment (decision): @SESSIONS only lists, and the footer itself tells chats to use it, yet a read-only script holding it went to the desk for y or n (Gemini, 2026-12-12); N011 blocks managing sessions, not reading them
         let blocked = ["@SPLIT", "@BORROW", "@RECLAIM", "@UNCLAIM", "@TAKEOVER", "@CHAT_LINK", "@DELEGATE", "@SCOPE_REQUEST", "@MESSAGE", "@RETURN", "@BRAKE", "@BRAKE_ACK", "@SIDE"];
@@ -506,6 +507,7 @@ fn script_run(mut p: Value, mut raw_txt: String, shell: String) -> Result<i32, S
         }
         raw_txt = txt;
         p = Value::Object(parse_payload(&raw_txt));
+        mark_wait_only(&p);
         resolve_auto_tree_ops_with(&mut p, &|s| crate::engine::r1::tree::tree_find_sync_target(s));
         name_session(&p);
         println!("  [REDO] runs the saved text of an earlier script, with its corrections");
@@ -1434,6 +1436,15 @@ static START_BRANCH: std::sync::Mutex<String> = std::sync::Mutex::new(String::ne
 
 /// Set when main ended through Python's sys.exit (or an error), so entry() skips the user-run record and the clipboard offer.
 pub static SYS_EXIT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// A run whose script only waits (@WAIT_MSG, with nothing read or changed): the output pager gives it none of what waits for the chat.
+pub static WAIT_ONLY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+// Comment (decision): PM-461 (owner via the leader, 2026-12-24): a listener run (@WAIT_MSG inbox, often in the host's background) between a refresh and the chat's next run took about 12,000 characters of waiting rules and notes into an output the chat never reads; a run that only waits takes none of the held-back text, cut results or unread notices, and they stay for the chat's next ordinary run, word for word and in order
+fn mark_wait_only(p: &Value) {
+    let only = truthy(vget(p, "wait_msgs")) && crate::engine::r3::opsexpand::idle_script(p) && !["more", "l1_refresh", "context", "handshake", "handshake_of"].iter().any(|k| truthy(vget(p, k)));
+    WAIT_ONLY.store(only, std::sync::atomic::Ordering::SeqCst);
+}
 
 fn sys_exit(code: i32) -> Result<i32, String> {
     SYS_EXIT.store(true, std::sync::atomic::Ordering::SeqCst);
