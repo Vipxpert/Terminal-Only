@@ -4,6 +4,7 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- feat(redo): infer `@WORKSPACE` from CWD when `@REDO <n>` matches a saved run there, add `@DROP @FILE /<path>` and `@DROP @RUN <prefix>` shorthand inside `@REDO`, and document `@WORKSPACE` / `@DROP` in `[L1-Script]`, `@HELP REDO`, and refusal hints
 - feat(hooks): wire native `Stop` end-of-turn hook (`--hook-stop <agent>`) for Antigravity and Claude Code so desk tabs flip immediately to `CHAT DONE: your turn` instead of waiting for `DESK_TURN_QUIET_S`
 - feat(cli): make **Connect AI apps** (`hooks`) and **Upgrade dependencies** (`upgrade-deps`) interactive arrow-key submenus showing per-platform hook status (Antigravity / Claude Code) and live dependency versions (CBM with GitHub latest pre-check before prompting, Rust, Docker, Git, Python)
 - feat(graph): add `[DIRECT]` / `[INFERRED]` / `[AMBIGUOUS]` / `[RUNTIME]` / `[TEXT-FALLBACK]` evidence provenance, index freshness/coverage metadata, `@XREF <sym> | tests`, `@XREF status`, and a zero-Python Rust reader for optional local Graphify `graph.json` (`@XREF <topic> | related`)

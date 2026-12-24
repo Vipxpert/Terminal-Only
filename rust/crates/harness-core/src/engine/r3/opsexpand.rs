@@ -322,7 +322,101 @@ pub fn expand_redo(raw: &str) -> (String, Option<String>) {
     let opener: Vec<String> = TXT_OLD_MS.iter().filter(|m| **m != TXT_OLD).map(|m| m.to_string()).collect();
     let middle: Vec<String> = TXT_NEW_MS.iter().filter(|m| **m != TXT_NEW).map(|m| m.to_string()).collect();
     let closer = |s: &str| CLOSE.is_match(s) && !END_MS.iter().any(|m| *m == s);
-    while j < lines.len() && opener.iter().any(|o| o == lines[j].trim()) {
+    while j < lines.len() {
+        let cur = lines[j].trim();
+        if cur.starts_with("@DROP ") || cur.starts_with("@DROP\t") {
+            let rest = cur["@DROP".len()..].trim();
+            if rest.starts_with("@FILE ") || rest.starts_with("@FILE\t") {
+                let target = rest["@FILE".len()..].trim().trim_start_matches('/');
+                let mut kept: Vec<&str> = Vec::new();
+                let mut in_hunk = false;
+                let mut dropping = false;
+                let mut found = 0usize;
+                for l in text.split('\n') {
+                    let t = l.trim();
+                    if !in_hunk && t.starts_with('@') && !t.starts_with("@HUNK") {
+                        if let Some(after) = t.strip_prefix("@FILE").filter(|s| s.starts_with(char::is_whitespace)) {
+                            let path = after.trim().trim_start_matches('/');
+                            if path == target {
+                                dropping = true;
+                                found += 1;
+                                continue;
+                            }
+                        }
+                        dropping = false;
+                    }
+                    if TXT_OLD_MS.iter().any(|m| *m == t) {
+                        in_hunk = true;
+                    } else if END_MS.iter().any(|m| *m == t) {
+                        in_hunk = false;
+                    }
+                    if !dropping {
+                        kept.push(l);
+                    }
+                }
+                if found == 0 {
+                    return (raw.to_string(), Some(format!("@REDO {num}: @DROP @FILE /{target} matched no @FILE block in script {num}")));
+                }
+                text = kept.join("\n");
+                j += 1;
+                continue;
+            }
+            if rest.starts_with("@RUN ") || rest.starts_with("@RUN\t") {
+                let prefix = rest["@RUN".len()..].trim();
+                let mut kept: Vec<&str> = Vec::new();
+                let mut in_hunk = false;
+                let mut dropping_block = false;
+                let mut found = 0usize;
+                let src_lines: Vec<&str> = text.split('\n').collect();
+                let mut idx = 0usize;
+                while idx < src_lines.len() {
+                    let l = src_lines[idx];
+                    let t = l.trim();
+                    if dropping_block {
+                        if t == "@END_RUN_BLOCK" {
+                            dropping_block = false;
+                        }
+                        idx += 1;
+                        continue;
+                    }
+                    if TXT_OLD_MS.iter().any(|m| *m == t) {
+                        in_hunk = true;
+                    } else if END_MS.iter().any(|m| *m == t) {
+                        in_hunk = false;
+                    }
+                    if !in_hunk {
+                        if let Some(cmd) = t.strip_prefix("@RUN_ALWAYS").or_else(|| t.strip_prefix("@RUN")).filter(|s| s.starts_with(char::is_whitespace)) {
+                            if cmd.trim().starts_with(prefix) {
+                                found += 1;
+                                idx += 1;
+                                continue;
+                            }
+                        }
+                        if t.starts_with("@RUN_BLOCK") {
+                            let next_body = src_lines.get(idx + 1).map(|s| s.trim()).unwrap_or("");
+                            if t.contains(prefix) || next_body.starts_with(prefix) {
+                                dropping_block = true;
+                                found += 1;
+                                idx += 1;
+                                continue;
+                            }
+                        }
+                    }
+                    kept.push(l);
+                    idx += 1;
+                }
+                if found == 0 {
+                    return (raw.to_string(), Some(format!("@REDO {num}: @DROP @RUN {prefix} matched no @RUN line in script {num}")));
+                }
+                text = kept.join("\n");
+                j += 1;
+                continue;
+            }
+            return (raw.to_string(), Some(format!("@REDO {num}: @DROP expects '@DROP @FILE /<path>' or '@DROP @RUN <prefix>'")));
+        }
+        if !opener.iter().any(|o| o == cur) {
+            break;
+        }
         let k = (j + 1..lines.len()).find(|x| middle.iter().any(|m| m == lines[*x].trim()));
         let e = k.and_then(|k| (k + 1..lines.len()).find(|x| closer(lines[*x].trim())));
         let (Some(k), Some(e)) = (k, e) else {

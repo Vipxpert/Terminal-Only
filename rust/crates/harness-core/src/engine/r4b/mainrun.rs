@@ -384,12 +384,33 @@ fn script_run(mut p: Value, mut raw_txt: String, shell: String) -> Result<i32, S
             println!("  (no @WORKSPACE line: session {s} is registered in {d}, so it runs there)");
             place = Some(d);
         }
+    } else if place.is_none() {
+        static REDO_LINE: std::sync::LazyLock<Regex> = std::sync::LazyLock::new(|| Regex::new(r"(?m)^@REDO\s+(\d+)\s*$").unwrap());
+        if let Some(cap) = REDO_LINE.captures(&raw_txt) {
+            if let Ok(num) = cap[1].parse::<i64>() {
+                let mut d = abspath(".");
+                while !d.is_empty() && !(isdir(&join(&[&d, crate::storage::project_dir_name(Path::new(&d))])) || Path::new(&join(&[&d, ".git"])).exists()) {
+                    d = if dirname(&d) != d { dirname(&d) } else { String::new() };
+                }
+                if !d.is_empty() && !is_install_home(&d) {
+                    let pat = format!("{num:06}_*.json");
+                    let run_dirs = [
+                        join(&[&d, ".git", "llm_harness", "runs"]),
+                        join(&[&d, crate::storage::project_dir_name(Path::new(&d)), "runs"]),
+                    ];
+                    if run_dirs.iter().any(|rd| !crate::engine::mainrun::py_glob(&join(&[rd, &pat])).is_empty()) {
+                        println!("  (no @WORKSPACE line: script {num} is saved in {d}, so @REDO runs there)");
+                        place = Some(d);
+                    }
+                }
+            }
+        }
     }
     let err = enter_workspace(place.as_deref());
     if !err.is_empty() {
         println!("  [REFUSED] {err} Nothing was run.");
         // Comment (decision): with no workspace there is no session and no state, so the footer would print every standing rule and note again on each refusal; the refusal and one pointer are enough, and a run with a workspace prints the rules as usual
-        println!("  -> add '@WORKSPACE <project folder>' as line 2 of the payload (see the SYNTAX CARD, or @HELP SCRIPT); the standing rules print on the next run that has one.");
+        println!("  -> add '@WORKSPACE <project folder>' as line 2 of the payload (see the SYNTAX CARD, or @HELP REDO); the standing rules print on the next run that has one.");
         return Ok(0);
     }
     println!("  Workspace: {} | {}", abspath("."), mode_label());

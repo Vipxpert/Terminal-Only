@@ -1623,5 +1623,11 @@ fn redo_markers() {
     assert!(err.is_none() && txt.contains("    a = 5") && txt.matches("=== END ===").count() == 1, "a hunk's own markers inside the corrected text stay text: {txt} {err:?}");
     let (_, err) = redo(&["--- [OLD TEXT] ---", "    a = 2", "=== NEW ===", "    a = 3", "=== END ==="]);
     assert!(err.as_deref().map_or(false, |e| e.contains("=== [END TEXT] ===") && e.contains("the new text")), "a correction with no NEW TEXT marker is refused with the whole shape: {err:?}");
+    let (txt, err) = redo(&["@DROP @FILE /a.py"]);
+    assert!(err.is_none() && !txt.contains("@FILE /a.py") && !txt.contains("a = 1") && txt.contains("@RUN python3 a.py"), "@DROP @FILE drops that file block and its hunks while keeping trailing @RUN: {txt} {err:?}");
+    let (txt, err) = redo(&["@DROP @RUN python3"]);
+    assert!(err.is_none() && txt.contains("@FILE /a.py") && !txt.contains("@RUN python3 a.py"), "@DROP @RUN drops matching @RUN line: {txt} {err:?}");
+    let (_, err) = redo(&["@DROP @FILE /nope.py"]);
+    assert!(err.as_deref().map_or(false, |e| e.contains("matched no @FILE block")), "unmatched @DROP @FILE returns an error: {err:?}");
     let _ = std::fs::remove_dir_all(&ws);
 }

@@ -86,7 +86,7 @@ pub fn registered_anywhere(session: &str) -> Option<String> {
 pub fn enter_workspace(path: Option<&str>) -> String {
     let Some(path) = path.filter(|p| !p.is_empty()) else {
         let cwd = std::env::current_dir().map_or(String::new(), |p| p.to_string_lossy().to_string());
-        return format!("missing '@WORKSPACE <project folder>' line -> add it as line 2 of the payload, e.g. '@WORKSPACE {}' (the folder this ran in; see @HELP SCRIPT). A @REDO needs it too: script numbers belong to one project.", cwd);
+        return format!("missing '@WORKSPACE <project folder>' line -> add it as line 2 of the payload, e.g. '@WORKSPACE {}' (the folder this ran in; see @HELP REDO). A @REDO outside the project folder needs it too: script numbers belong to one project.", cwd);
     };
     let full = os_path_abspath(&expanduser(path));
     if !Path::new(&full).is_dir() {
