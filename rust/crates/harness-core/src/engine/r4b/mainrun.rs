@@ -703,6 +703,13 @@ fn script_body(mut p: Value, raw_txt: String, shell: String, mut state: Value, t
     // Comment (order): the auto-shell guards above read every message, so the waiting ones leave the list only here
     let waiting_msgs = super::steps::take_waiting_messages(&mut p);
     let mut reached = super::steps::Reached { ok: arr(&p, "warnings").is_empty(), ..Default::default() };
+    // Comment (order): PM-285: @ROLE runs before messages, @SPLIT and @SCOPE, so a role picked anywhere in this script counts for the role gate right after it
+    if t(&p, "role") && !t(&p, "scope_end") { role_directive(&p)?; }
+    {
+        let me = vtext(vget(&p, "session"));
+        let reg = load_json(Path::new(&sessions_path()), json!({}));
+        crate::engine::r3::duty::role_gate(&mut p, &me, &reg, &crate::engine::r3::duty::l1_duties(None));
+    }
     unsend_messages(&mut p)?;
     msg_redirect(&mut p)?;
     enforce_session_wait(&mut p)?;
@@ -715,8 +722,7 @@ fn script_body(mut p: Value, raw_txt: String, shell: String, mut state: Value, t
     apply_msg_acks(&p)?;
     crate::engine::r3::passreads::take(&mut p)?;
     print_ping(&p);
-    // Comment (order): run @ROLE before @SCOPE so a manual-chat script with '@ROLE ba' + '@SCOPE ... | docs/...' confirms [y/N] first and claims scope in the same run
-    if t(&p, "role") && !t(&p, "scope_end") { role_directive(&p)?; }
+    // Comment (order): @ROLE ran above, before @SCOPE, so a manual-chat script with '@ROLE ba' + '@SCOPE ... | docs/...' confirms [y/N] first and claims scope in the same run
     if !vget(&p, "scope").is_null() {
         let mut q = p.clone();
         q["scope_end"] = json!(false);

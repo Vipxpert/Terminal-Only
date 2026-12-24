@@ -282,6 +282,21 @@ pub fn create_session(reg: &mut Value, me: &str, kind: &str, arg: &str) {
             rec["lens"] = json!(l.0);
         }
     }
+    if let Some(l) = lens_info.as_ref().filter(|_| !truthy(vget(&reg[&name], "job"))) {
+        reg[&name]["job"] = json!(l.0);
+    }
+    // Comment (decision): PM-285/PM-291: a session opened with no role would start held by the role gate; it gets its role from '<name> as <role>' or from the approved team member's role word, as it is, and is refused here otherwise
+    if super::duty::gate_job(&reg[&name]).is_empty() {
+        reg.as_object_mut().unwrap().remove(&name);
+        if returns {
+            reg[&name] = returning;
+        }
+        if let Some(w) = wt.as_ref().filter(|_| !reopen) {
+            swarm_worktree_remove(w);
+        }
+        println!("  [SESSION REFUSED] {name} was not created: a new session needs its role, so give it one with '@SPLIT {name} as <role> | <aim> | <paths> | <brief>' (a role of @ROLE list, or of the approved team). Nothing changed.");
+        return;
+    }
     if !paths.is_empty() {
         hand_over_work(reg, me, &format!("{name} | {} | {aim}", paths.join(", ")));
         if !truthy(vget(&reg[&name], "inherited")) {
