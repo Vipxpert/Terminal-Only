@@ -141,8 +141,8 @@ STEPS = [
     ("tool refused (Read)", "pretooluse_hook.py", "--hook-pretool", lambda w, cwd: {"hook_event_name": "PreToolUse", "session_id": SID, "cwd": cwd, "tool_name": "Read", "tool_input": {"file_path": os.path.join(cwd, "a.txt")}}),
     ("tool refused (other command)", "pretooluse_hook.py", "--hook-pretool", lambda w, cwd: {"hook_event_name": "PreToolUse", "session_id": SID, "cwd": cwd, "tool_name": "PowerShell", "tool_input": {"command": "Get-ChildItem"}}),
     ("tool reaching into the project from outside", "pretooluse_hook.py", "--hook-pretool", lambda w, cwd: {"hook_event_name": "PreToolUse", "session_id": SID, "cwd": cwd, "tool_name": "Read", "tool_input": {"file_path": os.path.join(w["proj"], "a.txt")}}),
-    ("turn end", "turn_end_hook.py", None, lambda w, cwd: {"hook_event_name": "Stop", "session_id": SID, "cwd": cwd}),
-    ("after a compaction", "compact_hook.py", None, lambda w, cwd: {"hook_event_name": "SessionStart", "source": "compact", "session_id": SID, "cwd": cwd}),
+    ("turn end", "turn_end_hook.py", "--hook-stop", lambda w, cwd: {"hook_event_name": "Stop", "session_id": SID, "cwd": cwd}),
+    ("after a compaction", "compact_hook.py", "--hook-compact", lambda w, cwd: {"hook_event_name": "SessionStart", "source": "compact", "session_id": SID, "cwd": cwd}),
     ("next prompt", "new_turn_hook.py", "--hook-turn", lambda w, cwd: {"hook_event_name": "UserPromptSubmit", "session_id": SID, "cwd": cwd, "prompt": "again", "prompt_id": "p2"}),
 ]
 
@@ -174,10 +174,6 @@ WANTED = {
     (("proj", "wt"), ("tool allowed (program form)", "tool allowed (python form)"), ("answer",)): "an allow with or without a reason text: Claude Code shows an allow's reason to the user only, so the chat and the call are the same",
 }
 GAPS = {
-    (("proj", "wt", "plain"), ("turn end",), ("exit code", "answer", "files written")): "G1 Stop: Rust has no Stop hook entry, so the prompt turn is never closed (Python runs the engine's --turn-end, which updates agent_turn.json)",
-    (("proj", "wt", "plain"), ("after a compaction",), ("exit code", "answer")): "G2 SessionStart compact: Rust has no hook entry, so a compaction is neither recorded (--compacted) nor told to the chat (the 'context was just compacted' text)",
-    (("proj", "wt"), ("prompt start", "next prompt"), ("files written",)): "G3 --hook-turn keeps its own counter in agent_turn_rs.json and does not run the engine's --new-turn: agent_turn.json (what prompt_mark and footer_repeat read), host_trim.json, the .claude/settings.local.json trim and the .git/info/exclude line are not written",
-    (("proj", "wt"), ("prompt start", "next prompt"), ("whole context",)): "G4 --hook-turn adds its own one-line turn header instead of the engine's --new-turn text (host session, what the next run brings, the rules brief)",
     (("proj", "wt"), ("tool refused (Read)", "tool refused (other command)", "tool reaching into the project from outside"), ("answer",)): "G5 deny reasons: Rust's are generic; Python's name the file or what is wrong with the command and give the exact call to send, which is what the chat corrects itself from",
 }
 
