@@ -3039,6 +3039,14 @@ mod spa_source_tests {
     }
 
     #[test]
+    fn the_member_form_offers_roles_never_a_privilege_and_keeps_the_members_own_role_and_chat() {
+        let spa = EMBEDDED_SPA;
+        assert!(spa.contains("listWith(['developer','leader','ui-advisor','architect','ba','qa','pm'],m.role)"), "roles only, with the member's own among them");
+        assert!(!spa.contains("listWith(['worker'") && !spa.contains("value||'worker'"), "worker is never offered or saved as a role");
+        assert!(spa.contains("(as proposed)</option>"), "the member's own reuse chat stays selected when it is not among the idle ones");
+    }
+
+    #[test]
     fn a_rename_request_asks_the_owner_on_the_card_and_answers_through_the_engine() {
         let f = spa_fn("renameHtml");
         assert!(f.contains("asks to be renamed") && f.contains("data-act=\"sess-rename\"") && f.contains("data-ans=\"'+a+'\"") && f.contains("b('yes','Yes')+b('no','No')") && f.contains("once it is idle"), "{f}");
@@ -3140,7 +3148,7 @@ mod spa_source_tests {
 
     #[test]
     fn the_member_form_opens_with_the_members_own_role_chat_and_prefetch() {
-        assert!(EMBEDDED_SPA.contains("listWith(['worker','advisor','worker+advisor','leader+advisor','ba','architect','qa','pm'],m.role)"));
+        assert!(EMBEDDED_SPA.contains("listWith(['developer','leader','ui-advisor','architect','ba','qa','pm'],m.role)"));
         assert!(spa_fn("listWith").contains("own&&l.indexOf(own)<0?[own].concat(l):l"));
         assert!(EMBEDDED_SPA.contains("' (as proposed)</option>'"), "a reuse chat that is not idle now still shows as the member's own");
         assert!(EMBEDDED_SPA.contains("id=\"tmPrefetch\"") && EMBEDDED_SPA.contains("prefetch:(document.getElementById('tmPrefetch').value||'')"));

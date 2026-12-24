@@ -1734,7 +1734,8 @@ function renderDrawer(){
   var reuseList=(STATE&&STATE.reusable_sessions)||[];
   var dkT='TM|'+STATE.workspace+'|'+DRAWER_MODE+'|'+SEL_TEAM_IDX+'|'+JSON.stringify(m)+'|'+reuseList.join(',')+'|'+(tp.outdated||'');
   a.classList.add('open');if(dkT===DKEY)return;DKEY=dkT;
-  var roleOpts=listWith(['worker','advisor','worker+advisor','leader+advisor','ba','architect','qa','pm'],m.role).map(function(r){return '<option value="'+r+'"'+(m.role===r?' selected':'')+'>'+r+'</option>';}).join('');
+  // Comment (decision): owner N046 and leader PM-312: worker and advisor are privileges a role gives, refused as a member's role, so the form offers roles only, with the member's own (listWith) always among them
+  var roleOpts=listWith(['developer','leader','ui-advisor','architect','ba','qa','pm'],m.role).map(function(r){return '<option value="'+r+'"'+(m.role===r?' selected':'')+'>'+r+'</option>';}).join('');
   var hostOpts=['claude-code','codex','opencode','agy','manual'].map(function(h){return '<option value="'+h+'"'+(m.host===h?' selected':'')+'>'+h+'</option>';}).join('');
   var leadOpts='<option value="">(under Goal)</option>'+(STATE.sessions||[]).map(function(s){return '<option value="'+esc(s.name)+'"'+(tp.leader===s.name?' selected':'')+'>'+esc(s.name)+'</option>';}).join('');
   // Comment (invariant): owner N046: a select with no option for the member's own value shows its first option instead (worker, rust-infra), so the member's own role and chat are always among the choices
@@ -1933,7 +1934,7 @@ document.addEventListener('click',function(e){
   var nmT=(document.getElementById('tmName').value||'').trim(),mdT=document.getElementById('tmMode').value||'new',rsT=document.getElementById('tmReuse').value||'';
   if(mdT==='reuse'&&!nmT&&rsT)nmT=rsT;
   if(!nmT){showToast('Member name is required',true);return;}
-  var mem=Object.assign({},(DRAWER_MODE==='team-member'&&SEL_TEAM_IDX>=0&&tpCur.members[SEL_TEAM_IDX])||{},{name:nmT,role:document.getElementById('tmRole').value||'worker',aim:(document.getElementById('tmAim').value||'').replace(/\s+/g,' ').trim(),files:(document.getElementById('tmFiles').value||'').split(',').map(function(x){return x.trim();}).filter(Boolean),prefetch:(document.getElementById('tmPrefetch').value||'').split('\n').map(function(x){return x.trim();}).filter(Boolean),host:document.getElementById('tmHost').value||'claude-code',mode:mdT,reuse_session:mdT==='reuse'?(rsT||nmT):null});
+  var mem=Object.assign({},(DRAWER_MODE==='team-member'&&SEL_TEAM_IDX>=0&&tpCur.members[SEL_TEAM_IDX])||{},{name:nmT,role:document.getElementById('tmRole').value||'developer',aim:(document.getElementById('tmAim').value||'').replace(/\s+/g,' ').trim(),files:(document.getElementById('tmFiles').value||'').split(',').map(function(x){return x.trim();}).filter(Boolean),prefetch:(document.getElementById('tmPrefetch').value||'').split('\n').map(function(x){return x.trim();}).filter(Boolean),host:document.getElementById('tmHost').value||'claude-code',mode:mdT,reuse_session:mdT==='reuse'?(rsT||nmT):null});
   if(DRAWER_MODE==='team-member'&&SEL_TEAM_IDX>=0&&tpCur.members[SEL_TEAM_IDX])tpCur.members[SEL_TEAM_IDX]=mem;else tpCur.members.push(mem);
   apiCall('POST','/api/team/save',tpCur).then(function(){DRAWER_MODE='';SEL='';SEL_TEAM_IDX=-1;DKEY='';TKEY='';showToast('Updated team preview ('+tpCur.members.length+' member(s))');return fetchState();}).catch(function(err){showToast(err.message,true);});
  }
