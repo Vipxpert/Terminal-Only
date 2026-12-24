@@ -7,7 +7,8 @@ import tempfile
 
 HARNESS = os.path.abspath(sys.argv[1])
 ENV = {k: v for k, v in os.environ.items() if not k.startswith(("LLM_HARNESS_", "CLAUDE_CODE", "CODEX_", "OPENCODE")) or k in ("LLM_HARNESS_SELF", "LLM_HARNESS_BIN")}
-ENV.update(LLM_HARNESS_HOME=tempfile.mkdtemp(prefix="run-write-home-"), LLM_SKIP_DOCKER="1")
+# Comment: LLM_HARNESS_ROLE stands in for a recorded role, which the role gate asks of every session that changes something (PM-292); role_gate_test checks the gate itself
+ENV.update(LLM_HARNESS_ROLE="developer", LLM_HARNESS_HOME=tempfile.mkdtemp(prefix="run-write-home-"), LLM_SKIP_DOCKER="1")
 RESULTS = []
 REFUSAL = "[REFUSED] this @RUN writes source files itself"
 
