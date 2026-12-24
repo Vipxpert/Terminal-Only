@@ -153,6 +153,7 @@ fn main_run() -> Result<i32, String> {
     if has(&argv, "--work-mode") { solo_cli(); return Ok(0); }
     if has(&argv, "--session-role") { session_role_cli()?; return Ok(0); }
     if has(&argv, "--session-name") { crate::engine::r3::roledirs::session_name_cli()?; return Ok(0); }
+    if has(&argv, "--git-holder") { crate::engine::r2::githolder::git_holder_cli()?; return Ok(0); }
     if has(&argv, "--contract-close") { contract_close_cli()?; return Ok(0); }
     if has(&argv, "--group") { crate::engine::r3::groups::group_cli()?; return Ok(0); }
     if has(&argv, "--swarm-hosts") { swarm_hosts_cli(); return Ok(0); }

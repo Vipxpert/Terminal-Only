@@ -38,6 +38,7 @@ pub use messages::*;
 pub mod waits;
 pub use waits::*;
 pub mod msgsend;
+pub mod msgtext;
 pub use msgsend::*;
 pub mod enforce;
 pub use enforce::*;

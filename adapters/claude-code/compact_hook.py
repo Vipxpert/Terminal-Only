@@ -4,7 +4,7 @@ import json, os, subprocess, sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from harness_project import harness_root
-from host_payload import call_form
+from host_payload import call_form, run_harness
 
 AGENT = (sys.argv[1] if len(sys.argv) > 1 else "") or "claude-code"
 
@@ -25,10 +25,10 @@ def main():
     sid = str(data.get("session_id") or env.get("CLAUDE_CODE_SESSION_ID") or "")
     if sid:
         env["LLM_HARNESS_HOST_SESSION"] = sid
-    args = [sys.executable, harness, "--workspace", root, "--compacted"] + (["--host", sid] if sid else [])
+    args = ["--workspace", root, "--compacted"] + (["--host", sid] if sid else [])
     args.append("%s compacted this chat (SessionStart %s) | High" % ("Codex" if AGENT == "codex" else "Claude Code", data.get("source") or "compact"))
     try:
-        p = subprocess.run(args, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=25)
+        p = run_harness(harness, args, env, 25)
         out = p.stdout.decode("utf-8", "replace").strip()
     except (OSError, subprocess.SubprocessError) as e:
         out = str(e)

@@ -7,7 +7,7 @@ import json, os, subprocess, sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from harness_project import harness_root
-from host_payload import call_form, fields, prompt_block, prompt_context
+from host_payload import call_form, fields, prompt_block, prompt_context, run_harness
 
 AGENT = (sys.argv[1] if len(sys.argv) > 1 else "") or "claude-code"
 
@@ -26,18 +26,24 @@ def main():
     sid = str(f["session_id"] or env.get("CLAUDE_CODE_SESSION_ID") or "")
     if sid:
         env["LLM_HARNESS_HOST_SESSION"] = sid
+    tp = data.get("transcript_path")
+    # Comment (decision): leader PM-359: the harness notes this chat's transcript path (never its text) for @SAID; Claude Code sends transcript_path, and a host whose path is not named after its session is refused there and stays quiet
+    if isinstance(tp, str) and tp.strip():
+        env["LLM_HARNESS_TRANSCRIPT"] = tp
+    else:
+        env.pop("LLM_HARNESS_TRANSCRIPT", None)
     root = harness_root(str(f["cwd"] or os.getcwd())) or harness_root(os.getcwd())
     if not root:
         # Comment (decision): not a Terminal-Only project, so stay silent and leave Claude Code as it is there
         return 0
-    args = [sys.executable, harness, "--workspace", root, "--new-turn"]
+    args = ["--workspace", root, "--new-turn"]
     pid = f["prompt_id"]
     if pid:
         args.append(str(pid))
         if f.get("last_only"):
             args.append("--last-only")
     try:
-        p = subprocess.run(args, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=25)
+        p = run_harness(harness, args, env, 25)
         out = p.stdout.decode("utf-8", "replace").strip()
         ok = p.returncode == 0 and "AGENT TURN" in out
     except (OSError, subprocess.SubprocessError) as e:

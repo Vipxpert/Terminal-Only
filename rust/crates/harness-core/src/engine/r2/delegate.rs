@@ -221,8 +221,9 @@ pub fn program_path(harness: &str) -> String {
     dir.join("bin").join(if cfg!(windows) { "llm_harness.exe" } else { "llm_harness" }).to_string_lossy().into_owned()
 }
 
-/// The installed Rust program when it is there and the engine switch says rust, else None.
-// Comment (invariant): the switch the launcher reads (harness_launcher.py _engine_switch): LLM_HARNESS_ENGINE, then engine.txt beside harness.py, default python, so a user's '--engine python' sends chats back to the python call too
+/// The installed Rust program when it is there and the engine switch does not say python, else None.
+// Comment (invariant): the switch the launcher reads (harness_launcher.py _engine_switch): LLM_HARNESS_ENGINE, then engine.txt beside harness.py, so a user's '--engine python' sends chats back to the python call too
+// Comment (decision): leader PM-377, the owner's words: "You're still using the python version? Why not use rust?": with no switch written the installed Rust program answers, as host_payload.rust_program has it for the hooks
 pub fn rust_program(harness: &str) -> Option<String> {
     let dir = std::path::Path::new(harness).parent()?.to_path_buf();
     let want = std::env::var("LLM_HARNESS_ENGINE").ok().map(|s| s.trim().to_lowercase()).filter(|s| !s.is_empty())
@@ -230,7 +231,7 @@ pub fn rust_program(harness: &str) -> Option<String> {
         .unwrap_or_default();
     let exe = program_path(harness);
     // Comment (decision): an install without harness.py (archived, owner 2026-12-24) has only the Rust program to run, whatever the switch says
-    ((want == "rust" || !std::path::Path::new(harness).is_file()) && std::path::Path::new(&exe).is_file()).then_some(exe)
+    ((want != "python" || !std::path::Path::new(harness).is_file()) && std::path::Path::new(&exe).is_file()).then_some(exe)
 }
 
 /// What follows the pipe in a chat's harness call: the installed Rust program with --engine, else python and harness.py.

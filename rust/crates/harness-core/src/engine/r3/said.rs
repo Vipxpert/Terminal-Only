@@ -38,6 +38,18 @@ pub fn note_prompt(host_sid: &str, transcript: &str, at: u64) -> bool {
     crate::storage::make_dirs(&said_dir()).is_ok() && serde_json::to_string(&rec).is_ok_and(|t| std::fs::write(&file, t).is_ok())
 }
 
+/// The prompt hook's note as the harness gets it: LLM_HARNESS_TRANSCRIPT (the transcript path from the host's hook input) for the chat in LLM_HARNESS_HOST_SESSION; silent, and nothing when either is missing or the path is not that chat's own.
+// Comment (constraint): leader PM-359: Claude Code's prompt hook is adapters/claude-code/new_turn_hook.py, which starts the harness with --new-turn and passes the chat only through the environment, so the transcript path travels the same way and every --new-turn handler notes it here
+pub fn note_from_env() -> bool {
+    let sid = std::env::var("LLM_HARNESS_HOST_SESSION").unwrap_or_default();
+    let transcript = std::env::var("LLM_HARNESS_TRANSCRIPT").unwrap_or_default();
+    if transcript.trim().is_empty() {
+        return false;
+    }
+    let at = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+    note_prompt(sid.trim(), &transcript, at)
+}
+
 /// The transcript noted for this chat, when it is still the chat's own.
 pub fn noted_transcript(host_sid: &str) -> Option<String> {
     if !valid_sid(host_sid) {
