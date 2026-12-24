@@ -363,7 +363,8 @@ pub fn send_messages(p: &mut Value) -> Result<(), String> {
             create_session(&mut reg, &me, &kind, &arg);
             continue;
         }
-        let parts: Vec<String> = arg.split('|').map(|x| x.trim().to_string()).collect();
+        let mut parts: Vec<String> = arg.split('|').map(|x| x.trim().to_string()).collect();
+        let behind_ok = (kind == "message" || kind == "brake") && take_behind_ok(&mut parts);
         let raw_to = parts.first().cloned().unwrap_or_default();
         let mut text = parts[1..].join(" | ").trim().to_string();
         let mut wait_rule: Option<(String, Option<String>)> = None;
@@ -382,7 +383,7 @@ pub fn send_messages(p: &mut Value) -> Result<(), String> {
             let wrec = vget(&load_json(Path::new(&swarm_path()), json!({})), &to_clean).clone();
             // Comment (decision): a brake on a worker would sit in the leader's registry, which the worker never reads (decision 9), and the worker could lift it itself with @BRAKE_ACK, so a leader's brake on its own worker stops its run instead (decision 8: paused = not resumed, messages wait)
             if wrec["leader"] == me.as_str() && (wrec["state"] == "running" || wrec["state"] == "paused") {
-                swarm_pause(&me, &to_clean, &text);
+                swarm_pause(&me, &to_clean, &text, behind_ok);
                 continue;
             }
             if messages_only {
@@ -416,7 +417,7 @@ pub fn send_messages(p: &mut Value) -> Result<(), String> {
             log_event(json!({"session": me, "kind": kind, "to": to, "text": text, "msg_id": mid}));
             println!("  [SENT{}] message [{mid}] to {to} (swarm, in {ws}): {text}", if dup { " (duplicate)" } else { "" });
             if !dup && is_mine() {
-                swarm_wake(&me, &to, None);
+                swarm_wake(&me, &to, None, behind_ok);
             }
             continue;
         }

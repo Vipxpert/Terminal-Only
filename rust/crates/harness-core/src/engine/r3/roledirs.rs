@@ -77,6 +77,36 @@ fn set_job_only(rec: &mut Value, job: &str) {
     o.insert("job".into(), json!(job));
 }
 
+/// '@ROLE <a role of workflow_commands.txt's L1 Duty lines>': a session with no role picks it and keeps its privileges; changing one already picked is the user's (asked at the terminal in a manual chat, @DESK in auto-shell).
+fn pick_job(me: &str, d: &DutyDef) -> Result<(), String> {
+    let _lock = state_lock("role_directive")?;
+    let mut reg = load_json(Path::new(&sessions_path()), json!({}));
+    if !reg[me].is_object() {
+        reg[me] = json!({});
+    }
+    let had = super::duty::gate_job(&json!({"job": vtext(vget(&reg[me], "job"))}));
+    if had.eq_ignore_ascii_case(&d.name) && !duty_closed(&reg[me]) {
+        println!("  [ROLE] {me} already has the role {}; nothing changed", d.name);
+        return Ok(());
+    }
+    if !had.is_empty() {
+        let ask = format!("'@DESK --session-role {me} {}' sent in a script (it opens in the user's desk tab, where they run it with y)", d.name);
+        if agent_mode() {
+            println!("  [ROLE REFUSED] {me} picked the role {had} earlier, and changing a picked role is the user's: {ask}. Nothing changed.");
+            return Ok(());
+        }
+        let ans = ask_console(&format!("\nThe AI asks to change session {me}'s role from {had} to {}.\nPress Enter or y to agree, or type n to keep {had}: ", d.name), true);
+        if !ans.as_deref().is_some_and(yes) {
+            println!("  [ROLE REFUSED] {me} keeps the role {had}: changing a picked role is the user's ({}). Nothing changed.", if ans.is_none() { ask } else { "you answered no".to_string() });
+            return Ok(());
+        }
+    }
+    set_job_only(&mut reg[me], &d.name);
+    let _ = save_json(Path::new(&sessions_path()), &reg);
+    println!("  [ROLE] {me} {} the role {}: {} | its privileges stay as they were; changing the role later is the user's", if had.is_empty() { "picked" } else { "now has (by your answer at the terminal)" }, d.name, d.text);
+    Ok(())
+}
+
 /// @ROLE <name or a+b>: this session picks its role set, once; @ROLE list describes them. Changing a picked role is the user's.
 pub fn role_directive(p: &Value) -> Result<(), String> {
     // Comment (decision): owner 2026-12-12 & 2026-12-16: 3 orthogonal primitives (worker, advisor, leader) + 2 scopes (worker_scope, advisor_scope); a default session holds [worker, advisor] until narrowed
@@ -101,6 +131,10 @@ pub fn role_directive(p: &Value) -> Result<(), String> {
     let (want, role_set, worker_limit, lens) = parse_role_spec(&raw_want, Some(&roles));
     let (watch_only, adv_domain) = role_spec_flags(&raw_want);
     let Some(want) = want else {
+        // Comment (decision): PM-285: the role gate asks for '@ROLE <name>' with a role that delivers something (developer, qa, ...), which is a job and no privilege set; a session with no job picks one that way and keeps its privileges
+        if let Some(d) = duty_def(&raw_want, &l1_duties(None)).cloned() {
+            return pick_job(&me, &d);
+        }
         let names: Vec<String> = role_list.iter().map(|r| r.0.clone()).collect();
         println!("  [ROLE REFUSED] no role named {raw_want}; roles: {} (or '+' combinations like leader+advisor). Nothing changed.", if names.is_empty() { "none (workflow_commands.txt defines none)".to_string() } else { names.join(", ") });
         return Ok(());
@@ -155,6 +189,10 @@ pub fn role_directive(p: &Value) -> Result<(), String> {
         }
         let recm = &mut reg[&me];
         set_role(recm, &want, &role_set, &worker_limit, watch_only, &adv_domain, &lens);
+        // Comment (decision): PM-287: leader is a privilege and a role with its own duty, so '@ROLE leader' records both
+        if want == "leader" && super::duty::gate_job(recm).is_empty() {
+            recm["job"] = json!("leader");
+        }
         if truthy(vget(p, "territory")) {
             recm["territory"] = p["territory"].clone();
         }

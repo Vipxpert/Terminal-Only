@@ -203,6 +203,83 @@ pub fn duty_rule(rec: &Value, defs: &[DutyDef]) -> String {
     format!(" || YOUR ROLE is [{job}], and the privileges above only say what you may do on the way: {what}{} | write whatever serves that, a prototype included, and nothing that is the next role's work | going on ([L1-Pace]) covers this role only: once it is finished, '@DUTY handed <session> | <result>' (with '| accepted: <the user's words>' when the user accepts it) gives it to whoever does the next part, and you stop; nobody has that part -> ask the user who should | waiting for the user -> '@DUTY waiting | <what for>'; blocked, no longer needed or really another job -> '@DUTY ended | <why>'", if owes.is_empty() { "; say what that is here with '@DUTY owes <line>'".to_string() } else { format!("; here that is: {owes}") })
 }
 
+/// The role the role gate sees: the record's job, or LLM_HARNESS_ROLE when none is recorded (tools/rust_suite.sh and the Rust test helpers set it, so suites whose sessions pick no role still run; a script cannot set the engine's own environment). The stand-in is never written to the record.
+pub fn gate_job(rec: &Value) -> String {
+    // Comment (invariant): a team member's role word becomes its job as it is, and 'worker' or 'advisor' there is a privilege, never a role, so it counts as none
+    let privilege = |j: &str| !j.trim().is_empty() && j.split('+').all(|w| matches!(w.trim().to_lowercase().as_str(), "worker" | "advisor"));
+    let job = vtext(vget(rec, "job"));
+    if !job.trim().is_empty() && !privilege(&job) {
+        return job;
+    }
+    let env = std::env::var("LLM_HARNESS_ROLE").unwrap_or_default().trim().to_string();
+    if privilege(&env) { String::new() } else { env }
+}
+
+// Comment (decision): PM-285 (owner, 2026-12-24): no session had a role, the leader included, so duty_rule printed nothing, no responsibility was taken and the chats stayed passive; a session with no role is held back like a project with no work mode: what changes files, git or the team waits until '@ROLE <name>', while reads, @RUN, messages, @PING, @ROLE and @DUTY still work
+/// Hold back what a session with no role may not do yet (@SCOPE, edits, git changes, @SPLIT, @DELEGATE, @TEAM propose) and say why once; a @DELEGATE to a session with no role is held too. -> True when something was held.
+pub fn role_gate(p: &mut Value, me: &str, reg: &Value, defs: &[DutyDef]) -> bool {
+    if me.is_empty() || truthy(vget(p, "side")) {
+        return false;
+    }
+    let mine = gate_job(vget(reg, me)).is_empty();
+    let mut held: Vec<&str> = vec![];
+    if let Some(o) = p.as_object_mut() {
+        if mine {
+            if o.get("scope").is_some_and(|s| !s.is_null()) {
+                o.insert("scope".into(), Value::Null);
+                held.push("@SCOPE");
+            }
+            for (k, what) in [("ops", "edits"), ("git", "git changes")] {
+                if o.get(k).and_then(Value::as_array).is_some_and(|a| !a.is_empty()) {
+                    o.insert(k.into(), json!([]));
+                    held.push(what);
+                }
+            }
+            if let Some(team) = o.get_mut("team").and_then(Value::as_array_mut) {
+                let n = team.len();
+                team.retain(|e| !e.as_str().unwrap_or("").trim_start().to_lowercase().starts_with("propose"));
+                if team.len() != n {
+                    held.push("@TEAM propose");
+                }
+            }
+        }
+        if let Some(msgs) = o.get_mut("msgs").and_then(Value::as_array_mut) {
+            let mut kept = vec![];
+            for m in msgs.drain(..) {
+                let kind = vtext(&m[0]);
+                if mine && matches!(kind.as_str(), "split" | "new session" | "delegate") {
+                    if !held.contains(&"@SPLIT and @DELEGATE") {
+                        held.push("@SPLIT and @DELEGATE");
+                    }
+                    continue;
+                }
+                let to = vtext(&m[1]).split('|').next().unwrap_or("").trim().to_string();
+                if kind == "delegate" && has(reg, &to) && gate_job(vget(reg, &to)).is_empty() {
+                    println!("  [DELEGATE REFUSED] {to} has no role yet, so nothing was handed to it: a session takes work once it has one ('@ROLE <name>' in its own script, or the approved team names it). Nothing changed.");
+                    continue;
+                }
+                kept.push(m);
+            }
+            *msgs = kept;
+        }
+    }
+    if held.is_empty() {
+        return false;
+    }
+    println!("{}", role_not_picked(me, &vtext(vget(vget(reg, me), "aim")), &held, defs));
+    true
+}
+
+/// The ROLE NOT PICKED refusal: what was held, the suggestion from the session's name and aim, every defined role on a line, and the exact line to send.
+pub fn role_not_picked(me: &str, aim: &str, held: &[&str], defs: &[DutyDef]) -> String {
+    let hint = job_hint(me, aim).map(|h| format!("your name and aim suggest '@ROLE {h}'; ")).unwrap_or_default();
+    let mut out = format!("  [REFUSED] ROLE NOT PICKED: session {me} has no role yet, so these parts of this script were not applied: {} (reads, @RUN, messages, @PING, @ROLE and @DUTY still work) -> pick the role your aim calls for and say which in your reply: send '@ROLE <name>' (in this same script it counts too, before the rest); {hint}a privilege is no role ('worker' is the role developer); changing a role once picked is the user's. The roles:", held.join(", "));
+    for d in defs {
+        out.push_str(&format!("\n    {}: {}", d.name, d.text));
+    }
+    out
+}
+
 /// The role a session's name or aim suggests while it has none; a suggestion only, never its role.
 pub fn job_hint(name: &str, aim: &str) -> Option<&'static str> {
     let words = |s: &str| s.to_lowercase().split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).map(String::from).collect::<Vec<_>>();
@@ -238,6 +315,70 @@ mod tests {
 
     fn check(rec: &Value, arg: &str, pending: &[String], known: bool) -> Option<String> {
         report_problem("me", rec, &parse_report(arg).unwrap(), &l1_duties(Some(RULES)), pending, known, &Value::Null)
+    }
+
+    fn no_stand_in<T>(f: impl FnOnce() -> T) -> T {
+        let _s = crate::engine::suite_ports::SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+        let was = std::env::var("LLM_HARNESS_ROLE").ok();
+        std::env::remove_var("LLM_HARNESS_ROLE");
+        let out = f();
+        if let Some(w) = was {
+            std::env::set_var("LLM_HARNESS_ROLE", w);
+        }
+        out
+    }
+
+    fn script() -> Value {
+        json!({"session": "page-dev", "scope": {"aim": "x", "paths": ["a.rs"]}, "ops": [{"op": "hunk"}], "git": [{"kind": "commit"}], "probes": [["/a.rs"]], "team": ["propose", "list"],
+               "msgs": [["message", "lead | hi"], ["split", "w2 | aim | | brief"], ["delegate", "w3 | a.rs | x"]]})
+    }
+
+    #[test]
+    fn a_session_with_no_role_keeps_its_reads_and_messages_and_nothing_else() {
+        no_stand_in(|| {
+            let reg = json!({"page-dev": {"aim": "build the page"}});
+            let mut p = script();
+            assert!(role_gate(&mut p, "page-dev", &reg, &l1_duties(Some(RULES))));
+            assert!(p["scope"].is_null() && p["ops"] == json!([]) && p["git"] == json!([]) && p["team"] == json!(["list"]));
+            assert_eq!(p["msgs"], json!([["message", "lead | hi"]]));
+            assert_eq!(p["probes"], json!([["/a.rs"]]), "reads stay");
+            let line = role_not_picked("page-dev", "build the page", &["edits"], &l1_duties(Some(RULES)));
+            assert!(line.contains("ROLE NOT PICKED") && line.contains("'@ROLE <name>'") && line.contains("suggest '@ROLE developer'") && line.contains("\n    ui-advisor: delivers a design"), "{line}");
+        });
+    }
+
+    #[test]
+    fn a_role_recorded_or_the_suites_stand_in_lets_the_script_through() {
+        no_stand_in(|| {
+            let mut p = script();
+            assert!(!role_gate(&mut p, "page-dev", &json!({"page-dev": {"job": "developer"}, "w3": {"job": "qa"}}), &[]));
+            assert_eq!(p, script());
+            std::env::set_var("LLM_HARNESS_ROLE", "developer");
+            let mut p = script();
+            let reg = json!({"page-dev": {}});
+            assert!(!role_gate(&mut p, "page-dev", &reg, &[]));
+            assert_eq!(p, script());
+            assert!(reg["page-dev"].get("job").is_none(), "the stand-in is never written");
+            std::env::remove_var("LLM_HARNESS_ROLE");
+            let mut p = script();
+            assert!(role_gate(&mut p, "page-dev", &json!({"page-dev": {}}), &[]), "an existing record without a job is held at its next script");
+        });
+    }
+
+    #[test]
+    fn work_is_not_handed_to_a_session_with_no_role() {
+        no_stand_in(|| {
+            let mut p = script();
+            assert!(!role_gate(&mut p, "page-dev", &json!({"page-dev": {"job": "developer"}, "w3": {"aim": "x"}}), &[]));
+            assert_eq!(p["msgs"], json!([["message", "lead | hi"], ["split", "w2 | aim | | brief"]]));
+            let mut rec = json!({});
+            crate::engine::r2::team::member_facts(&json!({"role": "page developer"}), &mut rec);
+            assert_eq!(gate_job(&rec), "page developer", "a worker the approved team names gets its role word as it is");
+            let mut rec = json!({});
+            crate::engine::r2::team::member_facts(&json!({"role": "worker"}), &mut rec);
+            assert_eq!(gate_job(&rec), "", "a privilege word is no role");
+            assert_eq!(gate_job(&json!({"job": "worker+advisor"})), "");
+        });
     }
 
     #[test]
