@@ -29,7 +29,8 @@ impl Pc {
 
     fn run(&self, dir: &Path, envs: &[(&str, &str)], sess: &str, body: &str) -> String {
         let mut p = self.engine(dir, envs, &[]).stdin(Stdio::piped()).spawn().unwrap();
-        let text = format!("@SCRIPT [C: move test]\n@WORKSPACE {}\n@SESSION {sess} | {sess} work\n{body}\n", dir.display());
+        // Comment: the role gate refuses edits, commits and merges until the session has picked a role; @ROLE counts in the same script. A role in its own words, since a test's engine has no workflow_commands.txt beside it and so knows no catalogue role
+        let text = format!("@SCRIPT [C: move test]\n@WORKSPACE {}\n@SESSION {sess} | {sess} work\n@ROLE fixture | delivers the test's change | ends when the test ends\n{body}\n", dir.display());
         p.stdin.take().unwrap().write_all(text.as_bytes()).unwrap();
         let o = p.wait_with_output().unwrap();
         String::from_utf8_lossy(&o.stdout).into_owned() + &String::from_utf8_lossy(&o.stderr)

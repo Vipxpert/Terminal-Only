@@ -4,7 +4,8 @@ import os, subprocess, sys, tempfile, time
 
 HARNESS = os.path.abspath(sys.argv[1]) if len(sys.argv) > 1 else os.path.join(os.path.expanduser("~"), ".llm_harness", "harness.py")
 BASE = {k: v for k, v in os.environ.items() if not k.startswith("LLM_HARNESS_") and k not in ("CLAUDE_CODE_SESSION_ID", "OPENCODE_SESSION_ID")}
-BASE.update(LLM_HARNESS_HOME=tempfile.mkdtemp(prefix="harness-automsg-home-"), LLM_HARNESS_NO_REAL_TABS="1", LLM_HARNESS_FETCH="off", LLM_HARNESS_DESK="0")
+# Comment: LLM_HARNESS_ROLE stands in for a recorded role, which the role gate asks of every session that changes something (PM-292); role_gate_test checks the gate itself
+BASE.update(LLM_HARNESS_ROLE="developer", LLM_HARNESS_HOME=tempfile.mkdtemp(prefix="harness-automsg-home-"), LLM_HARNESS_NO_REAL_TABS="1", LLM_HARNESS_FETCH="off", LLM_HARNESS_DESK="0")
 RESULTS = []
 COUNT = [0]
 
