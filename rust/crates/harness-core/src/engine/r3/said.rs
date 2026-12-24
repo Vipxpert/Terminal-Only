@@ -252,9 +252,67 @@ pub fn since_for_this_chat(after: u64, max: usize) -> String {
     noted_transcript(&sid).and_then(|p| std::fs::read_to_string(p).ok()).map(|t| since_text(&t, after, max)).unwrap_or_default()
 }
 
-/// @SAID [<words>]: this chat's own transcript only, read-only.
+/// A message's time as the footer and @SAID show it, without the zone: YYYY-MM-DD HH:MM:SS.
+fn short_time(at: &str) -> &str {
+    at.trim().trim_end_matches(" UTC")
+}
+
+/// The times this chat cleared with '@SAID done', each with its why.
+pub fn done_times(host_sid: &str) -> Vec<(String, String)> {
+    let rec: Value = std::fs::read_to_string(said_dir().join(format!("{host_sid}.json"))).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default();
+    rec["done"].as_object().map(|o| o.iter().map(|(k, v)| (k.clone(), v.as_str().unwrap_or("").to_string())).collect()).unwrap_or_default()
+}
+
+/// '@SAID done <time> | <why nothing is to be kept>': clears one message of the user's from NOT TAKEN UP; refused without a why or for a time no message of the user's has.
+pub fn said_done(host_sid: &str, jsonl: &str, arg: &str) -> String {
+    let (time, why) = arg.split_once('|').map(|(t, w)| (short_time(t).to_string(), w.trim().to_string())).unwrap_or_else(|| (short_time(arg).to_string(), String::new()));
+    if why.is_empty() {
+        return format!("  [REFUSED] @SAID done {time}: say why nothing of it is to be kept, after a '|' ('@SAID done <time> | <why>'). Nothing changed.\n");
+    }
+    let (all, _) = user_messages(jsonl);
+    if !all.iter().any(|m| short_time(&m.at) == time) {
+        return format!("  [REFUSED] @SAID done {time}: no message of the user's in this chat was sent at that time (write it as the NOT TAKEN UP line shows it, YYYY-MM-DD HH:MM:SS). Nothing changed.\n");
+    }
+    let file = said_dir().join(format!("{host_sid}.json"));
+    let mut rec: Value = std::fs::read_to_string(&file).ok().and_then(|s| serde_json::from_str(&s).ok()).filter(Value::is_object).unwrap_or_else(|| json!({}));
+    if !rec["done"].is_object() {
+        rec["done"] = json!({});
+    }
+    rec["done"][time.as_str()] = json!(why);
+    let saved = crate::storage::make_dirs(&said_dir()).is_ok() && serde_json::to_string(&rec).is_ok_and(|t| std::fs::write(&file, t).is_ok());
+    if saved { format!("  [SAID DONE] {time}: no longer NOT TAKEN UP ({why}).\n") } else { format!("  [REFUSED] @SAID done {time}: the record could not be written. Nothing changed.\n") }
+}
+
+/// The footer's NOT TAKEN UP lines: each message of the user's since `after` whose time no note or spec names (`named_in` holds their text) and no '@SAID done' cleared, oldest first, at most `max` and one more line for the rest.
+// Comment (decision): leader PM-304 (4): a message is taken up once a note or a spec names its time as this line shows it (YYYY-MM-DD HH:MM:SS), or '@SAID done <time> | <why>' clears it; its first words are masked and a paste in it is folded, since they are not all the owner's own
+pub fn not_taken_up_lines(jsonl: &str, after: u64, named_in: &str, done: &[(String, String)], max: usize) -> Vec<String> {
+    let (all, _) = user_messages(jsonl);
+    let open: Vec<&Said> = all.iter().filter(|m| m.epoch > after).filter(|m| { let t = short_time(&m.at); !named_in.contains(t) && !done.iter().any(|(d, _)| d == t) }).collect();
+    let mut out: Vec<String> = open.iter().take(max).map(|m| {
+        let words: Vec<String> = mask(&fold_pastes(&m.text)).split_whitespace().take(8).map(str::to_string).collect();
+        format!("NOT TAKEN UP: {} \"{}\"", short_time(&m.at), words.join(" "))
+    }).collect();
+    if open.len() > max {
+        out.push(format!("NOT TAKEN UP: {} more; @SAID shows them in full", open.len() - max));
+    }
+    out
+}
+
+/// The NOT TAKEN UP lines for this chat over its own noted transcript; none when nothing is noted.
+pub fn not_taken_up_for_this_chat(after: u64, named_in: &str, max: usize) -> Vec<String> {
+    let sid = crate::engine::r3::agentrun::host_session_id();
+    noted_transcript(&sid).and_then(|p| std::fs::read_to_string(p).ok()).map(|t| not_taken_up_lines(&t, after, named_in, &done_times(&sid), max)).unwrap_or_default()
+}
+
+/// @SAID [<words>] or '@SAID done <time> | <why>': this chat's own transcript only.
 pub fn said_command(words: &str) -> String {
     let sid = crate::engine::r3::agentrun::host_session_id();
+    if let Some(arg) = words.trim().strip_prefix("done ") {
+        return match noted_transcript(&sid).and_then(|p| std::fs::read_to_string(p).ok()) {
+            Some(t) => said_done(&sid, &t, arg),
+            None => "  [REFUSED] @SAID done: no transcript is noted for this chat, so there is nothing to clear. Nothing changed.\n".to_string(),
+        };
+    }
     let Some(path) = noted_transcript(&sid) else {
         // Comment (decision): leader PM-327: only Claude Code's transcript field is confirmed; on any other host this says so in one line and guesses no field
         return "=== SAID: no transcript is noted for this chat: only Claude Code's prompt hook gives one so far (and only once the hook ran after this harness was installed), so on this host the user's earlier messages cannot be read here yet. Nothing changed. ===\n".to_string();
@@ -357,6 +415,35 @@ mod tests {
         assert!(at("  first my words") < at("\"LOG line one of the paste\" (3 lines") && at("(3 lines") < at("  then between, in full") && at("  then between, in full") < at("\"second paste head\" (2 lines") && at("(2 lines") < at("  and last"), "{out}");
         assert!(out.contains("'@SAID LOG line one' shows all of it]") && !out.contains("line three") && !out.contains("more"), "{out}");
         assert!(said_text(&t, "").contains("  line three\n"), "@SAID itself shows a paste in full");
+    }
+
+    #[test]
+    fn a_message_stays_not_taken_up_until_a_note_or_spec_names_its_time_or_said_done_clears_it_with_a_why() {
+        let _g = crate::engine::suite_ports::SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+        let root = std::env::temp_dir().join(format!("said-done-{}", std::process::id()));
+        let prev = std::env::var("LLM_HARNESS_HOME").ok();
+        std::env::set_var("LLM_HARNESS_HOME", &root);
+        let msg = |t: &str, s: &str| line(json!({"type": "user", "timestamp": t, "message": {"content": s}}));
+        let t = [msg("2026-12-24T08:00:00Z", "landed before"), msg("2026-12-24T09:00:00Z", "keep the badge small and grey please, as before"), msg("2026-12-24T09:10:00Z", "my key is sk-ant-0123456789abcdefghij so use it"), msg("2026-12-24T09:20:00Z", "third")].join("\n");
+        let after = iso_epoch("2026-12-24T08:30:00Z");
+        let lines = not_taken_up_lines(&t, after, "", &[], 5);
+        assert_eq!(lines[0], "NOT TAKEN UP: 2026-12-24 09:00:00 \"keep the badge small and grey please, as\"", "the first eight words");
+        assert!(lines[1].contains("[masked]") && !lines[1].contains("0123456789"), "{lines:?}");
+        assert_eq!(lines.len(), 3);
+        let spec = "Badge (owner, 2026-12-24 09:00:00): small and grey.";
+        assert_eq!(not_taken_up_lines(&t, after, spec, &[], 5).len(), 2, "a spec naming the time takes it up");
+        assert!(said_done("abc-9", &t, "2026-12-24 09:20:00").contains("[REFUSED]"), "a why is required");
+        assert!(said_done("abc-9", &t, "2026-12-24 07:00:00 | typo").contains("no message of the user's"), "an unknown time is refused");
+        assert!(said_done("abc-9", &t, "2026-12-24 09:20:00 UTC | a greeting, nothing to keep").starts_with("  [SAID DONE] 2026-12-24 09:20:00"));
+        let done = done_times("abc-9");
+        assert_eq!(done, vec![("2026-12-24 09:20:00".to_string(), "a greeting, nothing to keep".to_string())]);
+        assert_eq!(not_taken_up_lines(&t, after, spec, &done, 5), vec!["NOT TAKEN UP: 2026-12-24 09:10:00 \"my key is [masked] so use it\"".to_string()]);
+        assert_eq!(not_taken_up_lines(&t, after, "", &[], 1)[1], "NOT TAKEN UP: 2 more; @SAID shows them in full");
+        let _ = std::fs::remove_dir_all(&root);
+        match prev {
+            Some(v) => std::env::set_var("LLM_HARNESS_HOME", v),
+            None => std::env::remove_var("LLM_HARNESS_HOME"),
+        }
     }
 
     #[test]
