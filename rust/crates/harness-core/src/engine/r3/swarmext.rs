@@ -242,15 +242,31 @@ pub fn swarm_run_end(name: &str) -> Option<String> {
 pub fn swarm_resume_due(me: &str) -> Vec<String> {
     let mut roster = load_json(Path::new(&swarm_path()), json!({}));
     let due: Vec<String> = roster.as_object().map(|o| o.iter().filter(|(_, w)| w["leader"] == me && w["state"] == "running" && truthy(vget(w, "resume_at")) && py_float(&w["resume_at"]) <= now()).map(|(n, _)| n.clone()).collect()).unwrap_or_default();
+    if due.is_empty() {
+        return due;
+    }
+    // Comment (decision): PM-265: held like any wake while this leader's folder lacks upstream commits; resume_at stays, so the first sweep after the pull resumes it, and the leader is told once; this runs in @WAIT_MSG's 10-second sweep too, long after the script's early look, so it asks git afresh (its fetch is rate-limited)
+    if let Some(st) = crate::engine::r1::footer_git::upstream_fresh() {
+        let fresh: Vec<String> = due.iter().filter(|n| !truthy(vget(&roster[n.as_str()], "limit_held"))).cloned().collect();
+        for n in &fresh {
+            roster[n.as_str()]["limit_held"] = json!(true);
+            let w = roster[n.as_str()].clone();
+            post_to_leader(n, &w, super::split::held_line(n, "its host's usage limit reset, but it is not resumed until this folder has them", &st).trim_start());
+        }
+        if !fresh.is_empty() {
+            let _ = save_json(Path::new(&swarm_path()), &roster);
+        }
+        return vec![];
+    }
     for n in &due {
-        roster[n.as_str()].as_object_mut().map(|o| o.remove("resume_at"));
+        roster[n.as_str()].as_object_mut().map(|o| { o.remove("resume_at"); o.remove("limit_held") });
     }
     if !due.is_empty() {
         let _ = save_json(Path::new(&swarm_path()), &roster);
     }
     for n in &due {
         let w = roster[n.as_str()].clone();
-        let ok = swarm_wake(me, n, Some(&fill(SWARM_LIMIT_RESUME_PROMPT, n, me)));
+        let ok = swarm_wake(me, n, Some(&fill(SWARM_LIMIT_RESUME_PROMPT, n, me)), true);
         post_to_leader(n, &w, &format!("[WORKER RESUMED] {n}: its host's usage limit reset{}", if ok { ", so the harness resumed it" } else { ", but it could not be resumed (see the harness output)" }));
     }
     due

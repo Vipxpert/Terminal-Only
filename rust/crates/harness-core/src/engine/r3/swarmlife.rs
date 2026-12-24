@@ -236,7 +236,12 @@ pub fn swarm_launch(reg: &mut Value, me: &str, name: &str, aim: &str, brief: &st
 }
 
 /// '@BRAKE <worker> | model <model>' from its leader: the worker's run stops and its host session goes on with that model ('default' = the host's own), also when it was paused or a usage limit had stopped it. Call inside state_lock.
-fn swarm_model_switch(me: &str, name: &str, model: &str) {
+fn swarm_model_switch(me: &str, name: &str, model: &str, behind_ok: bool) {
+    // Comment (order): the switch stops a running worker before it resumes it, so the hold comes first, or a held switch would leave the worker stopped
+    if let Some(l) = super::split::wake_held(name, "its model is not changed and its run is not stopped", behind_ok) {
+        println!("{l}");
+        return;
+    }
     let mut roster = obj(load_json(Path::new(&swarm_path()), json!({})));
     let w = obj(vget(&roster, name).clone());
     let host = vtext(vget(&w, "host"));
@@ -284,7 +289,7 @@ fn swarm_model_switch(me: &str, name: &str, model: &str) {
     let _ = save_json(Path::new(&swarm_path()), &roster);
     println!("  [WORKER MODEL] {name}: now {}, was {}", new.unwrap_or("the host's default"), if was.is_empty() { "the host's default" } else { &was });
     let prompt = "Your swarm leader {leader} moved you to another model. Send a harness script as session {name} (for example @LIST_DIR /) to read any messages in its footer, then go on with your task where you stopped and report back with @MESSAGE {leader} | ... | wait none.";
-    if !swarm_wake(me, name, Some(prompt)) {
+    if !swarm_wake(me, name, Some(prompt), true) {
         let mut roster = obj(load_json(Path::new(&swarm_path()), json!({})));
         roster[name]["state"] = json!("paused");
         let _ = save_json(Path::new(&swarm_path()), &roster);
@@ -302,9 +307,9 @@ fn model_order(text: &str) -> Option<&str> {
 }
 
 /// @BRAKE <worker> | <reason> from its leader pauses the worker; '@BRAKE <worker> | resume' resumes its host session. Its session, trust, worktree and branch stay. Call inside state_lock.
-pub fn swarm_pause(me: &str, name: &str, text: &str) {
+pub fn swarm_pause(me: &str, name: &str, text: &str, behind_ok: bool) {
     if let Some(m) = model_order(text) {
-        return swarm_model_switch(me, name, m);
+        return swarm_model_switch(me, name, m, behind_ok);
     }
     let mut roster = obj(load_json(Path::new(&swarm_path()), json!({})));
     if text.trim().to_lowercase() == "resume" {
@@ -312,11 +317,15 @@ pub fn swarm_pause(me: &str, name: &str, text: &str) {
             println!("  [NOT RESUMED] {name} is not paused (it is {})", py_str(vget(&roster[name], "state")));
             return;
         }
+        if let Some(l) = super::split::wake_held(name, "not resumed, it stays paused", behind_ok) {
+            println!("{l}");
+            return;
+        }
         roster[name]["state"] = json!("running");
         roster[name]["paused"] = Value::Null;
         let _ = save_json(Path::new(&swarm_path()), &roster);
         let prompt = "Your swarm leader {leader} paused you and now resumes you. Send a harness script as session {name} (for example @LIST_DIR /) to read any messages in its footer, then go on with your task where you stopped and report back with @MESSAGE {leader} | ... | wait none.";
-        if !swarm_wake(me, name, Some(prompt)) {
+        if !swarm_wake(me, name, Some(prompt), true) {
             let mut roster = obj(load_json(Path::new(&swarm_path()), json!({})));
             roster[name]["state"] = json!("paused");
             let _ = save_json(Path::new(&swarm_path()), &roster);

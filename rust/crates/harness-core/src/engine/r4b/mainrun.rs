@@ -394,6 +394,11 @@ fn script_run(mut p: Value, mut raw_txt: String, shell: String) -> Result<i32, S
     }
     println!("  Workspace: {} | {}", abspath("."), mode_label());
     *RUN_WORKSPACE.lock().unwrap() = abspath(".");
+    if g(&MODE) == "git" {
+        if let Some(st) = crate::engine::r1::footer_git::upstream_early() {
+            println!("{}", crate::engine::r1::footer_git::new_commits_line(&st));
+        }
+    }
     resolve_auto_tree_ops_with(&mut p, &|s| crate::engine::r1::tree::tree_find_sync_target(s));
     // Comment (decision): a low-tier model in Antigravity often leaves out @SESSION after its first script (2026-12-07), and a session-less run reprinted every standing rule since the once-per-prompt briefing is kept per session; an auto-shell script with no @SESSION now continues the session its own host chat last used, and only while that session is still bound to this host id, so a new chat never takes over another chat's session unseen
     if agent_mode() && !t(&p, "session") && !t(&p, "side") {
@@ -698,6 +703,13 @@ fn script_body(mut p: Value, raw_txt: String, shell: String, mut state: Value, t
     // Comment (order): the auto-shell guards above read every message, so the waiting ones leave the list only here
     let waiting_msgs = super::steps::take_waiting_messages(&mut p);
     let mut reached = super::steps::Reached { ok: arr(&p, "warnings").is_empty(), ..Default::default() };
+    // Comment (order): PM-285: @ROLE runs before messages, @SPLIT and @SCOPE, so a role picked anywhere in this script counts for the role gate right after it
+    if t(&p, "role") && !t(&p, "scope_end") { role_directive(&p)?; }
+    {
+        let me = vtext(vget(&p, "session"));
+        let reg = load_json(Path::new(&sessions_path()), json!({}));
+        crate::engine::r3::duty::role_gate(&mut p, &me, &reg, &crate::engine::r3::duty::l1_duties(None));
+    }
     unsend_messages(&mut p)?;
     msg_redirect(&mut p)?;
     enforce_session_wait(&mut p)?;
@@ -710,8 +722,7 @@ fn script_body(mut p: Value, raw_txt: String, shell: String, mut state: Value, t
     apply_msg_acks(&p)?;
     crate::engine::r3::passreads::take(&mut p)?;
     print_ping(&p);
-    // Comment (order): run @ROLE before @SCOPE so a manual-chat script with '@ROLE ba' + '@SCOPE ... | docs/...' confirms [y/N] first and claims scope in the same run
-    if t(&p, "role") && !t(&p, "scope_end") { role_directive(&p)?; }
+    // Comment (order): @ROLE ran above, before @SCOPE, so a manual-chat script with '@ROLE ba' + '@SCOPE ... | docs/...' confirms [y/N] first and claims scope in the same run
     if !vget(&p, "scope").is_null() {
         let mut q = p.clone();
         q["scope_end"] = json!(false);

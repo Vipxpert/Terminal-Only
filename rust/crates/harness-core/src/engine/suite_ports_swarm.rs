@@ -43,8 +43,12 @@ fn swarm_dead_worker() {
     let why = swarm_unclaimed_dead("w2").unwrap_or_default();
     assert!(why.contains("empty or missing"), "with no log it says the host wrote nothing: {why}");
     let mut ok = true;
-    let out = captured(|| ok = swarm_wake("lead", "w1", None));
+    let out = captured(|| ok = swarm_wake("lead", "w1", None, true));
     assert!(!ok && out.contains("[WORKER NOT RESUMED] w1") && out.contains("Errno 13"), "waking it fails with the log's last lines: {out}");
+    crate::engine::r1::footer_git::upstream_seen_set(Some(json!({"up": "origin/main", "behind": 2})));
+    let out = captured(|| ok = swarm_wake("lead", "w1", None, false));
+    crate::engine::r1::footer_git::upstream_forget();
+    assert!(!ok && out.contains("[WORKER HELD] w1: the message is stored, but its ended run is not resumed: origin/main has 2 commit(s)") && !out.contains("NOT RESUMED"), "while the leader's folder lacks upstream commits the wake is held before anything is tried: {out}");
 
     std::env::set_current_dir(p.dir.join("wt1")).unwrap();
     let key = trust_key();
@@ -79,7 +83,7 @@ fn swarm_dead_worker() {
         std::env::remove_var("LLM_HARNESS_SWARM_RESUME_CMD");
         for (name, id, host_log) in [("w3", "b8c5acf3-0cdf-4d04-a3d1-de10655c1e91", agy.as_str()), ("w4", "20ae6577-71c8-45a9-bb6c-701caf13106d", "nowhere/w4.agy.log")] {
             let mut ok = false;
-            let out = captured(|| ok = swarm_wake("lead", name, None));
+            let out = captured(|| ok = swarm_wake("lead", name, None, true));
             let run = load_json(Path::new(&swarm_run_path(name)), json!({}));
             let cmd: Vec<&str> = run["cmd"].as_array().map(|a| a.iter().filter_map(|v| v.as_str()).collect()).unwrap_or_default();
             assert!(ok && cmd.contains(&id) && cmd[1..3] == ["--log-file", host_log], "waking {name} resumes its conversation, keeping agy's log: {out} {cmd:?}");

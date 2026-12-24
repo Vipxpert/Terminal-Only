@@ -140,7 +140,7 @@ pub fn parse_payload(txt: &str) -> Map<String, Value> {
             }
             "SESSION" => {
                 let (name, aim) = arg.split_once('|').unwrap_or((&arg, ""));
-                let nm = SESSION_NAME_BAD.replace_all(name.trim(), "-").trim_matches('-').to_string();
+                let nm = crate::engine::r2::names::clean_session_name(name);
                 p.insert("session".into(), if nm.is_empty() { Value::Null } else { json!(nm) });
                 // Comment (decision): a session tags its task at the end of its @SESSION line (docs/plan-library.md decision 4); None keeps the tags it has, an empty '| tags:' clears them
                 let mut aim = aim.to_string();
@@ -656,7 +656,12 @@ pub fn parse_payload(txt: &str) -> Map<String, Value> {
             }
             "ROLE" => {
                 let m_on = ROLE_ON.captures(&arg);
-                let role = m_on.as_ref().map_or(arg.clone(), |c| c[1].to_string()).to_lowercase();
+                let role = m_on.as_ref().map_or(arg.clone(), |c| c[1].to_string());
+                // Comment (decision): only the role's name is lowercased; what a role in its own words delivers and when it ends stays as the chat wrote it
+                let role = match role.split_once('|') {
+                    Some((name, rest)) => format!("{}|{rest}", name.to_lowercase()),
+                    None => role.to_lowercase(),
+                };
                 p.insert("role".into(), json!(if role.is_empty() { "list".to_string() } else { role }));
                 let terr: Vec<String> = m_on.as_ref().map_or(Vec::new(), |c| c[2].split(',').filter(|x| !x.trim().is_empty()).map(|x| x.trim().replace('\\', "/").trim_start_matches('/').to_string()).collect());
                 p.insert("territory".into(), json!(terr));
