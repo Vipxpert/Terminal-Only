@@ -176,8 +176,9 @@ pub struct TeamMember {
     pub extra: serde_json::Map<String, serde_json::Value>,
 }
 
+// Comment (decision): leader PM-312: a member's role is a role, never a privilege, so one saved without a role is a developer, the role 'worker' stands for
 fn default_team_role() -> String {
-    "worker".to_string()
+    "developer".to_string()
 }
 
 fn default_team_host() -> String {
@@ -2360,6 +2361,17 @@ fn team_record_with(path: &Path, prop: &TeamProposal) -> Result<String, String> 
 }
 
 /// Save or update `.git/llm_harness/team.json` under `shared_state::with_state_lock`.
+/// The member form's refusal of a privilege given as a role, by the engine's own rule; None when every role passes.
+fn member_role_refused(members: &[TeamMember]) -> Option<String> {
+    members.iter().find_map(|m| harness_core::engine::r2::team::privilege_as_role(&m.role).map(|why| format!("member '{}': {why}; nothing was saved", m.name)))
+}
+
+/// The privilege an approved member's session gets: its role when the harness knows it as a privilege or lens (leader, qa, ba), else worker, the privilege a developer or any role in the owner's own words delivers with.
+// Comment (decision): leader PM-312: a member's role is its job's words (the engine's member_facts puts it on `job`), so it is never handed to the privilege resolver as it stands
+fn member_privilege(role: &str) -> String {
+    if resolve_role_or_lens(role.trim()).is_ok() { role.trim().to_string() } else { "worker".to_string() }
+}
+
 pub fn save_team_proposal(workspace: &Path, mut prop: TeamProposal) -> Result<TeamProposal, String> {
     let path = team_proposal_path(workspace);
     let dir = path.parent().unwrap_or(workspace);
@@ -2368,6 +2380,9 @@ pub fn save_team_proposal(workspace: &Path, mut prop: TeamProposal) -> Result<Te
     }
     if prop.status.trim().is_empty() {
         prop.status = "pending".to_string();
+    }
+    if let Some(why) = member_role_refused(&prop.members) {
+        return Err(why);
     }
     // Comment (invariant): a save writes only an open proposal: one answered elsewhere stays answered, and a new one from the page (created_at 0) takes a free id rather than write over it
     let rec: serde_json::Value = fs::read_to_string(&path).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default();
@@ -2639,7 +2654,7 @@ fn approve_open(workspace: &Path, id: Option<&str>, spawn_workers: bool) -> Resu
                 m.role, m.host, m.aim, files_txt
             );
             let _ = send_merged_message(workspace, &leader, target, &body)?;
-            let _ = set_session_role(workspace, target, &m.role);
+            let _ = set_session_role(workspace, target, &member_privilege(&m.role));
             actions.push(format!("reused {target} ({})", m.role));
         } else {
             let brief = format!(
@@ -2659,7 +2674,7 @@ fn approve_open(workspace: &Path, id: Option<&str>, spawn_workers: bool) -> Resu
                 } else {
                     m.aim.clone()
                 },
-                role: m.role.clone(),
+                role: member_privilege(&m.role),
                 parent: prop.leader.trim().to_string(),
                 brief: brief.clone(),
             };
@@ -2672,7 +2687,7 @@ fn approve_open(workspace: &Path, id: Option<&str>, spawn_workers: bool) -> Resu
                     created
                 }
                 Err(_) => {
-                    let _ = set_session_role(workspace, &m.name, &m.role);
+                    let _ = set_session_role(workspace, &m.name, &member_privilege(&m.role));
                     actions.push(format!("updated {} ({})", m.name, m.role));
                     m.name.clone()
                 }
@@ -5625,7 +5640,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("harness-layout-{nanos}"));
         fs::create_dir_all(dir.join(".git/llm_harness")).unwrap();
         fs::write(dir.join(".git/llm_harness/sessions.json"), r#"{"s1":{"aim":"A","last_active":1797650000.0}}"#).unwrap();
-        let fresh = TeamMember { name: "fresh".into(), role: "worker".into(), aim: "x".into(), files: vec![], host: "claude-code".into(), mode: "new".into(), reuse_session: None, extra: Default::default() };
+        let fresh = TeamMember { name: "fresh".into(), role: "developer".into(), aim: "x".into(), files: vec![], host: "claude-code".into(), mode: "new".into(), reuse_session: None, extra: Default::default() };
         let prop = TeamProposal { id: "t".into(), leader: "s1".into(), note: String::new(), status: "pending".into(), created_at: 0, members: vec![fresh], extra: Default::default() };
         save_team_proposal(&dir, prop).unwrap();
         let spots = |pairs: &[(&str, i32, i32)]| pairs.iter().map(|(k, x, y)| (k.to_string(), UiPoint { x: *x, y: *y })).collect::<BTreeMap<_, _>>();
@@ -5705,6 +5720,16 @@ mod tests {
         fs::write(&state, r#"{"git_holder":{"session":" "}}"#).unwrap();
         assert_eq!(build_ui_state(&dir).git_holder, None, "a holder with no session is none");
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_member_form_refuses_a_privilege_given_as_a_role() {
+        let m = |role: &str| serde_json::from_value::<TeamMember>(serde_json::json!({"name": "w2", "role": role})).unwrap();
+        let e = member_role_refused(&[m("developer"), m("worker")]).unwrap();
+        assert!(e.contains("w2") && e.contains("developer") && e.contains("nothing was saved"), "{e}");
+        assert!(member_role_refused(&[m("advisor")]).is_some());
+        assert_eq!(member_role_refused(&[m("leader"), m("page developer"), m("qa")]), None, "leader and the owner's own words pass");
+        assert_eq!((member_privilege("developer"), member_privilege("page developer"), member_privilege("leader"), member_privilege("qa")), ("worker".into(), "worker".into(), "leader".into(), "qa".into()), "a role's words never reach the privilege resolver as a privilege");
     }
 
     #[test]
@@ -5885,7 +5910,7 @@ mod tests {
         assert!(before.team_positions.is_empty());
         let member = |name: &str, mode: &str, reuse: Option<&str>| TeamMember {
             name: name.to_string(),
-            role: "worker".to_string(),
+            role: "developer".to_string(),
             aim: "Part".to_string(),
             files: vec!["src/a.rs".to_string()],
             host: "claude-code".to_string(),
@@ -5964,7 +5989,7 @@ mod tests {
             members: vec![
                 TeamMember {
                     name: "port-r3".to_string(),
-                    role: "worker".to_string(),
+                    role: "developer".to_string(),
                     aim: "Port clipboard & desk".to_string(),
                     files: vec!["rust/crates/harness-desk/src/terminal.rs".to_string()],
                     host: "claude-code".to_string(),
@@ -6287,7 +6312,7 @@ mod tests {
         fs::write(git.join("commondir"), main.join(".git").display().to_string()).unwrap();
         fs::write(wt.join(".git"), format!("gitdir: {}\n", git.display())).unwrap();
         fs::write(main.join(".git/llm_harness/sessions.json"), r#"{"lead":{"aim":"Lead","roles":["leader"],"last_active":1797650000.0}}"#).unwrap();
-        let m = serde_json::json!({"name": "w1", "mode": "new", "role": "worker", "host": "claude-code", "aim": "Port it", "paths": ["a/**"]});
+        let m = serde_json::json!({"name": "w1", "mode": "new", "role": "developer", "host": "claude-code", "aim": "Port it", "paths": ["a/**"]});
         let rec = serde_json::json!({"proposals": {"t": {"id": "t", "leader": "lead", "request": "r", "mode": "team", "status": "proposed", "leader_opens": true, "members": [m], "created_at": 1.5, "updated_at": 1.5}}});
         fs::write(main.join(".git/llm_harness/team.json"), rec.to_string()).unwrap();
         assert_eq!(load_team_proposal(&wt).expect("seen from the worktree").members[0].aim, "Port it");
@@ -6689,7 +6714,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("web_team_shared_{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(dir.join(".git").join("llm_harness")).unwrap();
-        let chat = |id: &str, status: &str, at: f64| serde_json::json!({"id": id, "leader": "lead", "request": "split the port", "mode": "team", "reason": "two areas", "status": status, "members": [{"name": "w1", "mode": "new", "role": "worker", "host": "codex", "aim": "a", "paths": ["src/a.rs"]}], "reusable_chats": [], "created_at": at});
+        let chat = |id: &str, status: &str, at: f64| serde_json::json!({"id": id, "leader": "lead", "request": "split the port", "mode": "team", "reason": "two areas", "status": status, "members": [{"name": "w1", "mode": "new", "role": "developer", "host": "codex", "aim": "a", "paths": ["src/a.rs"]}], "reusable_chats": [], "created_at": at});
         fs::write(team_proposal_path(&dir), serde_json::json!({"proposals": {"t1": chat("t1", "proposed", 5.5), "t2": chat("t2", "approved", 9.5)}}).to_string()).unwrap();
 
         let mut p = load_team_proposal(&dir).expect("the open proposal");

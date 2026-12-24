@@ -1729,7 +1729,7 @@ function renderDrawer(){
  if(DRAWER_MODE==='team-new'||DRAWER_MODE==='team-member'){
   var tp=(STATE&&STATE.team_proposal&&STATE.team_proposal.status==='pending')?STATE.team_proposal:{id:'team-1',leader:'',note:'',status:'pending',members:[]};
   var isEd=DRAWER_MODE==='team-member'&&tp.members&&tp.members[SEL_TEAM_IDX];
-  var m=isEd?tp.members[SEL_TEAM_IDX]:{name:'',role:'worker',aim:'',files:[],host:'claude-code',mode:'new',reuse_session:''};
+  var m=isEd?tp.members[SEL_TEAM_IDX]:{name:'',role:'developer',aim:'',files:[],host:'claude-code',mode:'new',reuse_session:''};
   var reuseList=(STATE&&STATE.reusable_sessions)||[];
   var dkT='TM|'+STATE.workspace+'|'+DRAWER_MODE+'|'+SEL_TEAM_IDX+'|'+JSON.stringify(m)+'|'+reuseList.join(',')+'|'+(tp.outdated||'');
   a.classList.add('open');if(dkT===DKEY)return;DKEY=dkT;

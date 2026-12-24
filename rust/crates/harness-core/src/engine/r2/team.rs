@@ -51,11 +51,27 @@ fn parse_member_line(line: &str) -> Result<Value, String> {
     if !["new", "reuse"].contains(&mode.as_str()) || name.is_empty() || name.contains(char::is_whitespace) || at(3).is_empty() || parts.len() > 5 {
         return Err(format!("member line '{line}' is not '<new|reuse> <name> | <role> | <host> | <aim> | <files>', then optionally '| why: <reason>', '| skills: <names>' and last '| prefetch: <read> ; <read>'"));
     }
+    if let Some(why) = privilege_as_role(at(1)) {
+        return Err(format!("member '{name}': {why}"));
+    }
     let files = split_paths(at(4));
     let or = |v: &str, d: &str| if v.is_empty() { d.to_string() } else { v.to_string() };
-    Ok(json!({"name": name, "mode": mode, "role": or(at(1), "worker"), "host": or(at(2), "claude-code"), "aim": at(3), "paths": files, "files": files,
+    Ok(json!({"name": name, "mode": mode, "role": or(at(1), "developer"), "host": or(at(2), "claude-code"), "aim": at(3), "paths": files, "files": files,
         "why": why, "skills": skills, "prefetch": prefetch, "no_prefetch": no_prefetch,
         "reuse_session": if mode == "reuse" { json!(name) } else { Value::Null }}))
+}
+
+/// Why a member's role word is refused: a privilege (worker, advisor) given as a role, naming the role to use; None for a role, 'leader' included, and for one in the owner's own words.
+// Comment (decision): leader PM-312 and spec 1: a privilege is never recorded as a role, the same rule as rust-direct's gate (59ebb8f); 'leader' is a role with a delivery and an end of its own
+pub fn privilege_as_role(role: &str) -> Option<String> {
+    let parts: Vec<String> = role.split('+').map(|p| p.trim().to_lowercase()).collect();
+    if parts.iter().any(|p| p == "worker") {
+        return Some(format!("'{}' is a privilege, not a role: give the role it delivers as, such as developer for worker", role.trim()));
+    }
+    if parts.iter().any(|p| p == "advisor") {
+        return Some(format!("'{}' is a privilege, not a role: give the role it advises as, such as ui-advisor, architect or ba", role.trim()));
+    }
+    None
 }
 
 static PREFETCH_PART: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| regex::Regex::new(r"(?i)\|\s*prefetch\s*:").unwrap());
@@ -1005,19 +1021,30 @@ mod tests {
     }
 
     #[test]
+    fn a_member_given_a_privilege_as_its_role_is_refused_with_the_role_to_use() {
+        let e = parse_member_line("new w2 | worker | claude-code | build it | src/a.rs").unwrap_err();
+        assert!(e.contains("w2") && e.contains("developer"), "{e}");
+        assert!(parse_member_line("new w2 | Advisor | claude-code | design it | docs/a.md").unwrap_err().contains("ui-advisor"));
+        assert!(parse_member_line("new w2 | leader+worker | claude-code | lead | src/a.rs").is_err(), "a privilege inside a combination is refused too");
+        for ok in ["developer", "leader", "UI developer", "translator", "cli-leader+developer"] {
+            assert!(parse_member_line(&format!("new w2 | {ok} | claude-code | do it | src/a.rs")).is_ok(), "{ok} is a role");
+        }
+    }
+
+    #[test]
     fn a_member_line_keeps_its_reason_skills_and_reads() {
         let line = "new ui-dev | ui developer | claude-code | the page | desk/ui.html | why: no chat did the page | skills: vue, css | prefetch: @PROBE /desk/ui.html | Lines | 1-40 ; @GREP nodesList | in desk/**";
         let m = parse_member_line(line).unwrap();
         assert_eq!(m["prefetch"], json!(["@PROBE /desk/ui.html | Lines | 1-40", "@GREP nodesList | in desk/**"]));
         assert_eq!((&m["why"], &m["skills"]), (&json!("no chat did the page"), &json!(["vue", "css"])));
         assert_eq!(member_lines(&json!({"members": [m]})), [line], "what the user approves is the line as it was proposed");
-        assert!(parse_member_line("new a | worker | claude-code | x | y | z").is_err());
-        assert!(parse_member_line("new a | worker | claude-code | x | y | prefetch: @RUN rm").is_err(), "a prefetch only reads");
-        let none = "new a | worker | claude-code | x | y | prefetch: none, it starts from nothing";
+        assert!(parse_member_line("new a | developer | claude-code | x | y | z").is_err());
+        assert!(parse_member_line("new a | developer | claude-code | x | y | prefetch: @RUN rm").is_err(), "a prefetch only reads");
+        let none = "new a | developer | claude-code | x | y | prefetch: none, it starts from nothing";
         let m = parse_member_line(none).unwrap();
         assert_eq!((&m["prefetch"], &m["no_prefetch"]), (&json!([]), &json!("it starts from nothing")));
         assert_eq!(member_lines(&json!({"members": [m]})), [none]);
-        assert_eq!(parse_member_line("new a | worker | claude-code | x | y").unwrap()["no_prefetch"], "", "a line that says nothing gives no reason");
+        assert_eq!(parse_member_line("new a | developer | claude-code | x | y").unwrap()["no_prefetch"], "", "a line that says nothing gives no reason");
     }
 
     #[test]
