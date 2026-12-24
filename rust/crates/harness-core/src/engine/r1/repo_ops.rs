@@ -222,6 +222,9 @@ pub fn repo_op_tag(op: &Value, policy: &Value) -> bool {
     let src = policy.get("tags_from").filter(|s| truthy(s)).and_then(Value::as_str).map(String::from);
     if why.is_empty() {
         why = repo_guard("tagging", true, false);
+        if why.is_empty() {
+            why = crate::engine::r2::githolder::guard_here(&crate::engine::r2::githolder::Shared::Tag);
+        }
     }
     if why.is_empty() {
         if let Some(src) = &src {
@@ -356,6 +359,10 @@ pub fn repo_op_push(op: &Value, policy: &Value) -> bool {
     }
     if why.is_empty() {
         why = repo_guard("pushing", false, false);
+    }
+    if why.is_empty() {
+        use crate::engine::r2::githolder::{guard_here, Shared};
+        why = guard_here(&if tag.is_empty() { Shared::Push(target_branch.clone()) } else { Shared::Tag });
     }
     if !why.is_empty() {
         print(&format!("  [PUSH REFUSED] {}. Nothing was pushed.", why));
@@ -590,6 +597,14 @@ pub fn repo_op_merge(op: &Value, here: &str) -> bool {
         }
         print("  [MERGE ABORTED] restored pre-merge state");
         return true;
+    }
+    if arg != "--continue" {
+        let into = run_git(&["rev-parse", "--abbrev-ref", "HEAD"]).1;
+        let why = crate::engine::r2::githolder::guard_here(&crate::engine::r2::githolder::Shared::Merge(into.trim().to_string()));
+        if !why.is_empty() {
+            print(&format!("  [MERGE REFUSED] {why}. Nothing changed."));
+            return false;
+        }
     }
     // Comment (invariant): a merge opens the review as a commit does, so it too carries the chat's recommendation, saved before the review opens
     if super::stubs::trusted() && super::stubs::agent_mode() && super::stubs::COMMIT_RECOMMEND.lock().unwrap().is_none() {

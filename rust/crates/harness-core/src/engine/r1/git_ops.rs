@@ -235,6 +235,10 @@ pub fn run_git_ops(ops: &[Value]) -> bool {
             let said = if err.is_empty() { out } else { err };
             py_splitlines(said.trim()).last().map(|l| l.to_string()).unwrap_or_else(|| "error".to_string())
         };
+        let msg = match crate::engine::r2::githolder::commit_op_message(op, &msg, &paths) {
+            Ok(m) => m,
+            Err(why) => return fail(&why),
+        };
         let sha = if desk_proxy_ready(cs.as_deref()) {
             let res = desk_proxy_call(cs.as_deref(), &json!({"kind": "git_commit", "msg": msg, "paths": paths, "add_all": true}), 60.0);
             if !res.as_ref().map_or(false, |r| r.get("ok").map_or(false, truthy)) {

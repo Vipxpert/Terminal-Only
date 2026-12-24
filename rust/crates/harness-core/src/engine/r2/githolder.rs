@@ -373,9 +373,123 @@ pub fn release_count_line(lines: &[ReleaseLine]) -> Option<String> {
     Some(format!("  release lines since the last tag: {}{} (@GIT_RELEASE_LINES prints them by session)", lines.len(), if unknown > 0 { format!(", {unknown} with no note") } else { String::new() }))
 }
 
+/// A shared git action that is the holder's alone in a project with a holder.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Shared {
+    /// A merge into the checked-out branch, named here.
+    Merge(String),
+    /// A push of the named branch.
+    Push(String),
+    /// A tag, or a tag push.
+    Tag,
+    /// Restoring or discarding this many files that belong to no session.
+    RestoreUnowned(usize),
+}
+
+/// The base branch: origin's HEAD, else main, else master (None when none is known).
+pub fn pick_base(origin_head: &str, has_main: bool, has_master: bool) -> Option<String> {
+    let o = origin_head.trim().trim_start_matches("refs/remotes/").trim_start_matches("origin/");
+    if !o.is_empty() {
+        return Some(o.to_string());
+    }
+    if has_main {
+        Some("main".into())
+    } else if has_master {
+        Some("master".into())
+    } else {
+        None
+    }
+}
+
+/// The repository's base branch, as pick_base reads it from git.
+pub fn base_branch() -> Option<String> {
+    let (rc, oh, _) = run_git(&["symbolic-ref", "--short", "refs/remotes/origin/HEAD"]);
+    let has = |b: &str| run_git(&["rev-parse", "--verify", "--quiet", &format!("refs/heads/{b}")]).0 == 0;
+    pick_base(if rc == 0 { &oh } else { "" }, has("main"), has("master"))
+}
+
+/// What the action is, when only the holder may run it; None for what every session may do (its own branch, its own files).
+pub fn holder_only(action: &Shared, base: Option<&str>) -> Option<String> {
+    match action {
+        Shared::Merge(into) if Some(into.as_str()) == base => Some(format!("merging into the base branch {into}")),
+        Shared::Push(b) if Some(b.as_str()) == base => Some(format!("pushing the base branch {b}")),
+        Shared::Tag => Some("tagging a release".into()),
+        Shared::RestoreUnowned(n) if *n > 0 => Some(format!("restoring or discarding {n} file(s) that belong to no session")),
+        _ => None,
+    }
+}
+
+/// Why `me` may not run `action` now, or None: anything is allowed with no holder recorded, to the holder, and outside the holder-only actions; otherwise a quiet holder lets the owner be asked and an active one refuses, naming it. The owner's own approvals for push, tag and merge still follow.
+pub fn guard_problem(action: &Shared, base: Option<&str>, state: &Value, reg: &Value, me: &str, now_ts: f64) -> Option<(String, Take)> {
+    let what = holder_only(action, base)?;
+    holder(state)?;
+    match may_take(state, reg, me, false, now_ts) {
+        Take::Held => None,
+        t => Some((what, t)),
+    }
+}
+
+/// Before a holder-only action of `me`: Ok to go on (held, not holder-only, or the owner moved the duty with a y), Err(refusal) otherwise.
+pub fn guard(action: &Shared, me: &str, reg: &Value) -> Result<(), String> {
+    let base = base_branch();
+    let Some((what, t)) = guard_problem(action, base.as_deref(), &load(), reg, me, now()) else { return Ok(()) };
+    match t {
+        Take::Refuse(why) => Err(format!("{what}: {why}")),
+        _ => take(reg, me, false).map(|_| ()).map_err(|e| format!("{what} is the git holder's: {e}")),
+    }
+}
+
+/// The guard for the running script's session: '' to go on, else the refusal; a run with no session is the owner's own and is never limited.
+pub fn guard_here(action: &Shared) -> String {
+    let me = super::CURRENT_SESSION.lock().unwrap().clone().unwrap_or_default();
+    if me.is_empty() || g(&MODE) != "git" {
+        return String::new();
+    }
+    guard(action, &me, &super::sessions::load_sessions_synced()).err().unwrap_or_default()
+}
+
+/// The commit message for a @GIT_COMMIT op: Err(refusal) under the release line, else the message with its trailers.
+pub fn commit_op_message(op: &Value, msg: &str, paths: &[String]) -> Result<String, String> {
+    // Comment (constraint): only a payload that parses trailers sets "trailers" on the op (even empty); before that a session could not write a note at all, so nothing is refused and the message stays as it was
+    let Some(arr) = op.get("trailers").and_then(Value::as_array) else { return Ok(msg.to_string()) };
+    let tr: Vec<(String, String)> = arr.iter().filter_map(|t| Some((t.get(0)?.as_str()?.to_string(), t.get(1)?.as_str()?.to_string()))).collect();
+    let me = super::CURRENT_SESSION.lock().unwrap().clone().unwrap_or_default();
+    if let Some(why) = release_problem(msg, &tr, paths, &me, holder(&load()).as_deref()) {
+        return Err(why);
+    }
+    Ok(commit_message(msg, &tr, &me))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_commit_op_without_parsed_trailers_is_unchanged() {
+        assert_eq!(commit_op_message(&json!({"msg": "feat: x"}), "feat: x", &["/CHANGELOG.md".into()]).unwrap(), "feat: x");
+    }
+
+    #[test]
+    fn only_the_holder_merges_pushes_the_base_and_tags() {
+        assert_eq!(pick_base("origin/trunk", true, false).as_deref(), Some("trunk"));
+        assert_eq!(pick_base("", false, true).as_deref(), Some("master"));
+        assert!(pick_base("", false, false).is_none());
+        let base = Some("main");
+        assert!(holder_only(&Shared::Merge("feature".into()), base).is_none());
+        assert!(holder_only(&Shared::Push("swarm/x".into()), base).is_none());
+        assert!(holder_only(&Shared::RestoreUnowned(0), base).is_none());
+        assert!(holder_only(&Shared::Merge("main".into()), base).is_some());
+        let st = json!({KEY: make("h", "first", 0.0)});
+        let busy = json!({"h": {"last_active": 100.0}, "w": {}});
+        assert!(guard_problem(&Shared::Tag, base, &st, &busy, "h", 110.0).is_none());
+        assert!(guard_problem(&Shared::Push("w-branch".into()), base, &st, &busy, "w", 110.0).is_none());
+        assert!(guard_problem(&Shared::Tag, base, &json!({}), &busy, "w", 110.0).is_none());
+        let (what, t) = guard_problem(&Shared::Push("main".into()), base, &st, &busy, "w", 110.0).unwrap();
+        assert!(what.contains("pushing the base branch main"));
+        assert!(matches!(t, Take::Refuse(r) if r.contains("h holds")));
+        let (_, t) = guard_problem(&Shared::RestoreUnowned(2), base, &st, &busy, "w", 100.0 + IDLE_SECS + 1.0).unwrap();
+        assert!(matches!(t, Take::Ask(_)));
+    }
 
     #[test]
     fn a_non_holder_commit_needs_a_note_and_leaves_the_changelog() {
