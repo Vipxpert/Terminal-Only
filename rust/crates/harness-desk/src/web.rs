@@ -258,6 +258,8 @@ pub struct UiState {
     pub team_proposal: Option<TeamProposal>,
     /// Every open proposal, newest first: id, leader, note, member count, and why it is outdated (null while it can be approved).
     pub team_open: Vec<serde_json::Value>,
+    /// The session that holds the project's git duty (docs/specs/team-and-roles.md 1d), from the shared state's 'git_holder'; None when it has none.
+    pub git_holder: Option<UiGitHolder>,
     /// The project's groups as the engine keeps them, each member with its checkout's folder name.
     pub groups: Vec<serde_json::Value>,
     /// The card positions the user set by hand on this machine.
@@ -1064,6 +1066,29 @@ fn load_merged_trust(workspace: &Path) -> UiTrust {
         _ => Vec::new(),
     };
     UiTrust { active, commits }
+}
+
+/// Who holds the project's git duty, since when and by what.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct UiGitHolder {
+    pub session: String,
+    pub since: String,
+    pub by: String,
+}
+
+/// The shared state's 'git_holder', or None when it is missing or names no session.
+// Comment (decision): leader PM-277: the engine records the holder beside the page, so a field it has not written yet reads as empty, never guessed
+fn read_git_holder(workspace: &Path) -> Option<UiGitHolder> {
+    let v: serde_json::Value = serde_json::from_str(&fs::read_to_string(shared_state_dir(workspace).join("state.json")).ok()?).ok()?;
+    let g = v.get("git_holder")?.as_object()?;
+    let t = |k: &str| match g.get(k) {
+        Some(serde_json::Value::String(s)) => s.trim().to_string(),
+        Some(serde_json::Value::Null) | None => String::new(),
+        Some(o) => o.to_string(),
+    };
+    let session = t("session");
+    (!session.is_empty()).then(|| UiGitHolder { session, since: t("since"), by: t("by") })
 }
 
 fn load_ui_settings(workspace: &Path) -> UiSettings {
@@ -2155,6 +2180,7 @@ fn build_ui_state_with_flag(workspace: &Path, is_current: bool) -> UiState {
         settings,
         team_proposal,
         team_open,
+        git_holder: read_git_holder(workspace),
         groups: load_groups(workspace),
         page_layout,
         page_restored,
@@ -2893,6 +2919,14 @@ mod spa_source_tests {
         let draw = spa_fn("drawEdgesAndBubbles");
         assert!(draw.contains("handOvers(ns).forEach") && draw.contains("h.role+' handed over'"), "the line names the role that finished");
         assert!(!draw.contains("du.state!=='handed'"), "no second, headline-only path");
+    }
+
+    #[test]
+    fn the_git_holders_card_has_a_small_badge_found_also_by_an_older_name() {
+        let b = spa_fn("gitBadge");
+        assert!(b.contains("STATE.git_holder") && b.contains("n.aliases") && b.contains("git-badge"), "{b}");
+        assert!(EMBEDDED_SPA.contains("+cBadge+gitBadge(n)+"), "the badge sits beside the name on the card");
+        assert!(EMBEDDED_SPA.contains("JSON.stringify((STATE&&STATE.git_holder)||null)"), "a move of the duty redraws the cards");
     }
 
     #[test]
@@ -5600,6 +5634,21 @@ mod tests {
         assert!(est_card_h(&two) > est_card_h(&old) && est_card_h(&old) > est_card_h(&bare), "the due line and the further roles take room");
         let wire = serde_json::to_value(&two.jobs[0]).unwrap();
         assert_eq!((wire["role"].as_str(), wire["due"].as_str(), wire["state"].as_str()), (Some("developer"), Some("look at the filters"), Some("waiting")), "a role reaches the page flat");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_page_reads_the_git_holder_from_the_shared_state_and_none_when_it_is_missing() {
+        let nanos = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
+        let dir = std::env::temp_dir().join(format!("harness-git-holder-{nanos}"));
+        fs::create_dir_all(dir.join(".git/llm_harness")).unwrap();
+        fs::write(dir.join(".git/llm_harness/sessions.json"), r#"{"a":{"aim":"A","role":"worker","last_active":1797650000.0}}"#).unwrap();
+        assert_eq!(build_ui_state(&dir).git_holder, None, "no state file: no holder");
+        let state = shared_state_dir(&dir).join("state.json");
+        fs::write(&state, r#"{"git_holder":{"session":"a","since":1797650000.5,"by":"the first session"}}"#).unwrap();
+        assert_eq!(build_ui_state(&dir).git_holder, Some(UiGitHolder { session: "a".into(), since: "1797650000.5".into(), by: "the first session".into() }));
+        fs::write(&state, r#"{"git_holder":{"session":" "}}"#).unwrap();
+        assert_eq!(build_ui_state(&dir).git_holder, None, "a holder with no session is none");
         let _ = fs::remove_dir_all(&dir);
     }
 
