@@ -479,6 +479,42 @@ pub fn guard(action: &Shared, me: &str, reg: &Value) -> Result<(), String> {
     }
 }
 
+/// Why the owner's --git-holder cannot move the duty to `name`, or None: it must be a session of this checkout or a worker on the swarm roster.
+pub fn move_problem(reg: &Value, roster: &Value, name: &str) -> Option<String> {
+    if name.trim().is_empty() {
+        return Some("name the session: --git-holder <session>".into());
+    }
+    if reg.get(name).is_some() || roster.get(name).is_some() {
+        return None;
+    }
+    let mut names: Vec<String> = reg.as_object().map(|o| o.keys().cloned().collect()).unwrap_or_default();
+    names.sort();
+    Some(format!("no session named {name} here; sessions: {}", if names.is_empty() { "none".to_string() } else { names.join(", ") }))
+}
+
+/// The owner's own command: harness --workspace <folder> --git-holder <session> moves the shared git duty to that session (the desk tab's option runs the same).
+pub fn git_holder_cli() -> Result<(), String> {
+    let args: Vec<String> = sys_argv().into_iter().skip(1).collect();
+    let i = args.iter().position(|a| a == "--git-holder").unwrap_or(0);
+    let name = args.get(i + 1).filter(|a| !a.starts_with("--")).cloned().unwrap_or_default();
+    let err = crate::engine::r4::workspace::enter_workspace(crate::engine::r4b::menus::arg_value("--workspace").as_deref());
+    if !err.is_empty() {
+        println!("usage: --workspace <project folder> --git-holder <session> | {err}");
+        return Ok(());
+    }
+    if g(&MODE) != "git" {
+        println!("GIT HOLDER NOT MOVED: this project is not a git repository, so it has no git holder");
+        return Ok(());
+    }
+    let reg = load_json(Path::new(&super::sessions::sessions_path()), json!({}));
+    let roster = load_json(Path::new(&super::swarm::swarm_path()), json!({}));
+    match move_problem(&reg, &roster, &name) {
+        Some(why) => println!("GIT HOLDER NOT MOVED: {why}"),
+        None => apply_move(&name),
+    }
+    Ok(())
+}
+
 /// The guard for the running script's session: '' to go on, else the refusal; a run with no session is the owner's own and is never limited.
 pub fn guard_here(action: &Shared) -> String {
     let me = super::CURRENT_SESSION.lock().unwrap().clone().unwrap_or_default();
@@ -528,6 +564,16 @@ mod tests {
         assert!(settle(&st, &json!({"dev": {"job": "developer", "created": 20.0}}), "dev", None, 21.0).is_none());
         let split = json!({"lead": {}, "rel": {"lens": "release", "claimed_at": 20.0}});
         assert_eq!(settle(&st, &split, "rel", None, 21.0).unwrap().0, make("rel", "owner", 21.0));
+    }
+
+    #[test]
+    fn the_owner_moves_the_duty_only_to_a_known_session() {
+        let reg = json!({"a": {}, "b": {}});
+        let roster = json!({"w1": {"leader": "a"}});
+        assert!(move_problem(&reg, &roster, "b").is_none());
+        assert!(move_problem(&reg, &roster, "w1").is_none());
+        assert!(move_problem(&reg, &roster, "zz").unwrap().contains("sessions: a, b"));
+        assert!(move_problem(&reg, &roster, " ").is_some());
     }
 
     #[test]
