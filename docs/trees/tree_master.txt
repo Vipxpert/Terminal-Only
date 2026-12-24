@@ -1817,6 +1817,13 @@
                             ├── skills_ui() (L47-L47)
                             └── skills_cli() (L49-L49)
                         ├── when.rs
+                            ├── when_problems() (L116-L123)
+                            ├── tests() (L161-L230)
+                                ├── eval() (L165-L168)
+                                ├── truth_tables() (L171-L181)
+                                ├── mixed_condition_and_its_open_parts() (L184-L193)
+                                ├── a_group_inside_a_list() (L196-L212)
+                                └── bad_conditions_are_named() (L215-L229)
                             ├── node() (L11-L13)
                             ├── items() (L15-L17)
                             ├── when_compound() (L20-L26)
@@ -1827,14 +1834,7 @@
                             ├── when_text() (L76-L88)
                             ├── when_open() (L91-L113)
                                 └── match() (L104-L112)
-                            ├── when_problems() (L116-L123)
-                            ├── part_problems() (L125-L158)
-                            └── tests() (L161-L230)
-                                ├── eval() (L165-L168)
-                                ├── truth_tables() (L171-L181)
-                                ├── mixed_condition_and_its_open_parts() (L184-L193)
-                                ├── a_group_inside_a_list() (L196-L212)
-                                └── bad_conditions_are_named() (L215-L229)
+                            └── part_problems() (L125-L158)
                         ├── host.rs
                             ├── join() (L13-L15)
                             ├── dirname() (L17-L19)
@@ -2350,7 +2350,7 @@
                     ├── create_trust_worktree() (L18-L45)
                     └── tests() (L65-L98)
                         └── creates_a_trust_worktree_on_its_own_branch()
-        └── /harness-desk
+        ├── /harness-desk
             └── /src
                 ├── lib.rs
                     ├── actions() (L4-L4)
@@ -2805,6 +2805,61 @@
                         ├── a_session_names_its_host_chat() (L456-L465)
                         ├── queued_review_needs_an_explicit_answer() (L468-L504)
                         └── trust_checkpoint_keep_and_discard_lifecycle() (L254-L287)
+        └── /layered-rules
+            ├── Cargo.toml
+            ├── README.md
+            └── /src
+                ├── lib.rs
+                    ├── bridge() (L7-L7)
+                    ├── engine() (L8-L8)
+                    ├── snapshot() (L9-L9)
+                    └── when() (L10-L10)
+                ├── when.rs
+                    ├── node() (L11-L16)
+                    ├── items() (L18-L20)
+                    ├── when_compound() (L23-L29)
+                    ├── leaves() (L31-L39)
+                    ├── when_signals() (L42-L46)
+                    ├── when_words() (L49-L53)
+                    ├── when_eval() (L56-L100)
+                    ├── when_text() (L103-L121)
+                    ├── when_open() (L124-L154)
+                        └── match() (L145-L153)
+                    ├── when_problems_with() (L157-L168)
+                    └── part_problems() (L170-L220)
+                ├── engine.rs
+                    ├── RuleSchema() (L17-L26)
+                    ├── Default() (L28-L32)
+                        └── default() (L29-L31)
+                    ├── RuleSchema() (L34-L54)
+                        ├── unrestricted() (L36-L43)
+                        └── is_signal_known() (L45-L53)
+                    ├── truthy() (L57-L66)
+                    ├── py_repr() (L69-L105)
+                    ├── py_str() (L108-L113)
+                    ├── py_iter() (L116-L124)
+                    ├── applies() (L127-L148)
+                    ├── rest_text() (L151-L157)
+                    ├── pos_new() (L160-L163)
+                    ├── layer_by() (L165-L167)
+                    ├── view() (L170-L217)
+                    ├── said_of() (L220-L222)
+                    ├── word_label() (L225-L231)
+                    ├── with() (L233-L239)
+                    ├── move_to() (L242-L294)
+                    ├── step() (L298-L375)
+                    ├── brief_rule() (L378-L383)
+                    └── check_rule() (L386-L457)
+                ├── snapshot.rs
+                    ├── AspectItem() (L9-L9)
+                    ├── WaitingSnapshot() (L13-L18)
+                    └── waiting_snapshot() (L21-L73)
+                ├── bridge.rs
+                    ├── handle_request() (L12-L85)
+                    └── tests() (L88-L116)
+                        └── bridge_step_eval_and_check_roundtrip() (L92-L115)
+                └── main.rs
+                    └── main() (L4-L30)
 └── /docs
     ├── plan-rust.md (Living decision record and milestone plan for migrating llm_harness from Python to Rust (Option A Strangler Fig).)
     ├── rust-migration-log.md (Living log of skipped conversions, behavioral nuances, and verification gaps during the Rust migration.)

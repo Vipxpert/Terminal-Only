@@ -449,110 +449,17 @@ fn with(pos: &Value, pairs: Vec<(&str, Value)>) -> Value {
 
 /// pos after an exit to go: next (the following layer), back (the layer visited before this one), first (a full reset, retained layers included), discard (off for the session) or a layer's id (a layer already on the path cuts the path back to it).
 pub fn layer_move(rule: &Value, pos: &Value, go: &Value) -> Value {
-    // Comment (invariant): what the chat reported belongs to the layer it was read on, so every move, even one that ends where it began, forgets it; a kept report would fire the same exit again each turn
-    let mut pos = pos.clone();
-    if let Some(o) = pos.as_object_mut() {
-        o.remove("said");
-    }
-    let pos = &pos;
-    let ids: Vec<Value> = rule["layers"].as_array().map_or(Vec::new(), |l| l.iter().map(|x| x["id"].clone()).collect());
-    let path: Vec<Value> = match pos.get("path").filter(|p| truthy(p)) {
-        Some(p) => py_iter(Some(p)),
-        None => vec![pos["at"].clone()],
-    };
-    match go.as_str() {
-        Some("discard") => return with(pos, vec![("off", json!(true))]),
-        Some("first") => return with(pos, vec![("at", ids[0].clone()), ("path", json!([ids[0]])), ("off", json!(false))]),
-        Some("back") => {
-            return if path.len() > 1 { with(pos, vec![("at", path[path.len() - 2].clone()), ("path", json!(path[..path.len() - 1]))]) } else { pos.clone() };
-        }
-        _ => {}
-    }
-    let mut go = go.clone();
-    if go == json!("next") {
-        let i = ids.iter().position(|x| *x == pos["at"]).unwrap_or(0);
-        if i + 1 >= ids.len() {
-            return pos.clone();
-        }
-        go = ids[i + 1].clone();
-    }
-    if !ids.contains(&go) {
-        return pos.clone();
-    }
-    let new_path = match path.iter().position(|p| *p == go) {
-        Some(j) => path[..=j].to_vec(),
-        None => [path.clone(), vec![go.clone()]].concat(),
-    };
-    with(pos, vec![("at", go), ("path", json!(new_path))])
+    layered_rules::move_to(rule, pos, go)
 }
 
 /// One turn of a layered rule: with report (the number, from 1, of a word exit layer_view lists) that exit moves it; otherwise the first signal exit, of the current layer and then of the whole rule, whose condition holds now and did not at the rule's last turn (so an exit fires once each time its condition becomes true, and two exits on one signal never loop). At most one move; a discarded rule stays discarded for the session. -> (new position, the exit that fired or None).
 pub fn layer_step(rule: &Value, pos: Option<&Value>, now: &[String], report: Option<&Value>) -> (Value, Option<Value>) {
-    let report = report.filter(|r| !r.is_null());
-    let mut pos = pos.filter(|p| truthy(p)).cloned().unwrap_or_else(|| layer_pos_new(rule));
-    if pos.get("off").map_or(false, truthy) {
-        return (pos, None);
-    }
-    let layers = rule["layers"].as_array().cloned().unwrap_or_default();
-    if layer_by(&layers, pos.get("at").unwrap_or(&Value::Null)).is_none() {
-        pos = layer_pos_new(rule);
-    }
-    let mut names: BTreeSet<String> = BTreeSet::new();
-    for owner in layers.iter().chain(std::iter::once(rule)) {
-        for e in py_iter(owner.get("exits")) {
-            names.extend(when_signals(&e["when"]));
-        }
-    }
-    let sig_now: Map<String, Value> = names.iter().map(|s| (s.clone(), json!(now.contains(s)))).collect();
-    let sig_now = Value::Object(sig_now);
-    let before = pos.get("sig").filter(|s| truthy(s)).cloned().unwrap_or(json!({}));
-    let holds = |e: &Value, sig: &Value, said: &[String]| when_eval(&e["when"], &|s| sig.get(s).map(truthy), said) == Some(true);
-    let mut said = said_of(&pos);
-    let mut fired: Option<Value> = None;
-    if let Some(r) = report {
-        let words = layer_view(rule, Some(&pos)).1;
-        let n = match r {
-            Value::Bool(b) => Some(*b as i64),
-            Value::Number(n) => n.as_i64(),
-            _ => None,
-        };
-        if let Some(n) = n.filter(|&n| n >= 1 && n as usize <= words.len()) {
-            let w = &words[n as usize - 1];
-            if w.get("exit").is_none() {
-                fired = Some(w.clone());
-            } else {
-                let text = py_str(&w["when"]["words"]);
-                if !said.contains(&text) {
-                    said.push(text.clone());
-                    pos["said"] = json!(said);
-                }
-                let cur = layer_by(&layers, &pos["at"]).cloned().unwrap_or(json!({}));
-                fired = py_iter(cur.get("exits")).into_iter().chain(py_iter(rule.get("exits"))).find(|e| when_compound(&e["when"]) && when_words(&e["when"]).contains(&text) && holds(e, &sig_now, &said));
-            }
-        }
-    } else {
-        let cur = layer_by(&layers, &pos["at"]).cloned().unwrap_or(json!({}));
-        for e in py_iter(cur.get("exits")).into_iter().chain(py_iter(rule.get("exits"))) {
-            // Comment (decision): an exit that holds only thanks to a report fires whenever its signals agree, not only when they change: a commit in the reporting script itself can make them true again between two looks, and the move forgets the report, so it still fires once
-            if e["when"].get("words").is_none() && holds(&e, &sig_now, &said) && (!holds(&e, &sig_now, &[]) || !holds(&e, &before, &[])) {
-                fired = Some(e);
-                break;
-            }
-        }
-    }
-    let mut new = match &fired {
-        Some(f) => layer_move(rule, &pos, &f["go"]),
-        None => pos.clone(),
-    };
-    if report.is_none() {
-        new["sig"] = sig_now;
-    }
-    (new, fired)
+    layered_rules::step(rule, pos, now, report)
 }
 
 /// A standing rule with a brief as two layers, shared by the export and the rules print: the brief, whose exit on any of its signals opens the full rule, and the full rule, whose exit once none of them holds goes back to the brief.
 pub fn layer_brief_rule(conds: &[String], brief: &str, full: &str) -> Value {
-    json!([{"id": "brief", "text": brief, "exits": [{"when": {"any": conds}, "go": "next"}]}, {"id": "full", "text": full, "exits": [{"when": {"none": conds}, "go": "first"}]}])
+    layered_rules::brief_rule(conds, brief, full)
 }
 
 #[cfg(test)]

@@ -1,160 +1,20 @@
 // /llm_harness/rust/crates/harness-core/src/engine/r4/when.rs
 //! RUST-ONLY: the condition of a layered rule's exit. The plain forms are harness.py's: {"any": [signals]}, {"none": [signals]}, {"words": "<a situation the AI reports>"}. all, any, none, xor (exactly one holds) and not may also combine signals, words and one more list, so an AI report can wait for what the code checks.
 
-use super::layered::{layer_signal_known, py_str};
+use super::layered::layer_signal_known;
 use super::signals::LAYER_SIGNALS;
 use serde_json::Value;
 
-pub const WHEN_KEYS: &[&str] = &["any", "none", "words", "all", "xor", "not"];
-const WHEN_LISTS: usize = 2;
-
-fn node(w: &Value) -> Option<(&str, &Value)> {
-    w.as_object().filter(|m| m.len() == 1).and_then(|m| m.iter().next()).map(|(k, v)| (k.as_str(), v))
-}
-
-fn items(v: &Value) -> &[Value] {
-    v.as_array().map_or(&[], Vec::as_slice)
-}
-
-/// False for the plain forms harness.py knows.
-pub fn when_compound(w: &Value) -> bool {
-    match node(w) {
-        Some(("words", _)) => false,
-        Some(("any" | "none", v)) => items(v).iter().any(Value::is_object),
-        _ => true,
-    }
-}
-
-fn leaves(w: &Value, signals: &mut Vec<String>, words: &mut Vec<String>) {
-    match (w.as_str(), node(w)) {
-        (Some(s), _) => signals.push(s.to_string()),
-        (_, Some(("words", v))) => words.push(py_str(v)),
-        (_, Some(("not", v))) => leaves(v, signals, words),
-        (_, Some((_, v))) => items(v).iter().for_each(|x| leaves(x, signals, words)),
-        _ => {}
-    }
-}
-
-pub fn when_signals(w: &Value) -> Vec<String> {
-    let (mut s, mut t) = (Vec::new(), Vec::new());
-    leaves(w, &mut s, &mut t);
-    s
-}
-
-pub fn when_words(w: &Value) -> Vec<String> {
-    let (mut s, mut t) = (Vec::new(), Vec::new());
-    leaves(w, &mut s, &mut t);
-    t
-}
-
-/// Whether the condition holds; None while a signal it depends on was never looked at (sig answers None), so nothing counts as "held before" on a rule's first turn.
-pub fn when_eval(w: &Value, sig: &dyn Fn(&str) -> Option<bool>, said: &[String]) -> Option<bool> {
-    if let Some(s) = w.as_str() {
-        return sig(s);
-    }
-    let (k, v) = node(w)?;
-    if k == "words" {
-        return Some(said.contains(&py_str(v)));
-    }
-    if k == "not" {
-        return when_eval(v, sig, said).map(|b| !b);
-    }
-    let vals: Vec<Option<bool>> = items(v).iter().map(|x| when_eval(x, sig, said)).collect();
-    let yes = vals.iter().filter(|x| **x == Some(true)).count();
-    let unknown = vals.contains(&None);
-    let any = if yes > 0 { Some(true) } else if unknown { None } else { Some(false) };
-    match k {
-        "any" => any,
-        "none" => any.map(|b| !b),
-        "all" => if vals.contains(&Some(false)) { Some(false) } else if unknown { None } else { Some(true) },
-        "xor" => if yes > 1 { Some(false) } else if unknown { None } else { Some(yes == 1) },
-        _ => None,
-    }
-}
-
-/// The condition for a person to read.
-pub fn when_text(w: &Value) -> String {
-    let Some((k, v)) = node(w) else { return py_str(w) };
-    let part = |x: &Value| if node(x).map_or(false, |(k, v)| ["all", "any"].contains(&k) && items(v).len() > 1) { format!("({})", when_text(x)) } else { when_text(x) };
-    let join = |sep: &str| items(v).iter().map(part).collect::<Vec<_>>().join(sep);
-    match k {
-        "words" => format!("\"{}\"", py_str(v)),
-        "not" => format!("not {}", part(v)),
-        "all" => join(" and "),
-        "any" => join(" or "),
-        "xor" => format!("exactly one of ({})", join(", ")),
-        _ => format!("none of ({})", join(", ")),
-    }
-}
-
-/// What still has to change for the condition to become want ('' when it already is): each open part with its value now.
-pub fn when_open(w: &Value, want: bool, sig: &dyn Fn(&str) -> Option<bool>, said: &[String]) -> String {
-    if when_eval(w, sig, said) == Some(want) {
-        return String::new();
-    }
-    if let Some(s) = w.as_str() {
-        return format!("signal({})={}", s, !want);
-    }
-    let Some((k, v)) = node(w) else { return String::new() };
-    let join = |to: bool, sep: &str| {
-        let parts: Vec<String> = items(v).iter().map(|x| when_open(x, to, sig, said)).filter(|t| !t.is_empty()).collect();
-        let many = parts.len() > 1;
-        parts.into_iter().map(|t| if many && sep == " and " && t.contains(" or ") { format!("({t})") } else { t }).collect::<Vec<_>>().join(sep)
-    };
-    match (k, want) {
-        ("words", _) => format!("\"{}\"{}", py_str(v), if want { " not reported" } else { " reported" }),
-        ("not", _) => when_open(v, !want, sig, said),
-        ("all", true) => join(true, " and "),
-        ("any", false) | ("none", true) => join(false, " and "),
-        ("any", true) | ("none", false) => join(true, " or "),
-        ("all", false) => join(false, " or "),
-        _ => format!("{}={}", when_text(w), !want),
-    }
-}
+pub use layered_rules::when::{
+    when_compound, when_eval, when_open, when_signals, when_text, when_words, WHEN_KEYS,
+};
 
 /// What is wrong with a combined condition, each worded to follow "an exit of <layer>".
 pub fn when_problems(w: &Value) -> Vec<String> {
-    let mut out = Vec::new();
-    part_problems(w, WHEN_LISTS, &mut out);
-    if out.is_empty() && when_signals(w).is_empty() && when_eval(w, &|_| None, &[]) == Some(true) {
-        out.push("holds before anything was reported, so it could never fire".into());
-    }
-    out
-}
-
-fn part_problems(w: &Value, lists: usize, out: &mut Vec<String>) {
-    if w.is_string() {
-        if !layer_signal_known(w) {
-            let mut known: Vec<&str> = LAYER_SIGNALS.iter().map(|(n, _)| *n).collect();
-            known.sort();
-            out.push(format!("waits for the signal {}, which the code never sends (signals: {}, or tag:<official tag>)", py_str(w), known.join(", ")));
-        }
-        return;
-    }
-    match node(w) {
-        Some(("words", v)) => {
-            if !v.as_str().map_or(false, |s| !s.trim().is_empty()) {
-                out.push("has empty words".into());
-            }
-        }
-        Some(("not", v)) => {
-            if matches!(node(v), Some(("not", _))) {
-                out.push("puts not inside not".into());
-            } else {
-                part_problems(v, lists, out);
-            }
-        }
-        Some((k, v)) if WHEN_KEYS.contains(&k) => {
-            if items(v).len() < if k == "xor" { 2 } else { 1 } {
-                out.push(format!("needs a list of {} in {}", if k == "xor" { "two or more conditions" } else { "conditions" }, k));
-            } else if lists == 0 {
-                out.push(format!("nests its lists more than {} deep: split the rule instead", WHEN_LISTS));
-            } else {
-                items(v).iter().for_each(|x| part_problems(x, lists - 1, out));
-            }
-        }
-        _ => out.push(format!("holds a part that is neither a signal nor exactly one of {}", WHEN_KEYS.join(", "))),
-    }
+    let mut known: Vec<&str> = LAYER_SIGNALS.iter().map(|(n, _)| *n).collect();
+    known.sort();
+    let hint = format!("signals: {}, or tag:<official tag>", known.join(", "));
+    layered_rules::when::when_problems_with(w, &layer_signal_known, &hint)
 }
 
 #[cfg(test)]
