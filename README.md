@@ -127,7 +127,7 @@ _Below is VLRIYWTJ (Very Long Read If You Want Technical Jargon) by AI, not me a
 
 ## Native Rust CLI, Web UI & Recent Architecture (v3.21)
 
-Terminal Only's primary runtime is a standalone, zero-Python **Rust workspace** under `rust/` (6 pure-Rust crates: `harness-core`, `harness-tree`, `harness-rules`, `harness-git`, `harness-desk`, `harness-cli`; its unit tests run with `cargo test --manifest-path rust/Cargo.toml`) compiled into `llm_harness` / `llm_harness.exe` + `llm_harness_engine`. `harness.py` remains in-repo strictly as a frozen reference (`LLM_HARNESS_NATIVE=off` fallback only; all new features and fixes go into `rust/`).
+Terminal Only's primary runtime is a standalone, zero-Python **Rust workspace** under `rust/` (7 pure-Rust crates: `layered-rules`, `harness-core`, `harness-tree`, `harness-rules`, `harness-git`, `harness-desk`, `harness-cli`; its unit tests run with `cargo test --manifest-path rust/Cargo.toml`) compiled into `llm_harness` / `llm_harness.exe` + `llm_harness_engine`. `harness.py` remains in-repo strictly as a frozen reference (`LLM_HARNESS_NATIVE=off` fallback only; all new features and fixes go into `rust/`).
 
 - **Interactive launcher & browser Web UI (`run.cmd` / `run.sh`)**:
   - Running `run.cmd` (Windows) or `run.sh` (Linux/macOS) opens one arrow-key menu (`llm_harness --menu`): Up/Down moves the pointer and the description below follows it, Enter opens, Esc goes back, q quits; over a pipe the same options come as a numbered list. The menu and the web page draw on one action list (`harness-desk/src/actions.rs`), where each action says whether the terminal and the web page have it, or why not (`--install-only` is guarded so updates never launch a menu or server).
@@ -170,6 +170,19 @@ Terminal Only's primary runtime is a standalone, zero-Python **Rust workspace** 
   - Role clarity: `THIS SESSION` headers display effective write permissions (e.g. `advisor (docs/** only)`), `@ROLE` runs before `@SCOPE` in the same script, and role refusals print actionable recovery commands.
   - `=== LOW DISK SPACE ===` footer warning fires whenever workspace or home disk free space drops to `<= 0.8 GB` so chats can react before Docker/Rust fills the disk.
   - Web UI Session Tree polish: native CSS `zoom` keeps zoomed cards and SVG edges crisp, `Role`/`Lens`/`State` (including `working` and `idle`) use compact multi-select dropdowns with exclude toggles, clicking the `Session tree` heading collapses/expands the header bar, and dedicated `Notes`, `Knowledge`, and `Skills` pages are specified in `docs/specs/web-ui-management-pages.md`.
+- **Anchor-relative & cross-layer range scopes (`r1/scope.rs`)**:
+  - Shared by `@SCOPE`, `@HUNK`, and `@PROBE | Scope`: target a single line or slice relative to any symbol/comment anchor (`Anchor +5`, `Anchor -2`, `Anchor +2..+10`, `Anchor +2..<+10`) or span across any two anchors regardless of nesting layer (`ClassA.method .. # Stage: cleanup` inclusive, `AnchorA ..< AnchorB` exclusive, and combined offsets like `ClassA.foo +2 .. ClassB.bar -1`).
+- **Parked-branch & `main`-drift file safeguards (`r1/footer_more.rs`, `r2/guard.rs`)**:
+  - Refuses edits touching files modified on an unmerged parked remote branch (surfacing `INSIDE YOUR SCOPE:` in the `PARKED:` footer) or — when working on a non-`main` branch — files modified by newer commits on `main`/`origin/main` (or `master`/`origin/master`), safely skipping active merge/rebase/cherry-pick states, shared merge-driver files, `.llm_harness/`/`.terminal-only/` memory, and branch-only files. Explicit override: `--allow-parked <ref>` (`@DESK --allow-parked <ref>` in auto-shell).
+- **LAN device address rediscovery (`N059`, `r1/lan.rs`)**:
+  - Diagnoses failed private-IPv4 SSH/network `@RUN` commands (with optional disconnected project-drive hint), remembers device MACs machine-locally from the OS neighbour table on successful runs (never committed), suggests a moved DHCP address from the local neighbour table without network scanning or auto-switching, and names the router DHCP reservation fix once.
+- **Standalone `layered-rules` crate & provenance-tagged `@XREF` / Graphify**:
+  - `rust/crates/layered-rules` is a stateless, zero-harness-dependency crate (with a JSON stdio binary for Go/Python/TypeScript snap-in) powering `harness-core`'s layered rules engine.
+  - `@XREF` reports `[DIRECT]` / `[INFERRED]` / `[AMBIGUOUS]` / `[RUNTIME]` / `[TEXT-FALLBACK]` evidence provenance, index freshness/coverage metadata, `@XREF <sym> | tests`, `@XREF status`, and a zero-Python Rust reader for optional local Graphify `graph.json` (`@XREF <topic> | related`).
+- **Interactive CLI submenus, `Stop` hooks, `@REDO`/`@DROP`, `@MORE` & swarm reads**:
+  - **Connect AI apps** (`hooks`) and **Upgrade dependencies** (`upgrade-deps`) are interactive arrow-key submenus showing live hook status (Antigravity / Claude Code) and dependency versions (including GitHub latest pre-check for CBM).
+  - Native `Stop` end-of-turn hook (`--hook-stop <agent>`) flips desk tabs immediately to `CHAT DONE: your turn`, and `--hook-turn` auto-opens the bound desk tab while queuing `@DESK` items safely when no tab is open yet.
+  - `@REDO <n>` infers `@WORKSPACE` from CWD and supports `@DROP @FILE /<path>` and `@DROP @RUN <prefix>` shorthand; `@MORE <message id>` replays a full message; and swarm leaders can read open workers' worktrees read-only as `<worker>::/path` while running workers can message each other directly.
 
 ## Why a chat-interface harness
 

@@ -1,4 +1,4 @@
-// /llm_harness.swarm-readme-intro-integrate/rust/crates/harness-core/src/engine/r1/scope.rs
+// /llm_harness/rust/crates/harness-core/src/engine/r1/scope.rs
 //! harness.py L311-602 (Stage: Scope resolution): which lines open a definition, where a block ends, and how a scope
 //! path (Class.method, Parent > # Stage, a tree node path) resolves to a line range.
 
@@ -406,12 +406,134 @@ pub fn split_scope(scope: &str) -> Vec<String> {
     segs
 }
 
+static REL_RANGE_RE: LazyLock<Regex> =
+    LazyLock::new(|| rx(r"^(?P<base>.+?)\s+(?P<off1>[+-]\d+)\s*\.\.(?P<excl><)?\s*(?P<off2>[+-]\d+)$"));
+static REL_OFF_RE: LazyLock<Regex> =
+    LazyLock::new(|| rx(r"^(?P<base>.+?)\s+(?P<off>[+-]\d+)$"));
+static BARE_OFF_RE: LazyLock<Regex> = LazyLock::new(|| rx(r"^[+-]\d+$"));
+
+fn clamp_line(base: usize, off: isize, len: usize) -> usize {
+    if len == 0 {
+        return 0;
+    }
+    let idx = base as isize + off;
+    if idx < 0 {
+        0
+    } else if idx as usize >= len {
+        len - 1
+    } else {
+        idx as usize
+    }
+}
+
+/// Resolve one endpoint: a plain symbol/anchor path or `<path> [+-]N`.
+/// Returns `(lo, hi, base_lo, note)`.
+fn resolve_code_endpoint(lines: &[String], expr: &str) -> (usize, usize, usize, Option<String>) {
+    let expr = expr.trim();
+    let n = lines.len();
+    if let Some(c) = REL_OFF_RE.captures(expr) {
+        let base = c.name("base").unwrap().as_str().trim();
+        let off: isize = c.name("off").unwrap().as_str().parse().unwrap_or(0);
+        let (blo, _bhi, note) = resolve_code_scope_path(lines, base);
+        if note.is_some() {
+            return (0, n, 0, note);
+        }
+        let target = clamp_line(blo, off, n);
+        let end = if n == 0 { 0 } else { (target + 1).min(n) };
+        return (target, end, blo, None);
+    }
+    let (lo, hi, note) = resolve_code_scope_path(lines, expr);
+    (lo, hi, lo, note)
+}
+
 /// Scope path -> (start, end, note). note is None when every segment resolved to exactly one block.
+/// Supports `<top>`/`top`, single symbol/anchor paths (`Class.method`, `Parent > # Stage`),
+/// anchor-relative lines (`Anchor +N`, `Anchor -N`, `Anchor +N..+M`, `Anchor +N..<+M`), and
+/// cross-layer anchor-to-anchor ranges (`AnchorA .. AnchorB` inclusive, `AnchorA ..< AnchorB` exclusive).
 pub fn resolve_code_scope(lines: &[String], scope: &str) -> (usize, usize, Option<String>) {
-    let t = scope.trim().to_lowercase();
+    let trimmed = scope.trim();
+    let t = trimmed.to_lowercase();
     if t == "<top>" || t == "top" {
         return (0, lines.len(), None);
     }
+    let n = lines.len();
+
+    if let Some(c) = REL_RANGE_RE.captures(trimmed) {
+        let base = c.name("base").unwrap().as_str().trim();
+        let off1: isize = c.name("off1").unwrap().as_str().parse().unwrap_or(0);
+        let off2: isize = c.name("off2").unwrap().as_str().parse().unwrap_or(0);
+        let excl = c.name("excl").is_some();
+        let (blo, _bhi, note) = resolve_code_scope_path(lines, base);
+        if note.is_some() {
+            return (0, n, note);
+        }
+        if off1 > off2 {
+            return (0, n, Some(format!("relative range '{}..{}' starts after its end", off1, off2)));
+        }
+        let start = clamp_line(blo, off1, n);
+        let end_line = clamp_line(blo, off2, n);
+        let end = if n == 0 {
+            0
+        } else if excl {
+            end_line
+        } else {
+            (end_line + 1).min(n)
+        };
+        if start > end {
+            return (0, n, Some(format!("relative range '{}' resolved to inverted span", trimmed)));
+        }
+        return (start, end, None);
+    }
+
+    let range_split = if let Some((l, r)) = trimmed.split_once(" ..< ") {
+        Some((l.trim(), r.trim(), true))
+    } else if let Some((l, r)) = trimmed.split_once(" .. ") {
+        Some((l.trim(), r.trim(), false))
+    } else {
+        None
+    };
+    if let Some((left_s, right_s, excl)) = range_split {
+        if left_s.is_empty() || right_s.is_empty() {
+            return (0, n, Some("range scope needs both start and end anchors".into()));
+        }
+        let (l_lo, _l_hi, l_base, l_note) = resolve_code_endpoint(lines, left_s);
+        if l_note.is_some() {
+            return (0, n, l_note);
+        }
+        let (r_lo, r_hi) = if BARE_OFF_RE.is_match(right_s) {
+            let off: isize = right_s.parse().unwrap_or(0);
+            let target = clamp_line(l_base, off, n);
+            let end = if n == 0 { 0 } else { (target + 1).min(n) };
+            (target, end)
+        } else {
+            let (r_lo, r_hi, _r_base, r_note) = resolve_code_endpoint(lines, right_s);
+            if r_note.is_some() {
+                return (0, n, r_note);
+            }
+            (r_lo, r_hi)
+        };
+        let hi = if excl { r_lo } else { r_hi };
+        if l_lo > r_lo || l_lo > hi {
+            return (
+                0,
+                n,
+                Some(format!(
+                    "range scope '{}' starts after its end '{}' (line {} > line {})",
+                    left_s,
+                    right_s,
+                    l_lo + 1,
+                    r_lo + 1
+                )),
+            );
+        }
+        return (l_lo, hi, None);
+    }
+
+    let (lo, hi, _base, note) = resolve_code_endpoint(lines, trimmed);
+    (lo, hi, note)
+}
+
+fn resolve_code_scope_path(lines: &[String], scope: &str) -> (usize, usize, Option<String>) {
     let segs = split_scope(scope);
     let (mut lo, mut hi, n, mut k) = (0usize, lines.len(), lines.len(), 0usize);
     while k < segs.len() {
@@ -630,6 +752,55 @@ mod tests {
         assert_eq!(code_only("a = \"{\" // }", true), "a =    ");
         assert_eq!(norm_ws("  a \t b "), "a b");
         assert_eq!(split_scope("A.b() > C::d"), vec!["A", "b", "C", "d"]);
+    }
+
+    #[test]
+    fn relative_and_range_scopes() {
+        let py = v(
+            "class A:\n    def f(self):\n        x = 1\n        return x\n\n# Stage: mid\ndef mid():\n    return 2\n\nclass B:\n    def h(self):\n        return 3",
+        );
+        // Line indices:
+        // 0: class A:
+        // 1:     def f(self):
+        // 2:         x = 1
+        // 3:         return x
+        // 4:
+        // 5: # Stage: mid
+        // 6: def mid():
+        // 7:     return 2
+        // 8:
+        // 9: class B:
+        // 10:    def h(self):
+        // 11:        return 3
+
+        // Single anchor relative offsets
+        assert_eq!(resolve_code_scope(&py, "A.f +0"), (1, 2, None));
+        assert_eq!(resolve_code_scope(&py, "A.f +1"), (2, 3, None));
+        assert_eq!(resolve_code_scope(&py, "A.f -1"), (0, 1, None));
+        assert_eq!(resolve_code_scope(&py, "A.f -50"), (0, 1, None));
+        assert_eq!(resolve_code_scope(&py, "B.h +50"), (11, 12, None));
+
+        // Single anchor relative ranges
+        assert_eq!(resolve_code_scope(&py, "A.f +1..+2"), (2, 4, None));
+        assert_eq!(resolve_code_scope(&py, "A.f +1..<+2"), (2, 3, None));
+        assert_eq!(resolve_code_scope(&py, "A.f +1 .. +2"), (2, 4, None));
+
+        // Cross-layer anchor-to-anchor inclusive & exclusive (# Stage: mid runs to EOF since no later stage follows)
+        assert_eq!(resolve_code_scope(&py, "A.f .. # Stage: mid"), (1, 12, None));
+        assert_eq!(resolve_code_scope(&py, "A.f ..< # Stage: mid"), (1, 5, None));
+        assert_eq!(resolve_code_scope(&py, "A.f .. mid"), (1, 8, None));
+        assert_eq!(resolve_code_scope(&py, "A.f .. B.h"), (1, 12, None));
+        assert_eq!(resolve_code_scope(&py, "# Stage: mid .. B.h"), (5, 12, None));
+        assert_eq!(resolve_code_scope(&py, "A ..< B"), (0, 9, None));
+
+        // Combined anchor + offset ranges
+        assert_eq!(resolve_code_scope(&py, "A.f +1 .. B.h -1"), (2, 10, None));
+        assert_eq!(resolve_code_scope(&py, "A.f +1 ..< B.h"), (2, 10, None));
+
+        // Error cases: reversed range, reversed relative range, missing endpoint
+        assert!(resolve_code_scope(&py, "B.h .. A.f").2.unwrap().contains("starts after its end"));
+        assert!(resolve_code_scope(&py, "A.f +3..+1").2.unwrap().contains("starts after its end"));
+        assert!(resolve_code_scope(&py, "A.f .. nope").2.unwrap().contains("not found"));
     }
 
     // Comment (decision): def_info and block_bounds are compared with harness.py itself, line by line over real files, so a pattern rewritten by hand (no lookaround in the regex crate) cannot drift unseen; skipped where python3 is missing
