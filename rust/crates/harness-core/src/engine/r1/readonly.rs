@@ -1,4 +1,4 @@
-// /port-r1/rust/crates/harness-core/src/engine/r1/readonly.rs
+// /llm_harness/rust/crates/harness-core/src/engine/r1/readonly.rs
 //! harness.py L4089-4170 (Stage: Read-only directives): the project's files, @LIST_DIR and @XREF's text search.
 
 use super::consts::*;
@@ -127,16 +127,19 @@ pub fn run_list(arg: &str, recursive: bool) {
     }
 }
 
-/// @XREF <symbol> is a text search; '| callers', '| callees' or '| impact' asks the code graph.
+/// @XREF <symbol> is a text search; '| callers|callees|impact|tests|status|related' asks the intelligence provider boundary.
 pub fn run_xref(arg: &str) {
     let (sym, mode) = arg.split_once('|').unwrap_or((arg, ""));
     let (sym, mode) = (sym.trim(), mode.trim().to_lowercase());
     if mode.is_empty() {
+        if sym.eq_ignore_ascii_case("status") {
+            return graph_xref("", "status");
+        }
         return xref_text(sym, true);
     }
-    if graph_mode(&mode).is_none() {
+    if !super::graph::is_xref_intel_mode(&mode) {
         print(&format!("\n=== XREF: {} | {} ===", sym, mode));
-        print(&format!("  [WARNING] unknown @XREF mode '{}' -> use callers, callees or impact", mode));
+        print(&format!("  [WARNING] unknown @XREF mode '{}' -> use callers, callees, impact, tests, status or related", mode));
         return;
     }
     graph_xref(sym, &mode);

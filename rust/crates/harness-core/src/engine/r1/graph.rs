@@ -1,4 +1,4 @@
-// /port-r1/rust/crates/harness-core/src/engine/r1/graph.rs
+// /llm_harness/rust/crates/harness-core/src/engine/r1/graph.rs
 //! harness.py L4172-4364 (Stage: Code graph, the optional codebase-memory-mcp backend): @XREF callers, callees and impact.
 
 use super::consts::*;
@@ -21,14 +21,89 @@ use std::time::{Duration, Instant};
 // Comment: harness.py L5787 (Stage: definitions, later in r1); the graph code needs it first
 pub const CODE_EXTS: &[&str] = &[".py", ".go", ".js", ".mjs", ".ts", ".jsx", ".tsx", ".vue", ".cs", ".java", ".kt", ".kts", ".rs", ".c", ".h", ".cpp", ".cc", ".cxx", ".hpp", ".hh", ".swift", ".dart", ".scala", ".php"];
 
-/// GRAPH_MODES[mode]: (direction, depth).
+/// Evidence classification for graph relationships (CBM static/runtime + Graphify provenance model).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EvidenceKind {
+    Direct,
+    Inferred,
+    Ambiguous,
+    Runtime,
+    TextFallback,
+}
+
+impl EvidenceKind {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Direct => "DIRECT",
+            Self::Inferred => "INFERRED",
+            Self::Ambiguous => "AMBIGUOUS",
+            Self::Runtime => "RUNTIME",
+            Self::TextFallback => "TEXT-FALLBACK",
+        }
+    }
+}
+
+/// Format an explicit provenance tag such as `[DIRECT | static]` or `[INFERRED (0.82) | graphify]`.
+pub fn format_evidence_tag(kind: EvidenceKind, confidence: Option<f64>, resolver: Option<&str>) -> String {
+    let mut head = kind.label().to_string();
+    if let Some(c) = confidence {
+        head = format!("{head} ({c:.2})");
+    }
+    match resolver.filter(|s| !s.is_empty()) {
+        Some(r) => format!("[{head} | {r}]"),
+        None => format!("[{head}]"),
+    }
+}
+
+/// Classify a graph edge JSON object (CBM or Graphify) into an EvidenceKind and optional confidence score.
+pub fn classify_edge_evidence(edge: &Value) -> (EvidenceKind, Option<f64>) {
+    let conf = edge.get("confidence").and_then(Value::as_f64);
+    let raw_ev = edge
+        .get("evidence")
+        .or_else(|| edge.get("confidence_label"))
+        .or_else(|| edge.get("classification"))
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_ascii_uppercase();
+    let rel = edge
+        .get("type")
+        .or_else(|| edge.get("relation"))
+        .or_else(|| edge.get("edge_type"))
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_ascii_uppercase();
+    if raw_ev.contains("AMBIG") || rel.contains("AMBIG") {
+        return (EvidenceKind::Ambiguous, conf);
+    }
+    if raw_ev.contains("RUNTIME") || rel.contains("RUNTIME") || rel.contains("OBSERVED") {
+        return (EvidenceKind::Runtime, conf);
+    }
+    if raw_ev.contains("INFER") || rel.contains("INFER") || rel == "REFERENCES" || rel == "USAGES" {
+        return (EvidenceKind::Inferred, conf);
+    }
+    if raw_ev.contains("EXTRACT") || raw_ev.contains("DIRECT") {
+        return (EvidenceKind::Direct, conf);
+    }
+    if let Some(c) = conf.filter(|&c| c < 0.99) {
+        return (EvidenceKind::Inferred, Some(c));
+    }
+    (EvidenceKind::Direct, conf)
+}
+
+/// GRAPH_MODES[mode]: (direction, depth) for CBM trace_path queries.
 pub fn graph_mode(mode: &str) -> Option<(&'static str, u32)> {
     match mode {
         "callers" => Some(("inbound", 1)),
         "callees" => Some(("outbound", 1)),
         "impact" => Some(("inbound", 5)),
+        "tests" => Some(("inbound", 5)),
         _ => None,
     }
+}
+
+/// All @XREF modes handled by the intelligence provider boundary (CODE_INTEL + KNOWLEDGE_INTEL).
+pub fn is_xref_intel_mode(mode: &str) -> bool {
+    graph_mode(mode).is_some() || matches!(mode, "status" | "related")
 }
 
 static CBM_NOISE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^(level=|hint:|Preparing one-shot|Running \w+ locally|Completed \w+ \()").unwrap());
@@ -173,11 +248,35 @@ pub fn index_gaps(exe: &str, project: &str) -> Map<String, Value> {
 
 static _COVERAGE_SHOWN: AtomicBool = AtomicBool::new(false);
 
+fn unix_now_secs() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
+}
+
+pub fn format_age_secs(indexed_at: u64, now_secs: u64) -> String {
+    if indexed_at == 0 || now_secs < indexed_at {
+        return "unknown age".to_string();
+    }
+    let d = now_secs - indexed_at;
+    if d < 60 { format!("{d}s ago") } else if d < 3600 { format!("{}m ago", d / 60) } else if d < 86400 { format!("{}h ago", d / 3600) } else { format!("{}d ago", d / 86400) }
+}
+
+/// One-line freshness & coverage summary for the stored CODE_INTEL index metadata.
+pub fn format_index_meta(g: &Value, now_secs: u64) -> String {
+    let provider = g.get("provider").and_then(Value::as_str).unwrap_or("cbm");
+    let indexed_at = g.get("indexed_at").and_then(Value::as_u64).unwrap_or(0);
+    let code_gaps = g.get("gaps").and_then(Value::as_object).map(|m| m.keys().filter(|p| CODE_EXTS.iter().any(|e| p.ends_with(e))).count()).unwrap_or(0);
+    let cov = if code_gaps == 0 { "complete (0 source gaps)".to_string() } else { format!("partial ({code_gaps} source file(s) with parse/skip gaps)") };
+    format!("provider={provider} | indexed {} | coverage: {cov}", format_age_secs(indexed_at, now_secs))
+}
+
 /// Warn when a graph answer may be incomplete because CBM parsed some source files only partly.
 pub fn print_coverage_note(focus: Option<&str>) {
     let g = load_json(&gv(&GRAPH_PATH), json!({}));
     let gaps = g.get("gaps").and_then(Value::as_object).cloned().unwrap_or_default();
     let show = |v: &Value| v.as_str().map_or_else(|| v.to_string(), String::from);
+    if g.get("project").map_or(false, truthy) {
+        print(&format!("  -> index: {}", format_index_meta(&g, unix_now_secs())));
+    }
     if let Some(f) = focus.filter(|f| !f.is_empty()) {
         if let Some(v) = gaps.get(f) {
             print(&format!("  -> coverage: /{} itself was {}, so the graph may miss definitions or calls in it", f, show(v)));
@@ -209,7 +308,8 @@ pub fn ensure_graph_index(exe: &str, force: bool) -> (Option<String>, Option<Str
         let hint = if tail.to_lowercase().contains("cache") { " (if another app is running CBM with a different cache folder, close it and retry)" } else { "" };
         return (None, Some(format!("index_repository failed: {}{}", tail, hint)));
     };
-    save_json(&gv(&GRAPH_PATH), &json!({"project": project, "stamp": stamp, "gaps": index_gaps(exe, &project)}));
+    // Comment (decision): persist provider + indexed_at alongside stamp and gaps so @XREF reports freshness and coverage status on every query
+    save_json(&gv(&GRAPH_PATH), &json!({"provider": "cbm", "project": project, "stamp": stamp, "indexed_at": unix_now_secs(), "gaps": index_gaps(exe, &project)}));
     print(&format!("  (graph index {} for project {})", if had.is_some() { "refreshed" } else { "built" }, project));
     (Some(project), None)
 }
@@ -230,15 +330,123 @@ fn field(d: &Map<String, Value>, k: &str) -> String {
 
 static SYM_SPLIT: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\.|::").unwrap());
 
-/// Callers, callees or impact from codebase-memory-mcp; falls back to text search, labelled as such, when the graph cannot answer.
+pub fn is_test_path(rel: &str) -> bool {
+    let low = rel.replace('\\', "/").to_ascii_lowercase();
+    low.starts_with("tests/") || low.contains("/tests/") || low.contains("/__tests__/") || low.contains("_test.") || low.contains(".test.") || low.contains(".spec.") || low.rsplit('/').next().map_or(false, |f| f.starts_with("test_"))
+}
+
+/// Locate an optional local Graphify graph.json artifact in the workspace (zero Python runtime required).
+pub fn find_graphify_artifact() -> Option<String> {
+    ["graphify-out/graph.json", ".terminal-only/graphify/graph.json", ".llm_harness/graphify/graph.json", "docs/graphify/graph.json"]
+        .into_iter()
+        .find(|p| os_path_isfile(p))
+        .map(String::from)
+}
+
+/// Query a Graphify NetworkX node-link graph.json for nodes and edges related to `query`, preserving EXTRACTED/INFERRED/AMBIGUOUS provenance.
+pub fn query_graphify_related(graph_val: &Value, query: &str, limit: usize) -> Vec<String> {
+    let q = query.trim().to_ascii_lowercase();
+    if q.is_empty() {
+        return Vec::new();
+    }
+    let nodes = graph_val.get("nodes").and_then(Value::as_array).cloned().unwrap_or_default();
+    let links = graph_val.get("links").or_else(|| graph_val.get("edges")).and_then(Value::as_array).cloned().unwrap_or_default();
+    let mut by_id: Map<String, Value> = Map::new();
+    let mut matched: std::collections::HashSet<String> = std::collections::HashSet::new();
+    for n in &nodes {
+        let id = n.get("id").and_then(Value::as_str).unwrap_or("").to_string();
+        if id.is_empty() { continue; }
+        let hay = format!("{} {} {} {}", id, n.get("label").and_then(Value::as_str).unwrap_or(""), n.get("source_file").or_else(|| n.get("file")).and_then(Value::as_str).unwrap_or(""), n.get("summary").or_else(|| n.get("description")).and_then(Value::as_str).unwrap_or("")).to_ascii_lowercase();
+        if q.split_whitespace().all(|tok| hay.contains(tok)) { matched.insert(id.clone()); }
+        by_id.insert(id, n.clone());
+    }
+    let mut rows = Vec::new();
+    for e in &links {
+        let (src, dst) = (e.get("source").and_then(Value::as_str).unwrap_or(""), e.get("target").and_then(Value::as_str).unwrap_or(""));
+        if !matched.contains(src) && !matched.contains(dst) { continue; }
+        let (kind, conf) = classify_edge_evidence(e);
+        let rel = e.get("relation").or_else(|| e.get("type")).and_then(Value::as_str).unwrap_or("related");
+        let loc = e.get("source_location").or_else(|| by_id.get(dst).and_then(|n| n.get("source_file").or_else(|| n.get("file")))).and_then(Value::as_str).unwrap_or("");
+        let loc_s = if loc.is_empty() { String::new() } else { format!(" ({loc})") };
+        rows.push(format!("  {} {src} --[{rel}]--> {dst}{loc_s}", format_evidence_tag(kind, conf, Some("graphify"))));
+        if rows.len() >= limit { break; }
+    }
+    if rows.is_empty() {
+        for id in matched.into_iter().take(limit) {
+            let loc = by_id.get(&id).and_then(|n| n.get("source_file").or_else(|| n.get("file"))).and_then(Value::as_str).unwrap_or("");
+            let loc_s = if loc.is_empty() { String::new() } else { format!(" ({loc})") };
+            rows.push(format!("  [DIRECT | graphify] node {id}{loc_s}"));
+        }
+    }
+    rows
+}
+
+pub fn graph_status_report() {
+    print("\n=== XREF: status (intelligence providers) ===");
+    let g = load_json(&gv(&GRAPH_PATH), json!({}));
+    let fresh = g.get("stamp").and_then(Value::as_str) == Some(workspace_stamp().as_str());
+    match find_cbm() {
+        Some(exe) => {
+            print(&format!("  CODE_INTEL: cbm (installed: {exe})"));
+            if g.get("project").map_or(false, truthy) {
+                print(&format!("    index: {} | state: {}", format_index_meta(&g, unix_now_secs()), if fresh { "fresh" } else { "stale (will refresh on next @XREF)" }));
+            } else {
+                print("    index: not built yet (builds on first @XREF | callers|callees|impact|tests)");
+            }
+        }
+        None => print("  CODE_INTEL: cbm (not installed; @XREF falls back to [TEXT-FALLBACK] whole-word search)"),
+    }
+    match find_graphify_artifact() {
+        Some(path) => print(&format!("  KNOWLEDGE_INTEL: graphify artifact at /{path} (use '@XREF <topic> | related')")),
+        None => print("  KNOWLEDGE_INTEL: none (optional: place Graphify graph.json at graphify-out/graph.json for '@XREF <topic> | related')"),
+    }
+}
+
+pub fn graph_related(query: &str) {
+    print(&format!("\n=== XREF: {} | related (knowledge graph) ===", query));
+    let Some(path) = find_graphify_artifact() else {
+        print("  -> [UNSUPPORTED] no Graphify graph.json found (checked graphify-out/graph.json, .terminal-only/graphify/graph.json, .llm_harness/graphify/graph.json, docs/graphify/graph.json).");
+        return;
+    };
+    let val = load_json(&path, Value::Null);
+    if !val.is_object() {
+        print(&format!("  -> [GRAPH ERROR] could not parse Graphify artifact /{path}."));
+        return;
+    }
+    let rows = query_graphify_related(&val, query, 30);
+    if rows.is_empty() { print(&format!("  (no matching nodes or edges in /{path})")); } else { for r in rows { print(&r); } }
+    print("  -> knowledge graph: DIRECT vs INFERRED/AMBIGUOUS are labelled; confirm in source before editing.");
+}
+
+/// Callers, callees, impact, tests, status, or related knowledge from the provider boundary; falls back to [TEXT-FALLBACK] when CBM cannot answer.
 pub fn graph_xref(sym: &str, mode: &str) {
+    if mode == "status" { return graph_status_report(); }
+    if mode == "related" { return graph_related(sym); }
     let sym = sym.strip_suffix("()").unwrap_or(sym);
     let parts: Vec<&str> = SYM_SPLIT.split(sym).filter(|p| !p.is_empty()).collect();
     let leaf = parts.last().copied().unwrap_or(sym).to_string();
     print(&format!("\n=== XREF: {} | {} (code graph) ===", sym, mode));
     let fallback = |reason: &str| {
-        print(&format!("  -> graph unavailable ({}); whole-word text matches below are NOT proven {}.", reason, mode));
-        xref_text(&leaf, false);
+        print(&format!("  -> {} graph unavailable ({}); whole-word text matches below are NOT proven {}.", format_evidence_tag(EvidenceKind::TextFallback, None, None), reason, mode));
+        if mode == "tests" {
+            let mut hits = 0usize;
+            for rel in repo_files(".") {
+                if !is_test_path(&rel) { continue; }
+                if let Ok(raw) = std::fs::read_to_string(&rel) {
+                    for (i, l) in norm_nl(&raw).split('\n').enumerate() {
+                        if super::readonly::word_occurs(l, &leaf) {
+                            print(&format!("  {} /{}:{}: {}", format_evidence_tag(EvidenceKind::TextFallback, None, Some("test-file")), rel, i + 1, l.trim().chars().take(120).collect::<String>()));
+                            hits += 1;
+                            if hits >= 30 { break; }
+                        }
+                    }
+                }
+                if hits >= 30 { break; }
+            }
+            if hits == 0 { print("  (no test-file text matches; absence is not proof that no tests cover this symbol)"); }
+        } else {
+            xref_text(&leaf, false);
+        }
     };
     let Some(exe) = find_cbm() else { return fallback("codebase-memory-mcp is not installed") };
     let (project, err) = ensure_graph_index(&exe, false);
@@ -285,12 +493,25 @@ pub fn graph_xref(sym: &str, mode: &str) {
             let last = py_splitlines(&cbm_clean(&err)).last().map(|l| l.to_string()).unwrap_or_else(|| "no output".to_string());
             return fallback(&format!("trace_path exited {}: {}", code, last));
         }
-        print(&body.replace(&format!("{}.", project), "").split('\n').map(|l| format!("  {}", l)).collect::<Vec<_>>().join("\n"));
+        let cleaned_lines: Vec<String> = body.replace(&format!("{}.", project), "").split('\n').map(String::from).collect();
+        if mode == "tests" {
+            let test_lines: Vec<&String> = cleaned_lines.iter().filter(|l| is_test_path(l) || l.to_ascii_lowercase().contains("test_")).collect();
+            if test_lines.is_empty() {
+                print("  (no test callers reached in static call graph; check test files directly)");
+            } else {
+                for l in test_lines {
+                    print(&format!("  {} {}", format_evidence_tag(EvidenceKind::Direct, None, Some("cbm")), l.trim()));
+                }
+            }
+        } else {
+            print(&format!("  {} static graph results:", format_evidence_tag(EvidenceKind::Direct, None, Some("cbm"))));
+            print(&cleaned_lines.iter().map(|l| format!("  {}", l)).collect::<Vec<_>>().join("\n"));
+        }
         if mode == "callers" {
             print_call_sites(&leaf);
         }
         print_coverage_note(None);
-        print("  -> static call graph: confirm a relation in source before relying on it.");
+        print("  -> static call graph: confirm relations in source; an absent edge is NOT proof that no dependency exists.");
         return;
     }
 }
@@ -313,5 +534,35 @@ mod tests {
         let got: Vec<Value> = samples.as_array().unwrap().iter().map(|t| { let t = t.as_str().unwrap(); json!([cbm_clean(t), cbm_json(t), norm_key(t)]) }).collect();
         assert_eq!(Value::Array(got), want);
         assert_eq!(graph_mode("impact"), Some(("inbound", 5)));
+        assert_eq!(graph_mode("tests"), Some(("inbound", 5)));
+        assert!(is_xref_intel_mode("status") && is_xref_intel_mode("related") && !is_xref_intel_mode("bogus"));
+    }
+
+    #[test]
+    fn evidence_classification_and_index_meta() {
+        assert_eq!(classify_edge_evidence(&json!({"evidence": "EXTRACTED"})), (EvidenceKind::Direct, None));
+        assert_eq!(classify_edge_evidence(&json!({"evidence": "INFERRED", "confidence": 0.82})), (EvidenceKind::Inferred, Some(0.82)));
+        assert_eq!(classify_edge_evidence(&json!({"evidence": "AMBIGUOUS"})), (EvidenceKind::Ambiguous, None));
+        assert_eq!(classify_edge_evidence(&json!({"type": "RUNTIME_CALL"})), (EvidenceKind::Runtime, None));
+        assert_eq!(format_evidence_tag(EvidenceKind::Inferred, Some(0.82), Some("graphify")), "[INFERRED (0.82) | graphify]");
+        let meta = format_index_meta(&json!({"provider": "cbm", "indexed_at": 1000, "gaps": {"a.rs": "partly parsed"}}), 1300);
+        assert!(meta.contains("provider=cbm") && meta.contains("5m ago") && meta.contains("partial (1 source file(s)"));
+        assert!(is_test_path("tests/desk_test.py") && is_test_path("src/foo_test.rs") && !is_test_path("src/foo.rs"));
+    }
+
+    #[test]
+    fn graphify_related_reads_nodes_and_edges_with_provenance() {
+        let g = json!({
+            "nodes": [
+                {"id": "auth.validate_token", "source_file": "src/auth.rs"},
+                {"id": "docs/auth-adr.md", "source_file": "docs/auth-adr.md"}
+            ],
+            "links": [
+                {"source": "auth.validate_token", "target": "docs/auth-adr.md", "relation": "documented_by", "evidence": "INFERRED", "confidence": 0.85}
+            ]
+        });
+        let rows = query_graphify_related(&g, "validate_token", 10);
+        assert_eq!(rows.len(), 1);
+        assert!(rows[0].contains("[INFERRED (0.85) | graphify]") && rows[0].contains("docs/auth-adr.md"));
     }
 }

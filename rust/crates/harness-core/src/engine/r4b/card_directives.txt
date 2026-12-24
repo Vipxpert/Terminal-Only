@@ -88,7 +88,7 @@
   @TREE /docs/trees/<tree>.txt | <node or TOP> | <depth>   views the tree (same as @PROBE /<tree> | Tree | ...)
   @PROBE /<file> | Refs | <scope>                 what a scope uses: each project name with its use lines and definition site, plus external calls
   @XREF <symbol>                                  whole-word references across the repo, definitions first
-  @XREF <symbol> | callers|callees|impact         call graph via codebase-memory-mcp when installed (impact = callers up to 5 levels; callers also list each call line); qualify shared names as <package or Type>.<name>
+  @XREF <symbol> | callers|callees|impact|tests|status|related   intelligence providers: CBM code graph for callers/callees/impact/tests (with [DIRECT]/[INFERRED]/[AMBIGUOUS]/[TEXT-FALLBACK] provenance, index age, and coverage), status for provider health, and related for optional local Graphify graph.json knowledge links
   @FIND <name, path fragment or glob>             files by name or path, e.g. @FIND lease or @FIND *.vue; re:<regex> filters by a regex on the path, e.g. @FIND re:^api/.*_test[.]py$
   @GREP <text>  or  @GREP /<regex>/[i]            matching lines; add ' | in <path fragment, glob or re:<regex>>' to limit where it looks; a last '| skip <verdict words>' or '| only <verdict words>' (also on @FIND and Tree probes; all = any verdict, none = no verdict) filters by the most specific verdict covering each hit (file#scope, file, folder) among the running campaigns' and this session's own; a STALE verdict never hides anything, and what was hidden is counted by area
   @LIST_DIR /<path>    @LIST_RECURSIVE /<path>
