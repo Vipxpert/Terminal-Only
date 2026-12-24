@@ -5,6 +5,7 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 ## Unreleased
 
 - feat(git): one session of a git project holds the shared git duty (merging into the base branch, pushing it, tagging, the changelog): the first session holds it unasked, a swarm worker's leader holds it for its workers, it moves only with the owner's y, and a holder that ends hands it on; the holder sees every session's unfinished work, another chat its own and one line naming the holder; a project with one session notices nothing new
+- feat(git): a feat, fix or perf commit by a session that is not the git holder carries a `Release-Note:` line (and `Docs-Impact: readme` when the readme is affected) in its `@GIT_COMMIT` block, stored as git trailers with the session's name, and only the holder writes CHANGELOG.md; the holder's footer counts the release lines since the last tag, and a commit with no note is marked unknown, never guessed
 - refactor(engine): an install, an update, a push after a keep and the menu work from a harness folder or an install without `harness.py`; one that has it goes on as before
 - fix(run): a run in a repository with no commit yet is no longer told that its checkout moved, and every run asks git for the branch once less
 

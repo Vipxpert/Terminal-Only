@@ -147,6 +147,15 @@ pub fn store_unlocked(rec: &Value) {
     let _ = save_json(Path::new(&sp), &cur);
 }
 
+/// state_lock, or a no-op guard when this process already holds it.
+fn lock_unless_held(by: &str) -> Option<Option<super::state::FileLock>> {
+    // Comment (constraint): state_lock is an OS file lock, and taking it again from the same process through another handle waits for itself until the timeout; the session-end and unclaim paths may already hold it
+    if super::LOCK_DEPTH.load(std::sync::atomic::Ordering::SeqCst) > 0 {
+        return Some(None);
+    }
+    super::state::state_lock(by).ok().map(Some)
+}
+
 /// The shared state as on disk now.
 pub fn load() -> Value {
     load_json(Path::new(&state_file()), json!({}))
@@ -171,7 +180,7 @@ pub fn on_end(ending: &str, named: Option<&str>) {
     if g(&MODE) != "git" {
         return;
     }
-    let Ok(_lock) = super::state::state_lock("git_holder_end") else { return };
+    let Some(_lock) = lock_unless_held("git_holder_end") else { return };
     if let Some(rec) = hand_on(&load(), ending, named, now()) {
         let to = vtext(vget(&rec, "session"));
         store_unlocked(&rec);
@@ -181,7 +190,7 @@ pub fn on_end(ending: &str, named: Option<&str>) {
 
 /// The owner's y moved the duty to `to` (takes state_lock itself).
 pub fn apply_move(to: &str) {
-    let Ok(_lock) = super::state::state_lock("git_holder_move") else { return };
+    let Some(_lock) = lock_unless_held("git_holder_move") else { return };
     store_unlocked(&make(to, "owner", now()));
     println!("  [GIT HOLDER] {} now holds the shared git duty (moved by the owner)", to);
 }
@@ -236,9 +245,181 @@ pub fn shorten_rows(rows: &[String], reg: &Value, current: &str, h: Option<&str>
     Some(keep)
 }
 
+/// The trailer keys a @GIT_COMMIT block may carry beside its paths.
+pub const TRAILERS: [&str; 2] = ["Release-Note", "Docs-Impact"];
+
+/// A @GIT_COMMIT block's lines: (paths, trailers); 'Release-Note: <text>' and 'Docs-Impact: readme' are trailers, every other line a path.
+pub fn split_commit_lines(lines: &[String]) -> (Vec<String>, Vec<(String, String)>) {
+    let mut paths = vec![];
+    let mut trailers = vec![];
+    for l in lines {
+        match l.split_once(':').filter(|(k, _)| TRAILERS.iter().any(|t| t.eq_ignore_ascii_case(k.trim()))) {
+            Some((k, v)) => {
+                let key = TRAILERS.iter().find(|t| t.eq_ignore_ascii_case(k.trim())).unwrap();
+                trailers.push((key.to_string(), v.trim().to_string()));
+            }
+            None => paths.push(l.clone()),
+        }
+    }
+    (paths, trailers)
+}
+
+/// True for a commit subject whose type a release note must cover: feat, fix or perf.
+pub fn needs_note(subject: &str) -> bool {
+    let t = subject.split([':', '(', '!']).next().unwrap_or("").trim();
+    ["feat", "fix", "perf"].contains(&t)
+}
+
+/// Why a commit by `me` is refused under the release line, or None; only a session that is not the holder is limited, so the holder and a project with no holder commit as before.
+pub fn release_problem(subject: &str, trailers: &[(String, String)], paths: &[String], me: &str, h: Option<&str>) -> Option<String> {
+    let h = h.filter(|h| *h != me)?;
+    let changelog: Vec<&String> = paths.iter().filter(|p| p.trim_start_matches('/').eq_ignore_ascii_case("CHANGELOG.md")).collect();
+    if !changelog.is_empty() {
+        return Some(format!("only the git holder ({h}) writes CHANGELOG.md: leave it out of this commit and say what changed for the user in a 'Release-Note: <what changed, and why>' line in the @GIT_COMMIT block; {h} writes the changelog from those lines"));
+    }
+    let note = trailers.iter().any(|(k, v)| k == "Release-Note" && !v.is_empty());
+    if needs_note(subject) && !note {
+        return Some(format!("a {} commit by a session that is not the git holder ({h}) carries a line 'Release-Note: <what changed for the user, and why>' in the @GIT_COMMIT block (and 'Docs-Impact: readme' when the readme is affected), so {h} can write the changelog without reading the code", subject.split([':', '(']).next().unwrap_or("").trim()));
+    }
+    None
+}
+
+/// The commit message with its trailers and the session that made it: git trailers travel with merges and pushes, so no file of their own is needed.
+pub fn commit_message(subject: &str, trailers: &[(String, String)], me: &str) -> String {
+    if trailers.is_empty() {
+        return subject.to_string();
+    }
+    let mut lines: Vec<String> = trailers.iter().map(|(k, v)| format!("{k}: {v}")).collect();
+    if !me.is_empty() {
+        lines.push(format!("Session: {me}"));
+    }
+    format!("{}\n\n{}", subject, lines.join("\n"))
+}
+
+/// git log's format for release_lines: hash, subject and the three trailers, fields split by US, records by RS.
+pub const LOG_FORMAT: &str = "%h%x1f%s%x1f%(trailers:key=Release-Note,valueonly,separator=%x20)%x1f%(trailers:key=Docs-Impact,valueonly,separator=%x20)%x1f%(trailers:key=Session,valueonly,separator=%x20)%x1e";
+
+/// One commit since the last tag that the changelog has to account for.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ReleaseLine {
+    pub sha: String,
+    pub subject: String,
+    /// None when the commit carries no note (made before the release line, or by the holder): the holder reads the change and asks its session, and never guesses.
+    pub note: Option<String>,
+    pub readme: bool,
+    pub session: String,
+}
+
+/// git log output in LOG_FORMAT -> the feat, fix and perf commits and every commit with a note, oldest first.
+pub fn parse_release_log(out: &str) -> Vec<ReleaseLine> {
+    let mut v: Vec<ReleaseLine> = out
+        .split('\u{1e}')
+        .filter_map(|rec| {
+            let f: Vec<&str> = rec.trim_matches(['\n', '\r']).split('\u{1f}').collect();
+            if f.len() < 5 || f[0].trim().is_empty() {
+                return None;
+            }
+            let note = Some(f[2].trim().to_string()).filter(|s| !s.is_empty());
+            if note.is_none() && !needs_note(f[1]) {
+                return None;
+            }
+            Some(ReleaseLine { sha: f[0].trim().into(), subject: f[1].trim().into(), note, readme: f[3].to_ascii_lowercase().contains("readme"), session: f[4].trim().into() })
+        })
+        .collect();
+    v.reverse();
+    v
+}
+
+/// The release lines since the last tag (or the whole history when there is none).
+pub fn release_lines() -> Vec<ReleaseLine> {
+    let (rc, tag, _) = run_git(&["describe", "--tags", "--abbrev=0"]);
+    let range = if rc == 0 && !tag.trim().is_empty() { format!("{}..HEAD", tag.trim()) } else { "HEAD".to_string() };
+    let (rc, out, _) = run_git(&["log", "--no-merges", &format!("--format={LOG_FORMAT}"), &range]);
+    if rc != 0 {
+        return vec![];
+    }
+    parse_release_log(&out)
+}
+
+/// The lines printed on request, grouped by session; a commit with no note is marked unknown, never filled in.
+pub fn release_lines_text(lines: &[ReleaseLine]) -> Vec<String> {
+    let mut sessions: Vec<String> = vec![];
+    for l in lines {
+        let s = if l.session.is_empty() { "(no session recorded)".to_string() } else { l.session.clone() };
+        if !sessions.contains(&s) {
+            sessions.push(s);
+        }
+    }
+    let mut out = vec![];
+    for s in sessions {
+        out.push(format!("  {s}:"));
+        for l in lines.iter().filter(|l| (if l.session.is_empty() { "(no session recorded)" } else { l.session.as_str() }) == s) {
+            let note = match &l.note {
+                Some(n) => n.clone(),
+                None => "UNKNOWN: no Release-Note; read the change and ask the session that made it".to_string(),
+            };
+            out.push(format!("    {} {} | {}{}", l.sha, l.subject, note, if l.readme { " | readme" } else { "" }));
+        }
+    }
+    out
+}
+
+/// The holder's footer count: how many release lines wait since the last tag, and how many carry no note.
+pub fn release_count_line(lines: &[ReleaseLine]) -> Option<String> {
+    if lines.is_empty() {
+        return None;
+    }
+    let unknown = lines.iter().filter(|l| l.note.is_none()).count();
+    Some(format!("  release lines since the last tag: {}{} (@GIT_RELEASE_LINES prints them by session)", lines.len(), if unknown > 0 { format!(", {unknown} with no note") } else { String::new() }))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_non_holder_commit_needs_a_note_and_leaves_the_changelog() {
+        let lines: Vec<String> = ["/src/a.rs", "Release-Note: the page loads faster", "docs-impact: readme"].iter().map(|s| s.to_string()).collect();
+        let (paths, tr) = split_commit_lines(&lines);
+        assert_eq!(paths, vec!["/src/a.rs".to_string()]);
+        assert_eq!(tr, vec![("Release-Note".into(), "the page loads faster".into()), ("Docs-Impact".into(), "readme".into())]);
+        assert!(release_problem("feat(x): y", &tr, &paths, "w", Some("h")).is_none());
+        assert!(release_problem("feat(x): y", &[], &paths, "w", Some("h")).unwrap().contains("Release-Note"));
+        assert!(release_problem("docs: y", &[], &paths, "w", Some("h")).is_none());
+        assert!(release_problem("feat: y", &tr, &["/CHANGELOG.md".into()], "w", Some("h")).unwrap().contains("only the git holder"));
+        assert!(release_problem("feat: y", &[], &["/CHANGELOG.md".into()], "h", Some("h")).is_none());
+        assert!(release_problem("feat: y", &[], &paths, "solo", None).is_none());
+        assert_eq!(commit_message("feat: y", &[], "w"), "feat: y");
+        assert_eq!(commit_message("feat: y", &tr[..1], "w"), "feat: y\n\nRelease-Note: the page loads faster\nSession: w");
+    }
+
+    #[test]
+    fn release_lines_come_from_real_git_trailers() {
+        let dir = std::env::temp_dir().join(format!("githolder-rl-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let git = |args: &[&str]| {
+            let o = std::process::Command::new("git").args(["-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false"]).args(args).current_dir(&dir).output().unwrap();
+            String::from_utf8_lossy(&o.stdout).to_string()
+        };
+        git(&["init", "-q"]);
+        git(&["commit", "-q", "--allow-empty", "-m", "feat: old work"]);
+        git(&["commit", "-q", "--allow-empty", "-m", &commit_message("fix(a): b", &[("Release-Note".into(), "saves no longer fail".into()), ("Docs-Impact".into(), "readme".into())], "w1")]);
+        git(&["commit", "-q", "--allow-empty", "-m", "chore: tidy"]);
+        let out = git(&["log", "--no-merges", &format!("--format={LOG_FORMAT}"), "HEAD"]);
+        let _ = std::fs::remove_dir_all(&dir);
+        let v = parse_release_log(&out);
+        assert_eq!(v.len(), 2);
+        assert_eq!(v[0].subject, "feat: old work");
+        assert!(v[0].note.is_none());
+        assert_eq!(v[1].note.as_deref(), Some("saves no longer fail"));
+        assert!(v[1].readme);
+        assert_eq!(v[1].session, "w1");
+        let text = release_lines_text(&v);
+        assert!(text.iter().any(|l| l.contains("UNKNOWN")));
+        assert!(text.contains(&"  w1:".to_string()));
+        assert!(release_count_line(&v).unwrap().contains("2, 1 with no note"));
+    }
 
     #[test]
     fn first_session_holds_it_silently() {

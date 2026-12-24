@@ -249,6 +249,15 @@ pub fn print_unfinished_report() {
             r = if short.is_empty() { UNFINISHED_NONE.to_string() } else { format!("{}\n{}", UNFINISHED_HEAD, short.join("\n")) };
         }
     }
+    // Comment (decision): the holder's footer counts the release lines since the last tag; a project with one session notices nothing new, so it is left out there
+    if let Some(c) = cur.as_deref().filter(|_| g(&MODE) == "git") {
+        let reg = load_json(Path::new(&sessions_path()), json!({}));
+        if reg.as_object().map_or(0, |o| o.len()) > 1 && super::githolder::holder(&super::githolder::load()).as_deref() == Some(c) {
+            if let Some(l) = super::githolder::release_count_line(&super::githolder::release_lines()) {
+                r = if r.starts_with(UNFINISHED_HEAD) { format!("{r}\n{l}") } else { format!("{UNFINISHED_HEAD}\n{l}") };
+            }
+        }
+    }
     // Comment (constraint): only an auto-shell chat gets the short form: in a manual chat the user reads this report in their own terminal, where nothing earlier shows it
     if r.starts_with(UNFINISHED_HEAD) && crate::engine::r1::stubs::agent_mode() && !crate::engine::r3::glossary::line_due("unfinished", &r) {
         println!("=== UNFINISHED WORK: {} item(s), unchanged since they were listed in full earlier in this prompt ===", r.lines().count() - 1);
