@@ -53,16 +53,35 @@ def text(ws):
     return open(os.path.join(ws, "a.txt")).read()
 
 
-A, B = project("a"), project("b")
-out1 = chat(A, edit("two", "TWO-A"))
-out2 = chat(B, edit("two", "TWO-B"))
-check("a script that changes a file in each of two folders goes to the desk, and nothing changes yet", "[DESK]" in out1 and "[DESK]" in out2 and text(A) == text(B) == "one\ntwo\nthree\nfour\n", (out1[-600:], out2[-600:]))
-now = tab_now(chat(A, ["@LIST_DIR /"]))
-check("two requests that touch nothing in common both wait for the user, side by side: neither is queued behind the other", now.count("WAITS FOR THE USER") == 2 and "QUEUED" not in now, now)
-out3 = chat(A, edit("three", "THREE-A"))
-now = tab_now(chat(A, ["@LIST_DIR /"]))
-queued = re.search(r"QUEUED ([^|]*) behind ([^|]*)", now)
-check("a request in the same folder as an earlier one is queued behind it, and the line names what it waits for", "[DESK]" in out3 and now.count("WAITS FOR THE USER") == 2 and queued and "answer that one first" in queued.group(2), now)
+def items(line):
+    """The requests a DESK TAB NOW line names; its header says 'WAITS FOR THE USER' too, so it is cut off first."""
+    return [b.strip() for b in line.split("): ", 1)[1].rstrip(" =").split(" | ")] if "): " in line else []
+
+
+def chat_in(cwd, ws, lines):
+    """A run of the chat that works in cwd, sending a script for ws."""
+    text = "@SESSION alpha | desk channel test\n@WORKSPACE %s\n%s\n" % (ws, "\n".join(lines))
+    p = subprocess.run([sys.executable, HARNESS], input=text.encode("utf-8"), stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=CHAT_ENV, cwd=cwd, timeout=180)
+    return p.stdout.decode("utf-8", "replace").replace("\r", "")
+
+
+# one chat working in one project over two of its folders
+P = project("mono")
+subprocess.run(["git", "init", "-q", P])
+for sub in ("s1", "s2"):
+    os.makedirs(os.path.join(P, sub))
+    with open(os.path.join(P, sub, "a.txt"), "w", newline="\n") as f:
+        f.write("one\ntwo\nthree\nfour\n")
+S1, S2 = os.path.join(P, "s1"), os.path.join(P, "s2")
+out1 = chat_in(P, S1, edit("two", "TWO-S1"))
+out2 = chat_in(P, S2, edit("two", "TWO-S2"))
+check("a script that changes a file in each of two folders goes to the desk, and nothing changes yet", "[DESK]" in out1 and "[DESK]" in out2 and text(S1) == text(S2) == "one\ntwo\nthree\nfour\n", (out1[-600:], out2[-600:]))
+line1, line2 = items(tab_now(chat_in(P, S1, ["@LIST_DIR /"]))), items(tab_now(chat_in(P, S2, ["@LIST_DIR /"])))
+check("two requests that touch nothing in common both wait for the user at once: neither is queued behind the other", [i.startswith("WAITS FOR THE USER") for i in line1 + line2] == [True, True], (line1, line2))
+out3 = chat_in(P, S1, edit("three", "THREE-S1"))
+line1 = items(tab_now(chat_in(P, S1, ["@LIST_DIR /"])))
+queued = [i for i in line1 if i.startswith("QUEUED ")]
+check("a request in the same folder as an earlier one is queued behind it, and the line names what it waits for", "[DESK]" in out3 and len(line1) == 2 and line1[0].startswith("WAITS FOR THE USER") and queued and " behind " in queued[0] and queued[0].endswith("answer that one first"), line1)
 
 print("\ndesk channel: %d/%d checks passed" % (sum(RESULTS), len(RESULTS)))
 sys.exit(0 if all(RESULTS) else 1)
