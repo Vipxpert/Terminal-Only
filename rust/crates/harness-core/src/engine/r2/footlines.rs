@@ -157,7 +157,9 @@ pub fn live_handouts(delegated: &Value, reg: &Value) -> Vec<Handout> {
     for d in delegated.as_array().into_iter().flatten() {
         let to = vstr(vget(d, "to"));
         let held = strs(vget(vget(vget(reg, &to), "scope"), "paths"));
-        let paths: Vec<String> = strs(vget(d, "paths")).into_iter().filter(|p| held.contains(p)).collect();
+        // Comment (constraint): a receiver missing from this folder's registry (a swarm worker whose record lives only in its own worktree) cannot show it gave files back, so its hand-out stays as it was; sync_worker_scopes keeps a known worker's scope current
+        let known = reg.get(&to).is_some();
+        let paths: Vec<String> = strs(vget(d, "paths")).into_iter().filter(|p| !known || held.contains(p)).collect();
         if to.is_empty() || paths.is_empty() {
             continue;
         }
@@ -282,16 +284,18 @@ mod refresh_tests {
             {"to": "rd", "paths": ["b.rs", "a.rs"], "task": "t2"},
             {"to": "pu", "paths": ["old.css"], "task": "old"},
             {"to": "gone", "paths": ["x.rs"], "task": "x"},
-            {"to": "nobody", "paths": ["y.rs"], "task": "y"}
+            {"to": "nobody", "paths": ["y.rs"], "task": "y"},
+            {"to": "nobody", "paths": ["y.rs", "z.rs"], "task": "y2"}
         ]);
         let hs = live_handouts(&del, &reg);
         assert_eq!(hs, vec![
             Handout { to: "rd".into(), paths: vec!["a.rs".into(), "b.rs".into()], tasks: vec!["t1".into(), "t2".into()] },
             Handout { to: "pu".into(), paths: vec!["p.html".into()], tasks: vec!["page".into()] },
+            Handout { to: "nobody".into(), paths: vec!["y.rs".into(), "z.rs".into()], tasks: vec!["y".into(), "y2".into()] },
         ]);
         assert_eq!(handout_text(&hs[0], ""), "rd has /a.rs, /b.rs (t1; t2)");
         let items: Vec<String> = hs.iter().map(|h| handout_text(h, "")).collect();
-        assert_eq!(delegated_line(&items, &["rd".into(), "pu".into()], false), "DELEGATED: files are still with rd, pu (unchanged, in full earlier)");
+        assert_eq!(delegated_line(&items[..2], &["rd".into(), "pu".into()], false), "DELEGATED: files are still with rd, pu (unchanged, in full earlier)");
         assert!(live_handouts(&json!([{"to": "rd", "paths": ["z.rs"]}]), &reg).is_empty());
     }
 
