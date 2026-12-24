@@ -1199,7 +1199,8 @@ fn est_card_h(s: &UiSession) -> i32 {
     let owes = s.duty.as_ref().is_some_and(|d| !d.owes.is_empty() || (d.state == "handed" && !d.to.is_empty()));
     // Comment (invariant): the page adds a 'next:' line while a role waits with a due step, and one row of chips for the roles after the headline
     let due = s.jobs.iter().any(|j| j.duty.state == "waiting" && !j.duty.due.is_empty()) || s.duty.as_ref().is_some_and(|d| d.state == "waiting" && !d.due.is_empty());
-    160 + if owes { 16 } else { 0 } + if due { 20 } else { 0 } + if s.jobs.len() > 1 { 20 } else { 0 } + 26 * ((flags + 1) / 2).min(3)
+    let no_role = s.job.is_empty() && !s.jobs.iter().any(|j| !j.role.is_empty());
+    160 + if owes { 16 } else { 0 } + if due || no_role { 20 } else { 0 } + if s.jobs.len() > 1 { 20 } else { 0 } + 26 * ((flags + 1) / 2).min(3)
 }
 
 /// Lays the pending proposal's preview cards out with the real sessions (a reuse preview under the card it reuses, a new one under the leader), so they take tree slots instead of a row of their own; the real sessions keep only their new positions.
@@ -2927,6 +2928,14 @@ mod spa_source_tests {
         assert!(b.contains("STATE.git_holder") && b.contains("n.aliases") && b.contains("git-badge"), "{b}");
         assert!(EMBEDDED_SPA.contains("+cBadge+gitBadge(n)+"), "the badge sits beside the name on the card");
         assert!(EMBEDDED_SPA.contains("JSON.stringify((STATE&&STATE.git_holder)||null)"), "a move of the duty redraws the cards");
+    }
+
+    #[test]
+    fn a_card_with_no_role_says_it_cannot_work_offers_its_suggestion_and_is_one_filter_click_away() {
+        let n = spa_fn("noRoleHtml");
+        assert!(n.contains("no role: it cannot work until it has one") && n.contains("n-due") && n.contains("data-act=\"sess-job-hint\"") && n.contains("n.job_hint"), "{n}");
+        assert!(EMBEDDED_SPA.contains("act==='sess-job-hint'){apiCall('POST','/api/sessions/job'"), "the suggestion is set through the engine's own command, like Set role");
+        assert!(spa_fn("jobAndDutyFilters").contains("data-act=\"tf-norole\"") && EMBEDDED_SPA.contains("act==='tf-norole'"), "one click finds them");
     }
 
     #[test]
@@ -5631,7 +5640,8 @@ mod tests {
         assert_eq!((two.area.as_str(), two.aliases.clone()), ("ui", vec!["page-dev".to_string()]));
         assert!(old.jobs.len() == 1 && old.jobs[0].role == "ui-advisor" && old.jobs[0].duty.to == "page-dev", "an older record's job and duty read as a list of one");
         assert!(bare.jobs.is_empty() && bare.area.is_empty() && bare.aliases.is_empty() && bare.duty.is_none(), "a missing field reads as empty");
-        assert!(est_card_h(&two) > est_card_h(&old) && est_card_h(&old) > est_card_h(&bare), "the due line and the further roles take room");
+        assert!(est_card_h(&two) > est_card_h(&old), "the due line and the further roles take room");
+        assert!(est_card_h(&bare) > est_card_h(&old) - 16, "a card with no role has its line that says so");
         let wire = serde_json::to_value(&two.jobs[0]).unwrap();
         assert_eq!((wire["role"].as_str(), wire["due"].as_str(), wire["state"].as_str()), (Some("developer"), Some("look at the filters"), Some("waiting")), "a role reaches the page flat");
         let _ = fs::remove_dir_all(&dir);
