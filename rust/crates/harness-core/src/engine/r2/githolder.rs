@@ -307,7 +307,8 @@ pub fn release_problem(subject: &str, trailers: &[(String, String)], paths: &[St
     }
     let note = trailers.iter().any(|(k, v)| k == "Release-Note" && !v.is_empty());
     if needs_note(subject) && !note {
-        return Some(format!("a {} commit by a session that is not the git holder ({h}) carries a line 'Release-Note: <what changed for the user, and why>' in the @GIT_COMMIT block (and 'Docs-Impact: readme' when the readme is affected), so {h} can write the changelog without reading the code", subject.split([':', '(']).next().unwrap_or("").trim()));
+        let said = subject.split_once(':').map_or(subject, |(_, s)| s).trim();
+        return Some(format!("a {} commit by a session that is not the git holder ({h}) carries a release line, so {h} can write the changelog without reading the code: add this line to the @GIT_COMMIT block, worded for the user, and send it again:\n      Release-Note: {said}\n    (and 'Docs-Impact: readme' when the readme is affected; test, chore, docs and refactor commits need none)", subject.split([':', '(']).next().unwrap_or("").trim()));
     }
     None
 }
@@ -574,6 +575,16 @@ mod tests {
         assert!(move_problem(&reg, &roster, "w1").is_none());
         assert!(move_problem(&reg, &roster, "zz").unwrap().contains("sessions: a, b"));
         assert!(move_problem(&reg, &roster, " ").is_some());
+    }
+
+    #[test]
+    fn the_refusal_names_the_line_and_only_user_facing_commits_need_one() {
+        let why = release_problem("feat(git): pick lists what it serves", &[], &["/a.rs".into()], "w", Some("lead")).unwrap();
+        assert!(why.contains("\n      Release-Note: pick lists what it serves\n"), "{why}");
+        for s in ["test(git): x", "chore: y", "docs(rules): z", "refactor(git): w"] {
+            assert!(release_problem(s, &[], &["/a.rs".into()], "w", Some("lead")).is_none(), "{s} is never asked for a note");
+        }
+        assert!(release_problem("fix: x", &[("Release-Note".into(), "x".into())], &["/a.rs".into()], "w", Some("lead")).is_none());
     }
 
     #[test]

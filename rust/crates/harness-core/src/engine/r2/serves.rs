@@ -68,10 +68,42 @@ pub fn parse_serves_log(out: &str) -> Vec<(String, String)> {
     v
 }
 
-/// (sha, serves) for the commits in `range` of this checkout.
-pub fn serves_in(range: &str) -> Vec<(String, String)> {
-    let (rc, out, _) = crate::engine::r1::git::run_git(&["log", &format!("--format={LOG_FORMAT}"), range]);
+/// (sha, serves) for the commits in `range` of the checkout in `dir` (None: this one).
+pub fn serves_in(dir: Option<&str>, range: &str) -> Vec<(String, String)> {
+    let fmt = format!("--format={LOG_FORMAT}");
+    let mut args: Vec<&str> = dir.map_or(vec![], |d| vec!["-C", d]);
+    args.extend(["log", fmt.as_str(), range]);
+    let (rc, out, _) = crate::engine::r1::git::run_git(&args);
     if rc != 0 { vec![] } else { parse_serves_log(&out) }
+}
+
+/// What landing `pre..head` on `branch` leaves open, when `branch` is the base: the items kept in `sp`, each with its line.
+pub fn landed(dir: Option<&str>, branch: &str, base: Option<&str>, pre: &str, head: &str, sp: &Path, note_open: &dyn Fn(&str) -> bool, read: &dyn Fn(&str) -> Option<String>) -> Vec<String> {
+    if base != Some(branch.trim()) {
+        return vec![];
+    }
+    let new = serves_in(dir, &format!("{pre}..{head}"));
+    if new.is_empty() {
+        return vec![];
+    }
+    keep_open(sp, &new, note_open, read)
+}
+
+fn say_open(lines: &[String]) {
+    if !lines.is_empty() {
+        println!("  [SERVES OPEN] {} item(s) the landed commits serve are not settled yet (nothing is closed for you, since each Done when has to be checked):", lines.len());
+        for l in lines {
+            println!("{l}");
+        }
+    }
+}
+
+/// After @GIT_PICK put `pre..head` onto `branch` from the temporary worktree at `dir`. -> the printed lines.
+pub fn after_pick(dir: &str, branch: &str, pre: &str, head: &str) -> Vec<String> {
+    let base = super::githolder::base_branch();
+    let lines = landed(Some(dir), branch, base.as_deref(), pre, head, Path::new(&g(&STATE_PATH)), &note_open, &read_spec);
+    say_open(&lines);
+    lines
 }
 
 /// True while the note `id` is still in the project's notes.
@@ -127,20 +159,9 @@ pub fn open_items() -> Vec<String> {
 /// After a merge into the base branch (`pre` is the commit before it): keep what the merged commits serve and print every item still open. -> the printed lines.
 pub fn after_merge(pre: &str) -> Vec<String> {
     let here = crate::engine::r1::git::run_git(&["rev-parse", "--abbrev-ref", "HEAD"]).1;
-    if super::githolder::base_branch().as_deref() != Some(here.trim()) {
-        return vec![];
-    }
-    let new = serves_in(&format!("{pre}..HEAD"));
-    if new.is_empty() {
-        return vec![];
-    }
-    let lines = keep_open(Path::new(&g(&STATE_PATH)), &new, &note_open, &read_spec);
-    if !lines.is_empty() {
-        println!("  [SERVES OPEN] {} item(s) the merged commits serve are not settled yet (nothing is closed for you, since each Done when has to be checked):", lines.len());
-        for l in &lines {
-            println!("{l}");
-        }
-    }
+    let base = super::githolder::base_branch();
+    let lines = landed(None, &here, base.as_deref(), pre, "HEAD", Path::new(&g(&STATE_PATH)), &note_open, &read_spec);
+    say_open(&lines);
     lines
 }
 
@@ -204,5 +225,31 @@ mod tests {
         assert_eq!(again, listed, "the count is kept until settled");
         assert!(after.is_empty(), "nothing is listed once both are settled: {after:?}");
         assert!(kept.get(KEY).is_none() && kept["other"] == 1, "the settled items leave the shared state, the rest stays: {kept}");
+    }
+
+    #[test]
+    fn a_pick_onto_the_base_is_read_in_its_own_folder() {
+        let dir = std::env::temp_dir().join(format!("serves_pick_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let git = |args: &[&str]| -> String {
+            let o = std::process::Command::new("git").args(["-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false"]).args(args).current_dir(&dir).output().unwrap();
+            assert!(o.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&o.stderr));
+            String::from_utf8_lossy(&o.stdout).trim().to_string()
+        };
+        git(&["init", "-q", "-b", "main"]);
+        git(&["commit", "-q", "--allow-empty", "-m", "init"]);
+        let pre = git(&["rev-parse", "HEAD"]);
+        git(&["commit", "-q", "--allow-empty", "-m", "fix: picked\n\nServes: N009"]);
+        let head = git(&["rev-parse", "HEAD"]);
+        let sp = dir.join("state.json");
+        let d = dir.to_string_lossy().into_owned();
+        let open = |id: &str| id == "N009";
+        let read = |_: &str| None;
+        let other = landed(Some(&d), "feat", Some("main"), &pre, &head, &sp, &open, &read);
+        let listed = landed(Some(&d), "main", Some("main"), &pre, &head, &sp, &open, &read);
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(other.is_empty(), "a pick onto another branch lists nothing: {other:?}");
+        assert!(listed.len() == 1 && listed[0].contains("todo N009"), "a pick onto the base reads the worktree's commits: {listed:?}");
     }
 }

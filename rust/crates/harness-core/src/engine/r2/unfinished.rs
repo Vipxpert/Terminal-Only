@@ -278,9 +278,8 @@ pub fn unfinished_short(report: &str, agent: bool, due: bool, refresh: bool) -> 
     report.starts_with(UNFINISHED_HEAD) && agent && !due && !refresh
 }
 
-// Comment (workaround): crate::engine::r4::footer_body::refresh_now() is rust-direct's and not on this branch yet; this calls it once it lands
 fn refresh_run() -> bool {
-    false
+    crate::engine::r4::footer_body::refresh_now()
 }
 
 /// The unfinished-work report for the end of a terminal command's output, which has no script footer to carry it.
