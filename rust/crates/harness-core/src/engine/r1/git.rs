@@ -182,7 +182,9 @@ pub fn upstream_ref() -> (i32, String, String) {
     if let Some(r) = _FOOTER_GIT.lock().unwrap().as_ref().and_then(|c| c.get("up").cloned()) {
         return r;
     }
-    let res = run_git(&["rev-parse", "--abbrev-ref", "--symbolic-full-name", UPSTREAM]);
+    // Comment (decision): PM-392: while the footer prints, the answer the run asked before any directive stands, so the footer asks git no second time
+    let early = if _FOOTER_GIT.lock().unwrap().is_some() { super::footer_git::upstream_ref_early() } else { None };
+    let res = early.unwrap_or_else(|| run_git(&["rev-parse", "--abbrev-ref", "--symbolic-full-name", UPSTREAM]));
     if let Some(c) = _FOOTER_GIT.lock().unwrap().as_mut() {
         c.insert("up".into(), res.clone());
     }

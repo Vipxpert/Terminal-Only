@@ -96,6 +96,66 @@ pub fn refresh_now() -> bool {
     now
 }
 
+/// PM-407: a refresh prints the rules and the footer whole again, so what an earlier output held back of them (STANDING RULES / FOOTER, CONTINUED) is dropped from the spool and the refresh starts from the beginning; a held-back syntax card or workflow stays.
+pub fn spool_drop_footer_parts() {
+    let path = crate::engine::r2::output::spool_path();
+    let mut data = crate::engine::common::load_json(std::path::Path::new(&path), json!({}));
+    let text = data.get("text").and_then(Value::as_str).unwrap_or("").to_string();
+    if text.is_empty() {
+        return;
+    }
+    let (mut kept, mut keep) = (String::new(), true);
+    for ln in text.split_inclusive('\n') {
+        if ln.starts_with("=== STANDING RULES, CONTINUED") || ln.starts_with("=== FOOTER, CONTINUED") {
+            keep = false;
+        } else if ln.starts_with("=== SYNTAX CARD") || ln.starts_with("=== WORKFLOW AND RULES") {
+            keep = true;
+        }
+        if keep {
+            kept.push_str(ln);
+        }
+    }
+    if kept != text {
+        data["text"] = json!(kept);
+        let _ = crate::engine::common::save_json(std::path::Path::new(&path), &data);
+    }
+}
+
+#[cfg(test)]
+mod spool_drop_tests {
+    use super::*;
+
+    #[test]
+    fn a_refresh_drops_held_back_rules_and_footer_lines_and_keeps_a_held_back_card() {
+        let _g = crate::engine::suite_ports::SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+        let home = std::env::temp_dir().join(format!("spool_drop_home_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&home);
+        crate::storage::make_dirs(&home).unwrap();
+        let old_home = std::env::var("LLM_HARNESS_HOME").ok();
+        #[allow(unused_unsafe)]
+        unsafe {
+            std::env::set_var("LLM_HARNESS_HOME", &home);
+            std::env::remove_var("CLAUDE_CODE_SESSION_ID");
+        }
+        let path = crate::engine::r2::output::spool_path();
+        crate::storage::make_dirs(std::path::Path::new(&path).parent().unwrap()).unwrap();
+        let held = "=== SYNTAX CARD x ===\ncard line\n=== STANDING RULES, CONTINUED (the end of the L1 CONTRACT above) ===\n[L1-R9] late rule\n=== FOOTER, CONTINUED (the end of the footer above) ===\n=== UNFINISHED WORK: none ===\n";
+        let _ = crate::engine::common::save_json(std::path::Path::new(&path), &json!({"text": held, "more": "kept results\n"}));
+        spool_drop_footer_parts();
+        let after = crate::engine::common::load_json(std::path::Path::new(&path), json!({}));
+        #[allow(unused_unsafe)]
+        unsafe {
+            match &old_home {
+                Some(h) => std::env::set_var("LLM_HARNESS_HOME", h),
+                None => std::env::remove_var("LLM_HARNESS_HOME"),
+            }
+        }
+        let _ = std::fs::remove_dir_all(&home);
+        assert_eq!(after["text"], json!("=== SYNTAX CARD x ===\ncard line\n"), "the second refresh starts from the beginning");
+        assert_eq!(after["more"], json!("kept results\n"), "cut results still wait for @MORE");
+    }
+}
+
 /// Every run ends with the next free number, the pinned goal and the standing rules that apply to this workspace's mode.
 pub fn print_footer_body(state: Option<&Value>) {
     let mut repeat = false;
@@ -320,6 +380,13 @@ fn print_rules(state: Option<&Value>, rules: &[(String, String)], briefs: &HashM
             print(s.trim_end());
         }
     }
+    // Comment (decision): PM-410 R1: session_l1_anchor above popped the hook's compacted_reason, so a refresh_now asked later in this print no longer saw the compaction and [L1-Restore] only named the knowledge; the latch is set here, where both ways are known. PM-395: what is given back comes before the standing rules (about 30 KB), so a cut never pushes it into a later run
+    let restore_first = compact_active && (refresh || (!hook_reason.is_empty() && !hook_reason.starts_with("L1-PROOF")));
+    if restore_first {
+        REFRESHING.store(true, Ordering::Relaxed);
+        spool_drop_footer_parts();
+        let _ = restore_line("");
+    }
     let (mut hidden, mut compact_hidden) = (0usize, 0usize);
     let ptokens: HashMap<String, String> = if px && compact_skip.is_empty() { rules.iter().map(|(t, _)| (t.clone(), format!("{:04x}", rand_u64() & 0xffff))).collect() } else { HashMap::new() };
     let tok = |t: &str| ptokens.get(t).map_or(String::new(), |k| format!(" {{{}}}", k));
@@ -370,7 +437,9 @@ fn print_rules(state: Option<&Value>, rules: &[(String, String)], briefs: &HashM
     } else {
         let (new_anchor, _, _) = session_l1_anchor(state, true, false, false).unwrap_or_else(|e| panic!("{}", e));
         core_positions_save(rules, brief_conds, &now_shown_full, Some(&new_anchor));
-        restore_line(&new_anchor);
+        if !restore_first {
+            let _ = restore_line(&new_anchor);
+        }
         let full_reason = if !hook_reason.is_empty() {
             (if hook_reason.starts_with("L1-PROOF") { "proof check" } else if hook_reason.starts_with("NEW CHAT") { "new host chat" } else { "host --compacted" }).to_string()
         } else if refresh {

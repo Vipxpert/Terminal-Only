@@ -83,6 +83,26 @@ fn page_spool(text: &str, budget: usize, force: bool, part: bool) -> String {
             rest = late + &rest;
         }
     }
+    // Comment (decision): PM-407 (owner via the leader, 2026-12-24): an @L1_REFRESH after a spill wrote 29.7 KB, since split_footer_rules moves only standing rules and keeps three of them, while the notes, the given-back texts and the footer's other lines never move; the output is measured once more as it will be written, and the footer lines past the budget move whole, in order, to lead the next runs
+    if !force && shown.chars().count() > budget {
+        if let Some(at) = footer_start(&shown) {
+            let limit = budget.saturating_sub(360);
+            let mut keep = shown[..at].to_string();
+            let mut moved = String::new();
+            for ln in shown[at..].split_inclusive('\n') {
+                if moved.is_empty() && keep.chars().count() + ln.chars().count() <= limit {
+                    keep.push_str(ln);
+                } else {
+                    moved.push_str(ln);
+                }
+            }
+            if !moved.is_empty() {
+                keep.push_str(&format!("=== FOOTER CONTINUED: its last {} line(s) ({} characters) did not fit under the host's limit; they lead your next run's output (BRIEF, CONTINUED): read them before acting ===\n", moved.lines().count(), moved.chars().count()));
+                rest = format!("=== FOOTER, CONTINUED (the end of the footer above) ===\n{moved}") + &rest;
+                shown = keep;
+            }
+        }
+    }
     if rest != spool || more.is_some() || tell {
         if tell {
             data["told"] = json!(waits);
@@ -508,5 +528,43 @@ mod tests {
         assert_eq!(cut_at_line("ab\ncd\n", 9), "ab\ncd\n");
         assert!(footer.chars().count() > 28000);
         assert!(shown.chars().count() <= 6000 && shown.starts_with("=== THIS SESSION: s1") && shown.contains("=== RULES CONTINUED") && shown.contains("=== UNFINISHED WORK"), "{} chars: {}", shown.chars().count(), &shown[..shown.len().min(400)]);
+    }
+
+    // PM-407: a refresh after a spill had about 7,000 characters left, while its notes, the given-back texts and the three rule lines split_footer_rules always keeps came to far more, so the whole output passed the host's limit and reached the chat as a 2 KB preview
+    #[test]
+    fn a_footer_bigger_than_what_a_spill_left_moves_whole_lines_on_and_every_line_comes_once() {
+        let _g = crate::engine::suite_ports::SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+        let home = std::env::temp_dir().join(format!("tee_overflow_home_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&home);
+        crate::storage::make_dirs(&home).unwrap();
+        let old_home = std::env::var("LLM_HARNESS_HOME").ok();
+        #[allow(unused_unsafe)]
+        unsafe {
+            std::env::set_var("LLM_HARNESS_HOME", &home);
+            std::env::remove_var("CLAUDE_CODE_SESSION_ID");
+        }
+        let notes: Vec<String> = (0..8).map(|i| format!("=== NOTE N{i:03} (the user's): {}===", format!("n{i} ").repeat(400))).collect();
+        let kb: Vec<String> = (0..6).map(|i| format!("  KB k{i} (t): {}", format!("k{i} ").repeat(400))).collect();
+        let rules: Vec<String> = (0..20).map(|i| format!("[L1-R{i}] {}", format!("r{i} ").repeat(450))).collect();
+        let footer = format!("=== THIS SESSION: s1 | aim: x ===\n=== RUN TIME: 0.1s ===\n{}\n=== L1 CONTRACT (standing rules; apply, never echo) ===\n[L1-Restore] given back in full\n{}\n{}\n=== UNFINISHED WORK: none ===\n", notes.join("\n"), kb.join("\n"), rules.join("\n"));
+        let mut outs = vec![page_held(&footer, 7000, false, true)];
+        for n in 0..12 {
+            outs.push(page_held(&format!("=== THIS SESSION: s1 | aim: run {n} ===\n=== RUN TIME: 0.1s ===\n"), OUTPUT_BUDGET, false, true));
+        }
+        #[allow(unused_unsafe)]
+        unsafe {
+            match &old_home {
+                Some(h) => std::env::set_var("LLM_HARNESS_HOME", h),
+                None => std::env::remove_var("LLM_HARNESS_HOME"),
+            }
+        }
+        let _ = std::fs::remove_dir_all(&home);
+        assert!(footer.chars().count() > 40000);
+        assert!(outs[0].chars().count() <= 7000, "the run after a spill wrote {} characters past its 7000: {}", outs[0].chars().count(), &outs[0][..outs[0].len().min(300)]);
+        assert!(outs[1..].iter().all(|o| o.chars().count() <= OUTPUT_BUDGET), "a later run passed the budget");
+        let all = outs.concat();
+        for line in notes.iter().chain(kb.iter()).chain(rules.iter()) {
+            assert_eq!(all.matches(line.as_str()).count(), 1, "comes once, whole: {}", &line[..40]);
+        }
     }
 }
