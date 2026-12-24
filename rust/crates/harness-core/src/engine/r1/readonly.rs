@@ -1,4 +1,4 @@
-// /port-r1/rust/crates/harness-core/src/engine/r1/readonly.rs
+// /llm_harness/rust/crates/harness-core/src/engine/r1/readonly.rs
 //! harness.py L4089-4170 (Stage: Read-only directives): the project's files, @LIST_DIR and @XREF's text search.
 
 use super::consts::*;
@@ -79,7 +79,7 @@ pub fn run_list(arg: &str, recursive: bool) {
     let dp = safe_rel(&arg, true);
     let label = if recursive { "RECURSIVE" } else { "NON-RECURSIVE" };
     let Some(dp) = dp.filter(|d| Path::new(d).is_dir()) else {
-        print(&format!("\n=== DIR LISTING ({}): /{} (NOT FOUND) ===", label, arg.trim().trim_start_matches('/')));
+        print(&format!("\n=== DIR LISTING ({}): /{} ({}) ===", label, arg.trim().trim_start_matches('/'), crate::engine::r1::probe::not_found_label(arg.trim().trim_start_matches('/'))));
         return;
     };
     let shown_dp = if dp == "." { "" } else { dp.as_str() };
