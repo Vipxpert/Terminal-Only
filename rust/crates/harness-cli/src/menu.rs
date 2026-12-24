@@ -238,6 +238,7 @@ impl<'a, R: BufRead, W: Write, F: FnMut(&Path) -> Result<(), String>> Menu<'a, R
                 m.add_project();
             },
             "update" => Self::update,
+            "upgrade-deps" => Self::upgrade_deps,
             "hooks" => Self::hooks,
             "tools" => Self::tools,
             "export" => Self::export,
@@ -729,6 +730,28 @@ impl<'a, R: BufRead, W: Write, F: FnMut(&Path) -> Result<(), String>> Menu<'a, R
         }
     }
 
+    fn upgrade_deps(&mut self) {
+        self.page("Upgrade dependencies");
+        let cur = engine::r1::graph::find_cbm().and_then(|exe| {
+            Command::new(&exe)
+                .arg("--version")
+                .output()
+                .ok()
+                .map(|o| format!("{} ({})", String::from_utf8_lossy(&o.stdout).trim(), exe))
+        });
+        match &cur {
+            Some(v) => self.ui.say(&format!("  Codebase Memory (CBM): {v}")),
+            None => self.ui.say("  Codebase Memory (CBM): not installed"),
+        }
+        if !self.ui.confirm("Check GitHub and upgrade Codebase Memory (CBM) to the latest release?") {
+            return;
+        }
+        match upgrade_cbm_latest(&self.ws) {
+            Ok(lines) => lines.iter().for_each(|l| self.ui.say(&format!("  {l}"))),
+            Err(e) => self.ui.say(&format!("  Not done: {e}")),
+        }
+    }
+
     fn hooks(&mut self) {
         self.page("Connect AI apps");
         if !self.ui.confirm("Install the hooks for Claude Code and Antigravity on this computer?") {
@@ -785,6 +808,74 @@ impl<'a, R: BufRead, W: Write, F: FnMut(&Path) -> Result<(), String>> Menu<'a, R
             self.ui.say(&format!("  Not done: {e}"));
         }
     }
+}
+
+/// Upgrade Codebase Memory (CBM) to the latest GitHub release without pinning a version.
+fn upgrade_cbm_latest(ws: &std::path::Path) -> Result<Vec<String>, String> {
+    #[cfg(windows)]
+    {
+        let mut script_cands = vec![ws.join("install_cbm.ps1")];
+        if let Ok(home) = std::env::var("USERPROFILE") {
+            let sd = std::path::PathBuf::from(&home).join(".llm_harness").join("source_dir.txt");
+            if let Ok(raw) = std::fs::read_to_string(&sd) {
+                let p = std::path::PathBuf::from(raw.trim()).join("install_cbm.ps1");
+                if !script_cands.contains(&p) {
+                    script_cands.push(p);
+                }
+            }
+        }
+        if let Some(ps1) = script_cands.into_iter().find(|p| p.is_file()) {
+            let tmp = std::env::temp_dir().join(format!("to-cbm-upgrade-{}", std::process::id()));
+            let _ = std::fs::create_dir_all(&tmp);
+            let st = Command::new("powershell")
+                .args(["-NoProfile", "-ExecutionPolicy", "Bypass", "-File"])
+                .arg(&ps1)
+                .arg(&tmp)
+                .status()
+                .map_err(|e| format!("could not run {}: {e}", ps1.display()))?;
+            let log = std::fs::read_to_string(tmp.join("cbm.log")).unwrap_or_default();
+            let _ = std::fs::remove_dir_all(&tmp);
+            let lines: Vec<String> = log.lines().map(|l| l.trim().to_string()).filter(|l| !l.is_empty()).collect();
+            if !st.success() && lines.is_empty() {
+                return Err(format!("install_cbm.ps1 exited with {st}"));
+            }
+            return Ok(if lines.is_empty() { vec!["CBM check finished.".into()] } else { lines });
+        }
+        let out = Command::new("powershell")
+            .args([
+                "-NoProfile",
+                "-ExecutionPolicy",
+                "Bypass",
+                "-Command",
+                "$p=Join-Path $env:TEMP 'cbm-install.ps1'; Invoke-WebRequest -Uri 'https://raw.githubusercontent.com/DeusData/codebase-memory-mcp/main/install.ps1' -OutFile $p -TimeoutSec 60; & $p --skip-config",
+            ])
+            .output()
+            .map_err(|e| format!("PowerShell CBM upgrade failed: {e}"))?;
+        let text = format!("{}\n{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+        let lines: Vec<String> = text.lines().map(|l| l.trim().to_string()).filter(|l| !l.is_empty()).collect();
+        if !out.status.success() {
+            return Err(lines.last().cloned().unwrap_or_else(|| format!("CBM installer exited with {}", out.status)));
+        }
+        Ok(if lines.is_empty() { vec!["CBM upgraded to latest release.".into()] } else { lines })
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = ws;
+        let out = Command::new("sh")
+            .args(["-c", "curl -fsSL --connect-timeout 5 --max-time 60 https://raw.githubusercontent.com/DeusData/codebase-memory-mcp/main/install.sh | sh -s -- --skip-config"])
+            .output()
+            .map_err(|e| format!("CBM upgrade failed: {e}"))?;
+        let text = format!("{}\n{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+        let lines: Vec<String> = text.lines().map(|l| l.trim().to_string()).filter(|l| !l.is_empty()).collect();
+        if !out.status.success() {
+            return Err(lines.last().cloned().unwrap_or_else(|| format!("CBM installer exited with {}", out.status)));
+        }
+        Ok(if lines.is_empty() { vec!["CBM upgraded to latest release.".into()] } else { lines })
+    }
+}
+
+#[allow(dead_code)]
+fn _menu_close_anchor() {
 }
 
 #[cfg(test)]
