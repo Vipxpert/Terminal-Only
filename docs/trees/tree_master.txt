@@ -719,6 +719,7 @@
                             ├── allow_parked_branch_cli() (L100-L115)
                             ├── parked_branch_files() (L119-L156)
                             ├── parked_file_owners() (L159-L167)
+                            ├── main_drift_file_owners() (L173-L229)
                             ├── _foot_parked() (L170-L194)
                             ├── _foot_solo_others() (L197-L217)
                             ├── _foot_work_mode_unset() (L219-L221)
@@ -745,7 +746,8 @@
                                 └── the_hang_note_names_the_step_that_is_running() (L476-L492)
                             └── tests() (L496-L586)
                                 ├── iso_time_and_capped_runs() (L501-L522)
-                                └── parked_overlap_blocks_shared_file_and_respects_allow() (L525-L585)
+                                ├── parked_overlap_blocks_shared_file_and_respects_allow() (L525-L585)
+                                └── main_drift_blocks_modified_main_files_and_handles_edge_cases() (L654-L732)
                         └── mod.rs
                             ├── stubs() (L9-L9)
                             ├── pyos() (L10-L10)

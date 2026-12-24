@@ -166,6 +166,68 @@ pub fn parked_file_owners() -> std::collections::BTreeMap<String, (String, u64)>
     map
 }
 
+/// For sessions on a non-main branch, map files modified by newer commits on `main`/`origin/main`
+/// (or `master`/`origin/master`) -> `(base_ref, ahead_count)` so edits that would conflict on merge
+/// are caught early. Skips during active merge/rebase/cherry-pick, on `main`/`master`/detached HEAD,
+/// ignores `.llm_harness/` and `.terminal-only/` memory files, and respects `--allow-parked <ref>`.
+pub fn main_drift_file_owners() -> std::collections::BTreeMap<String, (String, u64)> {
+    let mut map = std::collections::BTreeMap::new();
+    if gv(&MODE) != "git" || footer_lean() {
+        return map;
+    }
+    let git_dir = gv(&GIT_DIR);
+    // Comment (invariant): never block edits while resolving an in-progress merge, rebase, or cherry-pick
+    if run_git(&["rev-parse", "-q", "--verify", "MERGE_HEAD"]).0 == 0
+        || run_git(&["rev-parse", "-q", "--verify", "CHERRY_PICK_HEAD"]).0 == 0
+        || ["rebase-merge", "rebase-apply"]
+            .iter()
+            .any(|d| std::path::Path::new(&git_dir).join(d).is_dir())
+    {
+        return map;
+    }
+    let cur = run_git(&["rev-parse", "--abbrev-ref", "HEAD"]).1.trim().to_string();
+    if cur.is_empty() || cur == "HEAD" || cur == "main" || cur == "master" {
+        return map;
+    }
+    let allowed = parked_allowed();
+    let has_ref = |r: &str| run_git(&["rev-parse", "-q", "--verify", r]).0 == 0;
+    let candidates: Vec<&str> = if has_ref("main") || has_ref("origin/main") {
+        vec!["main", "origin/main"]
+    } else if has_ref("master") || has_ref("origin/master") {
+        vec!["master", "origin/master"]
+    } else {
+        Vec::new()
+    };
+    for base_ref in candidates {
+        if !has_ref(base_ref) || allowed.contains(base_ref) {
+            continue;
+        }
+        let cnt = run_git(&["rev-list", "--count", &format!("HEAD..{base_ref}")])
+            .1
+            .trim()
+            .parse::<u64>()
+            .unwrap_or(0);
+        if cnt == 0 {
+            continue;
+        }
+        if run_git(&["merge-base", "HEAD", base_ref]).0 != 0 {
+            continue;
+        }
+        // Comment (invariant): three-dot diff `HEAD...<base_ref>` lists ONLY files changed on `<base_ref>` since the merge-base, never files changed only on the current branch
+        let diff_out = run_git(&["diff", "--name-only", &format!("HEAD...{base_ref}")]).1;
+        for raw in py_splitlines(&diff_out) {
+            let f = raw.trim().trim_start_matches('/').replace('\\', "/");
+            if !f.is_empty()
+                && !f.starts_with(".llm_harness/")
+                && !f.starts_with(".terminal-only/")
+            {
+                map.entry(f).or_insert_with(|| (base_ref.to_string(), cnt));
+            }
+        }
+    }
+    map
+}
+
 // Comment (decision): the owner works on two machines and wanted unfinished work parked on a branch to be noticed on the other one instead of forgotten (2026-12-07); git does not record which machine pushed, so a remote branch with commits no local branch holds stands in for "pushed from elsewhere", and what to do with it stays the user's call
 pub fn _foot_parked(_why: &str) -> FootText {
     let rows = foot_memo("parked", parked_rows);
@@ -583,6 +645,87 @@ mod tests {
 
         std::env::set_current_dir(&old_cwd).unwrap();
         gset(&MODE, &old_mode);
+        gset(&HARNESS_DIR, &old_hdir);
+        gset(&SHARED_DIR, &old_sdir);
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn main_drift_blocks_modified_main_files_and_handles_edge_cases() {
+        let _g = crate::engine::suite_ports::SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let base = std::env::temp_dir().join(format!("main_drift_{nanos}"));
+        std::fs::create_dir_all(&base).unwrap();
+
+        let git = |args: &[&str]| {
+            let o = Command::new("git").args(args).current_dir(&base).output().unwrap();
+            assert!(o.status.success(), "git {:?} failed: {}", args, String::from_utf8_lossy(&o.stderr));
+        };
+
+        git(&["init", "-b", "main"]);
+        git(&["config", "user.email", "t@example.com"]);
+        git(&["config", "user.name", "Test"]);
+        std::fs::create_dir_all(base.join("src")).unwrap();
+        std::fs::write(base.join("src/a.rs"), "fn a() {}\n").unwrap();
+        std::fs::write(base.join("src/b.rs"), "fn b() {}\n").unwrap();
+        git(&["add", "."]);
+        git(&["commit", "-m", "init"]);
+
+        // Branch feat/x modifies src/b.rs only
+        git(&["checkout", "-b", "feat/x"]);
+        std::fs::write(base.join("src/b.rs"), "fn b() { /* feat */ }\n").unwrap();
+        git(&["add", "src/b.rs"]);
+        git(&["commit", "-m", "feat change"]);
+
+        // Meanwhile main advances with changes to src/a.rs and .terminal-only/notes.md
+        git(&["checkout", "main"]);
+        std::fs::write(base.join("src/a.rs"), "fn a() { /* main */ }\n").unwrap();
+        std::fs::create_dir_all(base.join(".terminal-only")).unwrap();
+        std::fs::write(base.join(".terminal-only/notes.md"), "n\n").unwrap();
+        git(&["add", "."]);
+        git(&["commit", "-m", "main change"]);
+
+        let old_cwd = std::env::current_dir().unwrap();
+        let old_mode = gv(&MODE);
+        let old_gdir = gv(&GIT_DIR);
+        let old_hdir = gv(&HARNESS_DIR);
+        let old_sdir = gv(&SHARED_DIR);
+        std::env::set_current_dir(&base).unwrap();
+        gset(&MODE, "git");
+        gset(&GIT_DIR, &base.join(".git").to_string_lossy());
+        let hdir = base.join(".git").join("llm_harness").to_string_lossy().into_owned();
+        gset(&HARNESS_DIR, &hdir);
+        gset(&SHARED_DIR, &hdir);
+
+        // Edge case 1: on main itself -> empty
+        assert!(main_drift_file_owners().is_empty());
+
+        // On feat/x: src/a.rs is flagged, src/b.rs (branch-only) and .terminal-only/notes.md are NOT
+        git(&["checkout", "feat/x"]);
+        let owners = main_drift_file_owners();
+        assert_eq!(owners.get("src/a.rs"), Some(&("main".to_string(), 1)));
+        assert!(!owners.contains_key("src/b.rs"), "branch-only file must stay editable");
+        assert!(!owners.contains_key(".terminal-only/notes.md"), "project memory must be ignored");
+
+        // Edge case 2: during an active merge (MERGE_HEAD present) -> empty so conflict resolution works
+        let head_sha = String::from_utf8_lossy(
+            &Command::new("git").args(["rev-parse", "main"]).current_dir(&base).output().unwrap().stdout
+        ).trim().to_string();
+        let merge_head = base.join(".git").join("MERGE_HEAD");
+        std::fs::write(&merge_head, format!("{head_sha}\n")).unwrap();
+        assert!(main_drift_file_owners().is_empty(), "must not block during conflict resolution");
+        let _ = std::fs::remove_file(&merge_head);
+
+        // Edge case 3: explicit --allow-parked main override clears the block
+        save_parked_allow("main").unwrap();
+        assert!(main_drift_file_owners().is_empty());
+
+        std::env::set_current_dir(&old_cwd).unwrap();
+        gset(&MODE, &old_mode);
+        gset(&GIT_DIR, &old_gdir);
         gset(&HARNESS_DIR, &old_hdir);
         gset(&SHARED_DIR, &old_sdir);
         let _ = std::fs::remove_dir_all(&base);

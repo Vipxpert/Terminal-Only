@@ -174,6 +174,8 @@ pub fn guard_ops(p: &mut Value) -> Result<(), String> {
     let incoming = incoming_files();
     // Comment (decision): parked remote branches (unmerged work from another machine) carry the same conflict risk; refuse overlapping file edits unless the user explicitly overrides with --allow-parked <branch>
     let parked_owners = crate::engine::r1::footer_more::parked_file_owners();
+    // Comment (decision): on non-main branches, block edits to files that already have newer commits on main/origin/main (skipping shared merge-driver files and active merges) unless overridden with --allow-parked <ref>
+    let main_drift = crate::engine::r1::footer_more::main_drift_file_owners();
     for i in 0..n {
         let op = p["ops"][i].clone();
         if truthy(vget(&op, "blocked")) {
@@ -194,6 +196,12 @@ pub fn guard_ops(p: &mut Value) -> Result<(), String> {
             if !hit.is_empty() && !shared_edit_ok(&hit) {
                 if let Some((branch, cnt)) = parked_owners.get(&hit) {
                     p["ops"][i]["blocked"] = json!(format!("parked branch {branch} ({cnt} commit(s) not on local branches) also modifies /{hit}: pick up or merge {branch} first, or override with '--allow-parked {branch}' (auto-shell: '@DESK --allow-parked {branch}')"));
+                    break;
+                }
+            }
+            if !hit.is_empty() && !is_shared_file(&hit) {
+                if let Some((base_ref, cnt)) = main_drift.get(&hit) {
+                    p["ops"][i]["blocked"] = json!(format!("{base_ref} has {cnt} newer commit(s) touching /{hit} not on this branch: merge or rebase {base_ref} first, or override with '--allow-parked {base_ref}' (auto-shell: '@DESK --allow-parked {base_ref}')"));
                     break;
                 }
             }
