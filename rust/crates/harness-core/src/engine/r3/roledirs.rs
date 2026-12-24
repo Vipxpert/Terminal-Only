@@ -281,6 +281,14 @@ pub fn session_name_directive(p: &Value) -> Result<(), String> {
     }
     name_session(p);
     let item = desk_cmd_item(&me, &ws, &json!(["--session-name", me, "yes"]), &args);
+    // Comment (decision): PM-345: one action is confirmed once, so an n pressed after the wait below must count too; the item is kept on the question and read again on the session's next run (rename_when_due)
+    if let Ok(_lock) = state_lock("session_name_directive") {
+        let mut reg = load_json(Path::new(&sessions_path()), json!({}));
+        if reg.get(&me).is_some_and(|r| r.get("rename").is_some()) {
+            reg[&me]["rename"]["desk_item"] = item.clone();
+            let _ = save_json(Path::new(&sessions_path()), &reg);
+        }
+    }
     println!("  [DESK] renaming {me} to {to} ({why}) went to the tab 'chat {me}': the owner's y renames it, n keeps the name");
     let wait = std::env::var("LLM_HARNESS_DESK_WAIT").ok().and_then(|v| v.parse::<f64>().ok()).unwrap_or(900.0);
     // Comment (decision): a desk item runs one command and its n only cancels, so the n is recorded here; an n given after this wait leaves the question open, and the footer's NAME CHECK line keeps asking
@@ -319,6 +327,19 @@ pub fn session_name_cli() -> Result<(), String> {
 /// A rename the owner approved while the session was busy, taken on its first run with no unmerged work.
 pub fn rename_when_due(me: &str) {
     let reg = load_json(Path::new(&sessions_path()), json!({}));
+    let ask = vget(vget(&reg, me), "rename");
+    let item = vget(ask, "desk_item");
+    if item.is_object() && !truthy(vget(ask, "approved")) {
+        let r = load_json(Path::new(&desk_result_path(item)), Value::Null);
+        // Comment (decision): only the owner's n counts as an answer; an item taken back or left to expire leaves the question open
+        if vget(&r, "state").as_str() == Some("cancelled") {
+            match crate::engine::r2::names::apply_name_answer(me, false, rename_busy(me)) {
+                Ok(s) => println!("  {s}"),
+                Err(e) => println!("  [REFUSED] {e}"),
+            }
+            return;
+        }
+    }
     if crate::engine::r2::names::due_rename(vget(&reg, me), rename_busy(me)).is_some() {
         match crate::engine::r2::names::apply_name_answer(me, true, false) {
             Ok(s) => println!("  {s}"),
@@ -415,8 +436,10 @@ pub fn takeover_directive(p: &Value) -> Result<(), String> {
         return Ok(());
     };
     if yes(&ans) {
+        let src_rec = reg[&src].clone();
         merge_sessions(&src, &me)?;
         crate::engine::common::print(&format!("  [TAKEOVER] session {me} now holds what {src} held (your answer at the terminal)"));
+        carry_role(&src, &src_rec, &me)?;
     } else {
         crate::engine::common::print(&format!("  [TAKEOVER NOT DONE] you answered no; {src} keeps its work"));
     }
@@ -524,7 +547,37 @@ pub fn merge_session_cli() -> Result<(), String> {
         println!("usage: harness.py --workspace <project folder> --merge <from_session> <into_session>{}", if err.is_empty() { String::new() } else { format!(" | {err}") });
         return Ok(());
     }
-    merge_sessions(&src, &dst)
+    let src_rec = vget(&load_json(Path::new(&sessions_path()), json!({})), &src).clone();
+    merge_sessions(&src, &dst)?;
+    carry_role(&src, &src_rec, &dst)
+}
+
+/// PM-343 (7): a take-over gives a taker with no role the role the other session had, with its words; a taker with its own role keeps it and hears what the other one owed.
+fn carry_role(src: &str, src_rec: &Value, me: &str) -> Result<(), String> {
+    let job = vtext(vget(src_rec, "job"));
+    if job.is_empty() || job.split('+').all(|w| matches!(w.trim(), "worker" | "advisor")) {
+        return Ok(());
+    }
+    let defs = l1_duties(None);
+    let own_text = vtext(vget(src_rec, "job_text"));
+    let text = if own_text.is_empty() { duty_def(&job, &defs).map(|d| d.text.clone()).unwrap_or_default() } else { own_text.clone() };
+    let _lock = state_lock("carry_role")?;
+    let mut reg = load_json(Path::new(&sessions_path()), json!({}));
+    if reg.get(me).is_none() {
+        return Ok(());
+    }
+    let mine = vtext(vget(&reg[me], "job"));
+    if mine.is_empty() || mine.split('+').all(|w| matches!(w.trim(), "worker" | "advisor")) {
+        set_job_only(&mut reg[me], &job);
+        if let Some(o) = reg[me].as_object_mut() {
+            if own_text.is_empty() { o.remove("job_text"); } else { o.insert("job_text".into(), json!(own_text)); }
+        }
+        let _ = save_json(Path::new(&sessions_path()), &reg);
+        println!("  [ROLE] {me} takes {src}'s role {job}: {text} | it is YOUR ROLE in the rules print from now on");
+    } else if !mine.eq_ignore_ascii_case(&job) {
+        println!("  [ROLE KEPT] {me} keeps its role {mine}; {src} had the role {job}, which owed: {text} -> what of it is still open is yours to finish or to hand on");
+    }
+    Ok(())
 }
 
 #[cfg(test)]
