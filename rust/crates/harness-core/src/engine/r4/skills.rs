@@ -159,7 +159,20 @@ pub fn skill_project_key() -> String {
 /// ('approved', []), ('unapproved', []) or ('changed', [what changed since the owner approved it]) for a skill in this project (docs/plan-library.md decision 9).
 pub fn skill_state(r: &Value) -> (Value, Value) {
     let led = load_json(&skill_approvals_path(), json!({}));
-    let a = led.get(skill_project_key()).and_then(|p| p.get(py_str(&r["name"]).to_lowercase())).filter(|a| truthy(a)).cloned();
+    let (here, name) = (skill_project_key(), py_str(&r["name"]).to_lowercase());
+    let a = led.get(&here).and_then(|p| p.get(&name)).filter(|a| truthy(a)).cloned();
+    // Comment (decision): PM-410 R2 (owner via the leader, 2026-12-24): an approval counts for the project, so a worktree of it shares one given in another checkout, while the skill's text there is the approved one (the same hash) and it is read from the same place in that checkout
+    if !a.as_ref().is_some_and(|a| a.get("hash") == r.get("hash") && a.get("dir") == r.get("dir")) {
+        let rel = |dir: &Value, root: &str| normcase(&py_str(dir)).strip_prefix(root).map(|s| s.trim_start_matches(['/', '\\']).replace('\\', "/"));
+        let mine = rel(&r["dir"], &here);
+        for (root, _) in crate::engine::r3::messages::sibling_checkouts() {
+            let key = normcase(&os_path_realpath(&root));
+            let Some(b) = (key != here).then(|| led.get(&key).and_then(|p| p.get(&name))).flatten().filter(|b| truthy(b)) else { continue };
+            if b.get("hash") == r.get("hash") && (b.get("dir") == r.get("dir") || (mine.is_some() && rel(&b["dir"], &key) == mine)) {
+                return (json!("approved"), json!([]));
+            }
+        }
+    }
     let Some(a) = a else { return (json!("unapproved"), json!([])) };
     if a.get("hash") == r.get("hash") && a.get("dir") == r.get("dir") {
         return (json!("approved"), json!([]));
