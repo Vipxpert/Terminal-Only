@@ -9,6 +9,80 @@ What is really left, sorted 2026-12-23 (the lines below hold the details):
 
 What is known to be missing, deferred, unverified or worth doing, so that nothing lives only in a chat. The AI adds a line in the same script that leaves something undone; whoever finishes an item removes it in the commit that finishes it. The owner reorders, rewrites or deletes lines at will. Kinds: unverified (built but never proven where it matters), question (waiting on someone), gap (a known shortcoming), friction (the same manual step, workaround or reminder more than once), deferred (decided to do later), idea (speculative: no evidence yet).
 
+## The roles and refresh round (handover, 2026-12-24)
+
+Written by the leader (session cli-redesign) from its own handover summary after a compaction, not from a fresh read of the code: check a commit, a path or a line number before relying on it. Everything here is on the owner's main machine only, not pushed. The five workers are paused ('@BRAKE <worker> | resume').
+
+### Landing this round, in this order
+
+1. **The 7 failing checks.** r2/githolder.rs refuses a request before the check on held files has answered. At the last report this failed unfinished_work 2, team_proposal 2, footer_once 1, desk_friction 2. It was first put on rust-direct's 395e7c9, which is wrong. git-developer has the fix (PM-472, PM-509). Next: rename-qa applies those exact lines to the combined tree and reruns the four suites.
+2. **main has moved.** origin/main has 7 commits of session graph-intel (an Antigravity chat; tip d605e62, which extracts a layered-rules crate). They touch deskguard.rs, deskopen.rs, deskreview.rs and workflow_commands.txt, which this round changes too, and Cargo.toml, CHANGELOG.md and the tree. Next: merge main into the combined tree, never the other way round, and read each of the four files after it. Not tried yet.
+3. **The combined tree** is on rename-qa's branch (last known 65513b8). It holds 230340c, rust-direct's 2b517db, fd72188 and 4ac1e9d, the tests, and the desk channel tests of PM-342.
+4. **The leader's 8 uncommitted files** in the worktree llm_harness.cli-redesign: both specs, delegate.rs, deskguard.rs, deskopen.rs, deskreview.rs, suite_ports_desk.rs, workflow_commands.txt. They make each desk request read the recommendation whose key fits it (k, c, p, d for a review, y or n otherwise). They need the round's code, so they are committed at landing. Tested on 230340c: harness-core lib 479 passed, 0 failed; review_recommend 8 of 8, review_recommend_stale 3 of 3, merge_review 10 of 10, desk_arm 3 of 3.
+5. **Take out what does not exist yet:** @GIT_RELEASE_LINES is named in workflow_commands.txt:184, playbooks/release.txt:6 and r2/githolder.rs:414, and the directive is not built.
+6. **Papers:** CHANGELOG lines (asked from the four builders, PM-515 to PM-518), the State lines in docs/specs/layered-writing.md and docs/specs/team-and-roles.md, and '@TREE sync' for tree_channels.html and deskreview.rs.
+7. **One full run after the last change,** then one review, merge, push and install. The last full run of main (385 suites, 2330 passed, 0 failed) was before this round.
+8. **After the install, on the owner's machine:** a live @L1_REFRESH, @SAID on a real transcript, and the promise in the next part.
+
+### Promised to the owner
+
+- Once @SAID works live: reread the owner's original messages, compare them with the specs, and show every mismatch. Not started.
+- docs/specs/layered-writing.md: rule texts A and B are proposals and wait for the owner's review.
+
+### In the owner's words, and how the leader reads them
+
+The quotes are exact; a reading is the leader's and is marked. A later chat corrects a reading, never a quote.
+
+- "The purpose of a refresh is to give back the exact text that would get lost. Including the layered content (skill, note, knowledge,...) with the exact exited stage before, the persistent things. Not to show that something is unchanged. This makes me paranoid." Reading: a refresh prints the text itself, goal and notes included; "unchanged" lines do not count. Built in this round (refresh_restore 77 of 77), not seen live.
+- "Prominent role is still not picked up hence the rule is not given to you hence the responsibility isn't taken that's why you were passive." and "Role picking is not enforced yet." Reading, not confirmed: a role has to be picked before work goes on, and then acts without being told (ROLE DUE).
+- "Ok RULE that exit correctly on role received is the correct wording here. The responsibility description appears correctly on the role received." Reading: the duty text comes from a layered rule whose exit is the role being received.
+- "<area>-<role> is fine, the area and the role can be multiple attribute at the same time by + ... It has to go through my approval to apply the name. Y/N in manual chat too. What I'm afraid is the drift of not renaming this correctly to adapt with the workflow." Reading: renames are proposed when the work changes, and applied only on a y.
+- "the responsibility of git resolver must always begin somewhere in the first place until it has to be splitted." Reading, not confirmed: the leader holds it by default until it is handed out.
+- "Set rules. new user request queue in todo, must not disrupt current flow." Reading, not confirmed: queue the request with its exact words; act at once only on a stop, a correction, "now" or "first", danger, or a short question.
+- "How did you log this and as a result losing most designs and nuances I mentioned? There need a change in philosophy here." Reading: record the quote first and the interpretation beside it, as here.
+
+### Finished by workers, for the next round (do not merge early)
+
+- **page-ui-dev, after c783bcd:** d6034fc (shorter session list in the footer; land first), 1c99408, ff92c96, 6d92c66, 1f7e791, 5b694bf and later ones.
+- **git-developer, after b20ff86:** f36e692 (unfinished work listed once; land first), 79ded66 (claims), 3c1ad58 and 1e26e03 (a pull gets past memory commits), and later ones.
+- **msg-redirect, after 15b3c5b:** 69355df, b0500e2 (hookturn.rs) and later ones.
+
+### Queued for the next round, not built
+
+- **rust-direct:** ROLE DUE; the desk path that skips the role gate (role_gate 3); the install step: `if let Some(c) = crate::engine::r2::installsteps::install_step_more(other, rest) { return c; }` first in the `other =>` arm of install_step_cli in r4b/mainrun.rs; two lines in swarmext.rs for 8c005ca; adding and removing jobs; PM-339, 348, 252, 203, 397.
+- **git-developer:** commit trailers in payload.rs, @GIT_RELEASE_LINES, @GIT_HOLDER take.
+- **page-ui-dev:** within one checkout every desk request still queues, even reads and messages (deskchannel.rs); @SPLIT with @SCOPE in the same script; the footer of '@MORE S-n'; the "-0.0s" time; the graph fallback below.
+- **msg-redirect:** G5; .git/llm_harness in hooks.rs; Codex's PYTHON CHECK; Antigravity's --hook-turn.
+- **No owner yet:** the launchers off harness.py, steps 2 to 9; the second device slice; the rename to layered content with todo exits; then archiving harness.py and closing the workers.
+- **The graph indexer (CBM) crashes at times:** exit 0xC0000005 after 119 s and 88 s, once fine in 17.6 s. The cause is not proven. A failed index was retried each time, about 100 s a time. Wanted: remember the failure, fall back, keep the index log (r1/graph.rs).
+- **One flaky check:** a desk load failure in 1 of 5 runs of rename-qa; cause unknown.
+
+### Token use (the owner, 2026-12-24: the doubled 5-hour limit was gone in 30 minutes)
+
+No split per chat was measured; the order below is the leader's estimate.
+
+- friction: five workers ran at once on the account limit the leader uses too, and each step rereads that chat's whole history.
+- friction: nearly every worker report woke the leader, about 15 times in one window, often only to pass a message on. Wanted: a worker's progress is held back and only a blocker, a question or a finished round wakes the leader.
+- friction: the footer repeats about 7,000 to 8,000 characters (OTHER SESSIONS with every claimed path, UNFINISHED WORK) on nearly every run. d6034fc and f36e692 address it.
+- friction: a worker's full report is long; a summary with '@MORE PM-n' for the rest would do.
+- gap: nobody can see what a chat has used. Next: find out whether each host gives usage figures to a hook or a transcript, before designing a display.
+- open question for the owner: resume only git-developer and rename-qa until this round lands, instead of all five? It changes the "full pace" note (N057), so it is theirs to decide.
+
+### Found after the rewind on 2026-12-24
+
+- friction: a rewound conversation has a new host id, so trust given to the same session is lost and the owner has to give it again.
+- friction: a new chat's first runs print the full rules, over 40 KB, so Claude Code shows a 2 KB preview and the answer asked for is not in it. It took five runs to read one git status. The run's own results should come first, or the rules in parts.
+- friction: without trust, read-only git (log, worktree list, for-each-ref) is refused in @RUN, with no directive named that gives the same.
+- friction: the refusal's ready command still says `python "$HOME\.llm_harness\harness.py" --agent-allow`, though harness.py is frozen and about to be archived.
+- friction: '@DESK --recommend y' beside '@DESK --trust' was refused with "write '@DESK --recommend <k|c|p|d>'", so the owner sees a prompt with no recommendation. Check that the 8 files above cover a --trust request.
+- friction: a script that also sends a request to the desk holds its other results back until the wait ends, so a plain read came about 15 minutes late.
+- friction: a paused or stopped worker would have been resumed by the harness at the limit's reset (16:01) although the owner had asked to wrap up; the leader had to pause each one by hand. Wanted: one directive that pauses the whole team.
+
+### Built, never proven where it matters
+
+- The refresh after an install, on the owner's machine; @SAID on a real transcript; a real install waking the chat; the installed hooks on Windows.
+- The page in a real browser, and saving on the owner's network drive; Antigravity on that drive.
+
 ## Unverified
 
 - 2026-12-24: unverified (desk, from desk-sandbox): a request that waits unseen because no desk tab could open was tested with a stand-in only, not in a real Antigravity sandbox, nor a real tab picking it up. An SSHFS project may be seen under another path inside the sandbox, so the chat and the tab would use different desk folders; the chat's output names the folder to compare.
