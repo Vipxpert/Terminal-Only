@@ -1,4 +1,4 @@
-# /llm_harness.swarm-readme-intro-integrate/tests/repeat_less_test.py
+# /llm_harness/tests/repeat_less_test.py
 """Repeat-less test for llm_harness: footer lines explain themselves once per rules window and then print short, a full print (refresh, a new host chat) explains them again and restores the cases opened before, the case index stays in view on compact turns, @HELP TAG explains a tag, an exact knowledge id prints its entry, and knowledge files are checked for lines the library would drop."""
 import importlib.util, os, subprocess, sys, tempfile
 
@@ -50,7 +50,7 @@ def main():
     check("a changed scope is listed in full again", "a.py, b.py, c.py" in line(r3, "=== THIS SESSION:"), line(r3, "=== THIS SESSION:"))
     run(ws, "alpha", "@HELP CASE advisor")
     r5 = run(ws, "alpha", "@L1_REFRESH test of the restore | High", "@LIST_DIR /")
-    check("a refresh lists the scope in full, explains the session list and restores the cases opened before", "a.py, b.py, c.py" in line(r5, "=== THIS SESSION:") and "@SESSIONS lists" in r5 and "cases opened: advisor" in line(r5, "[L1-Restore]"), r5)
+    check("a refresh lists the scope in full, explains the session list and restores the cases opened before", "a.py, b.py, c.py" in line(r5, "=== THIS SESSION:") and "@SESSIONS lists" in r5 and "case/advisor" in r5, r5)
     r6 = run(ws, "alpha", "@L1_REFRESH second refresh | High", "@LIST_DIR /")
     check("a case not reopened drops off at the next full print", "advisor" not in line(r6, "[L1-Restore]"), line(r6, "[L1-Restore]"))
     r7 = run(ws, "alpha", "@HELP TAG checkpoint")
@@ -69,13 +69,18 @@ def main():
     check("writing a knowledge file reports its format problems", "[KB FORMAT] /knowledge/demo.txt" in k1 and "demo-bad" in line(k1, "  [KB FORMAT]") and "demo-good" not in line(k1, "  [KB FORMAT]"), k1)
     k2 = run(ws, "delta", "@HELP KB demo-good", LLM_HARNESS_KNOWLEDGE=lib)
     check("an exact knowledge id prints that entry", "[demo] demo-good" in k2 and "demo-bad" not in k2.split("=== KNOWLEDGE ===")[-1].split("===")[0], k2)
-    k3 = run(ws, "delta", "@L1_REFRESH test of the knowledge restore | High", "@LIST_DIR /")
-    check("a full print names the knowledge entries read since the last one", "knowledge read or added: demo-good" in line(k3, "[L1-Restore]"), line(k3, "[L1-Restore]"))
+    # Comment: the refresh reads the same library the entry was read from (lib), so it can give the entry's text back
+    k3 = run(ws, "delta", "@L1_REFRESH test of the knowledge restore | High", "@LIST_DIR /", LLM_HARNESS_KNOWLEDGE=lib)
+    # Comment (decision): cli-redesign (PM-422, the owner): a refresh gives back the exact text that would get lost, so an entry read comes back in full, not by its name; naming stays right only on an ordinary run, which must stay short
+    check("a full print gives back the knowledge entries read since the last one, in full", "KB demo-good (demo): tags: demo, high-confidence | symptom: s | trap: t | fix: f | observed: o | variables: v | verified: tested" in k3, [l[:240] for l in k3.split("\n") if "demo-good" in l or "Restore" in l])
+    k3b = run(ws, "delta", "@LIST_DIR /")
+    check("an ordinary run after it does not repeat the entry", "symptom: s | trap: t" not in k3b, k3b[-1500:])
     run(ws, "epsilon", "@LIST_DIR /")
     run(ws, "epsilon", "@SCOPE kb2 | knowledge/other.txt", "@NEW_FILE /knowledge/other.txt", ("# tech: other\n\n" + ENTRY % ("other-added", "other, high-confidence")).rstrip("\n"), "@END_NEW_FILE")
-    k4 = run(ws, "epsilon", "@L1_REFRESH test of the added-knowledge restore | High", "@LIST_DIR /")
-    k5 = run(ws, "epsilon", "@L1_REFRESH second refresh | High", "@LIST_DIR /")
-    check("an entry the session wrote comes back at the next full print, and drops off at the one after", "other-added" in line(k4, "[L1-Restore]") and "other-added" not in line(k5, "[L1-Restore]"), line(k4, "[L1-Restore]") + "\n" + line(k5, "[L1-Restore]"))
+    k4 = run(ws, "epsilon", "@L1_REFRESH test of the added-knowledge restore | High", "@LIST_DIR /", LLM_HARNESS_KNOWLEDGE=lib)
+    k5 = run(ws, "epsilon", "@L1_REFRESH second refresh | High", "@LIST_DIR /", LLM_HARNESS_KNOWLEDGE=lib)
+    check("an entry the session wrote comes back in full at the next full print", "KB other-added (other): tags: other, high-confidence | symptom: s" in k4, [l[:240] for l in k4.split("\n") if "other-added" in l or "Restore" in l])
+    check("and drops off at the one after", "KB other-added" not in k5, k5[-2500:])
     sys.exit(0 if all(RESULTS) else 1)
 
 
