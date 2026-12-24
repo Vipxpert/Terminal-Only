@@ -74,8 +74,7 @@ pub fn trusted_pull(t: &mut Value, mode: &str) -> bool {
     let own = run_git(&["log", "--format=%h", &format!("{base_sha}..HEAD")]).1.split_whitespace().count();
     // Comment (invariant): the review lists base_sha..checkpoint as the chat's work, so a trusted pull runs only while that range is empty and then moves base_sha to the new head; pulling onto the chat's own commits would mix the user's commits into what they review, so it waits for the user
     if own > 0 {
-        println!("  [PULL REFUSED] this checkpoint already holds {own} commit(s) of its own, so pulling now would mix the user's commits into what they review. Nothing changed: tell the user, who keeps the work in --trust review (p keeps and pushes it), then the chat pulls.");
-        return false;
+        return memory_pull(t, cp, &base, &base_sha, &up, own, behind);
     }
     if ahead > 0 {
         let (rc, out, _) = run_git(&["merge-tree", "--write-tree", "--name-only", "HEAD", &up]);
@@ -111,6 +110,57 @@ pub fn trusted_pull(t: &mut Value, mode: &str) -> bool {
     t["checkpoint"] = cp.clone();
     save_trust(&trust_key(), Some(t.clone()));
     println!("  [PULLED] {} {behind} commit(s) from {up} into the checkpoint {}{}; the review still lists only this chat's own commits", if ahead > 0 { "merged" } else { "fast-forwarded" }, vtext(vget(&cp, "branch")), if moved { format!(" and the user's {base}") } else { String::new() });
+    if !tokens_note.is_empty() {
+        println!("  -> tokens.json: the local token counts were set aside for the pull and {tokens_note} (still uncommitted)");
+    }
+    true
+}
+
+/// Whether the commits base..head exist, hold no merge, and change only the harness's own memory files (storage::in_memory_dir): nothing else, so no changelog, trees or backlog.
+pub fn memory_only(base: &str, head: &str) -> bool {
+    let range = format!("{base}..{head}");
+    // Comment (constraint): 'git log --name-only' lists no files for a merge commit, so a merge could bring in any file unseen; a range with one is never memory-only
+    if !run_git(&["rev-list", "--merges", &range]).1.trim().is_empty() {
+        return false;
+    }
+    let (rc, out, _) = run_git(&["log", "--format=", "--name-only", &range]);
+    let names: Vec<&str> = out.lines().map(str::trim).filter(|l| !l.is_empty()).collect();
+    rc == 0 && !names.is_empty() && names.iter().all(|n| crate::storage::in_memory_dir(n))
+}
+
+/// A trusted pull while the checkpoint holds `own` commits of its own: when they change only memory files, upstream is merged into the checkpoint and the user's branch moves only to the upstream commit itself, by fast-forward. -> True when pulled.
+// Comment (decision): PM-469 (cli-redesign, 2026-12-24): the harness's notes and tokens commits made every trusted pull wait for a review; nothing may move the user's branch onto a commit they have not reviewed, notes included, so the memory commits stay on the checkpoint and base_sha becomes the upstream commit: the review and unreviewed_for still count them, and the pulled commits (ancestors of base_sha) are not shown as the chat's work
+fn memory_pull(t: &mut Value, mut cp: Value, base: &str, base_sha: &str, up: &str, own: usize, behind: i64) -> bool {
+    if !memory_only(base_sha, "HEAD") {
+        println!("  [PULL REFUSED] this checkpoint already holds {own} commit(s) of its own, so pulling now would mix the user's commits into what they review. Nothing changed: tell the user, who keeps the work in --trust review (p keeps and pushes it), then the chat pulls.");
+        return false;
+    }
+    let up_sha = run_git(&["rev-parse", up]).1.trim().to_string();
+    let base_now = run_git(&["rev-parse", &format!("refs/heads/{base}")]).1.trim().to_string();
+    if base_now != base_sha || run_git(&["merge-base", "--is-ancestor", base_sha, &up_sha]).0 != 0 {
+        println!("  [PULL REFUSED] this checkpoint's {own} commit(s) of its own change only the harness's memory files, but {base} cannot fast-forward to {up}. Nothing changed: tell the user, who keeps the work in --trust review or merges at their terminal.");
+        return false;
+    }
+    let (rc, out, _) = run_git(&["merge-tree", "--write-tree", "--name-only", "HEAD", &up_sha]);
+    if rc != 0 {
+        let clash: Vec<&str> = if rc == 1 { out.lines().skip(1).take_while(|l| !l.trim().is_empty()).map(str::trim).collect() } else { vec![] };
+        println!("  [PULL REFUSED] this checkpoint's {own} commit(s) of its own change only the harness's memory files, but merging {up} into it would not be clean{}. Nothing changed: tell the user, who keeps the work in --trust review, then the chat pulls.", if clash.is_empty() { String::new() } else { format!(" (conflict in: {})", clash.join(", ")) });
+        return false;
+    }
+    let files: Vec<String> = run_git(&["diff", "--name-only", &format!("HEAD...{up_sha}")]).1.lines().map(String::from).collect();
+    let parked = park_tokens(&files);
+    let msg = format!("Merge {up} into the checkpoint past the harness's own memory commits");
+    let (rc, out, err) = run_git(&["merge", "--no-edit", "-m", &msg, &up_sha]);
+    let tokens_note = if truthy(&parked) { unpark_tokens(&parked, rc == 0) } else { String::new() };
+    if rc != 0 {
+        println!("  [PULL FAILED] {}. Nothing changed.", last_line(&err, &out, rc));
+        return false;
+    }
+    let moved = run_git(&["update-ref", &format!("refs/heads/{base}"), &up_sha, base_sha]).0 == 0;
+    cp["base_sha"] = json!(up_sha);
+    t["checkpoint"] = cp.clone();
+    save_trust(&trust_key(), Some(t.clone()));
+    println!("  [PULLED] merged {behind} commit(s) from {up} into the checkpoint {}{}; its {own} commit(s) of the harness's memory files stay on it and in the review", vtext(vget(&cp, "branch")), if moved { format!(", and fast-forwarded the user's {base} to {up}") } else { String::new() });
     if !tokens_note.is_empty() {
         println!("  -> tokens.json: the local token counts were set aside for the pull and {tokens_note} (still uncommitted)");
     }
@@ -278,5 +328,91 @@ mod tests {
         assert_eq!(last_line("", "", 3), "exit code 3");
         assert_eq!(last_line("e1\ne2", "o", 1), "e2");
         assert!(trust_for("").is_null());
+    }
+
+    /// trusted_pull on real repositories: a remote, the user's clone on a checkpoint branch with commits of its own, and an upstream commit pushed from another clone.
+    #[test]
+    fn a_pull_past_memory_only_commits() {
+        let _g = crate::engine::suite_ports::SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+        let root = std::env::temp_dir().join(format!("lh-mempull-{}", std::process::id()));
+        let prev_cwd = std::env::current_dir().unwrap();
+        let prev_home = std::env::var("LLM_HARNESS_HOME").ok();
+        let git = |d: &Path, a: &[&str]| -> String {
+            let o = Command::new("git").current_dir(d).args(a).output().unwrap();
+            assert!(o.status.success(), "git {a:?}: {}", String::from_utf8_lossy(&o.stderr));
+            String::from_utf8_lossy(&o.stdout).trim().to_string()
+        };
+        let write = |d: &Path, f: &str, s: &str| {
+            let p = d.join(f);
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::write(p, s).unwrap();
+        };
+        const NOTE: &str = ".terminal-only/test-notes.md";
+        assert!(crate::storage::in_memory_dir(NOTE));
+        // -> (pulled, the review's subjects base_sha..checkpoint, whether base_sha is now the upstream commit, where the user's main is: "up", "base" or a sha)
+        let run = |case: &str, own: &[(&str, &str)], local_main: bool, upstream: (&str, &str)| -> (bool, String, bool, String) {
+            let r = root.join(case);
+            let _ = std::fs::remove_dir_all(&r);
+            std::fs::create_dir_all(&r).unwrap();
+            let (bare, ws, other, home) = (r.join("remote.git"), r.join("ws"), r.join("other"), r.join("home"));
+            std::fs::create_dir_all(&home).unwrap();
+            git(&r, &["init", "-q", "--bare", "-b", "main", &bare.to_string_lossy()]);
+            git(&r, &["clone", "-q", &bare.to_string_lossy(), &ws.to_string_lossy()]);
+            git(&r, &["clone", "-q", &bare.to_string_lossy(), &other.to_string_lossy()]);
+            for d in [&ws, &other] {
+                git(d, &["config", "user.email", "t@example.com"]);
+                git(d, &["config", "user.name", "T"]);
+            }
+            let _ = Command::new("git").current_dir(&ws).args(["checkout", "-q", "-b", "main"]).output();
+            write(&ws, "a.txt", "one\n");
+            write(&ws, NOTE, "n0\n");
+            git(&ws, &["add", "-A"]);
+            git(&ws, &["commit", "-q", "-m", "base"]);
+            git(&ws, &["push", "-q", "-u", "origin", "main"]);
+            if local_main {
+                write(&ws, "local.txt", "l\n");
+                git(&ws, &["add", "-A"]);
+                git(&ws, &["commit", "-q", "-m", "the user's own unpushed commit"]);
+            }
+            let base_sha = git(&ws, &["rev-parse", "HEAD"]);
+            git(&ws, &["checkout", "-q", "-b", "trust/s1"]);
+            for (f, s) in own {
+                write(&ws, f, s);
+                git(&ws, &["add", "-A"]);
+                git(&ws, &["commit", "-q", "-m", &format!("own: {f}")]);
+            }
+            git(&other, &["pull", "-q", "origin", "main"]);
+            write(&other, upstream.0, upstream.1);
+            git(&other, &["add", "-A"]);
+            git(&other, &["commit", "-q", "-m", "upstream: the user's web edit"]);
+            git(&other, &["push", "-q", "origin", "main"]);
+            let up_sha = git(&other, &["rev-parse", "HEAD"]);
+            std::env::set_var("LLM_HARNESS_HOME", &home);
+            crate::engine::r4::workspace::enter_workspace(Some(&ws.to_string_lossy()));
+            std::env::set_current_dir(&ws).unwrap();
+            let mut t = json!({"checkpoint": {"branch": "trust/s1", "base_branch": "main", "base_sha": base_sha}});
+            let ok = trusted_pull(&mut t, "");
+            let start = vtext(vget(vget(&t, "checkpoint"), "base_sha"));
+            let review = git(&ws, &["log", "--format=%s", &format!("{start}..trust/s1")]);
+            let main = git(&ws, &["rev-parse", "main"]);
+            let _ = std::env::set_current_dir(&prev_cwd);
+            let at = if main == up_sha { "up".to_string() } else if main == base_sha { "base".to_string() } else { main };
+            (ok, review, start == up_sha, at)
+        };
+
+        let memory = run("memory", &[(NOTE, "n1\n")], false, ("b.txt", "web\n"));
+        let code = run("code", &[(NOTE, "n1\n"), ("c.txt", "code\n")], false, ("b.txt", "web\n"));
+        let diverged = run("diverged", &[(NOTE, "n1\n")], true, ("b.txt", "web\n"));
+        let clash = run("clash", &[(NOTE, "n1\n")], false, (NOTE, "web note\n"));
+        match prev_home {
+            Some(h) => std::env::set_var("LLM_HARNESS_HOME", h),
+            None => std::env::remove_var("LLM_HARNESS_HOME"),
+        }
+        let _ = std::fs::remove_dir_all(&root);
+        assert!(memory.0 && memory.2 && memory.3 == "up", "memory-only: pulled, main fast-forwarded to the upstream commit only, the review starts there: {memory:?}");
+        assert!(memory.1.contains("own: .terminal-only/test-notes.md") && !memory.1.contains("upstream:"), "the memory commit stays in the review and the pulled commit is not shown as the chat's: {memory:?}");
+        assert!(!code.0 && code.3 == "base" && code.1.contains("own: c.txt") && code.1.contains("own: .terminal-only"), "any other file: today's refusal, nothing moved: {code:?}");
+        assert!(!diverged.0 && diverged.3 == "base", "a base that cannot fast-forward: refused: {diverged:?}");
+        assert!(!clash.0 && clash.3 == "base" && clash.1.contains("own: .terminal-only"), "a merge that is not clean: refused: {clash:?}");
     }
 }
