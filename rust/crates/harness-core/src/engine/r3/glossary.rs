@@ -223,7 +223,8 @@ pub static LINES_UNREAD: std::sync::atomic::AtomicBool = std::sync::atomic::Atom
 pub fn line_due(rid: &str, text: &str) -> bool {
     let mark = crate::engine::r4::host::prompt_mark();
     let key = format!("LINE {rid}#{}", &sha256_hex(format!("{mark}|{text}").as_bytes())[..12]);
-    let due = gloss_due(&key);
+    // Comment (decision): PM-356 (owner, 2026-12-24): a refresh gives back the exact text, never 'in full earlier', so on @L1_REFRESH and after a host compaction every line is due
+    let due = gloss_due(&key) || crate::engine::r4::footer_body::refresh_now();
     if due {
         LINE_TEXTS.lock().unwrap().push((key, text.to_string()));
     }
@@ -362,6 +363,21 @@ pub fn working_set_add(kind: &str, names: &[String]) -> Result<(), String> {
     Ok(())
 }
 
+#[cfg(test)]
+mod refresh_tests {
+    use super::*;
+
+    #[test]
+    fn on_a_refresh_every_line_is_due_again() {
+        let _g = crate::engine::suite_ports::SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+        *L1_REFRESH.lock().unwrap() = true;
+        let (a, b) = (line_due("pm356-test", "the same text"), line_due("pm356-test", "the same text"));
+        *L1_REFRESH.lock().unwrap() = false;
+        crate::engine::r4::footer_body::REFRESHING.store(false, std::sync::atomic::Ordering::Relaxed);
+        assert!(a && b, "a refresh never says 'in full earlier'");
+    }
+}
+
 /// After a full rules print: the footer tags and the cases and knowledge entries used since the last full print, which a summary may have dropped; the working set then starts over.
 pub fn restore_line(_anchor: &str) -> Result<(), String> {
     let cs = cur_session();
@@ -397,6 +413,7 @@ pub fn restore_line(_anchor: &str) -> Result<(), String> {
     if !kb.is_empty() {
         parts.push(format!("knowledge read or added: {} (@KB <id>)", kb[..kb.len().min(12)].join(", ")));
     }
+    let held_all = held.clone();
     let earlier: Vec<String> = held.into_iter().filter(|i| !kb.contains(i)).collect();
     if !earlier.is_empty() {
         // Comment (decision): the owner (2026-12-08) wants knowledge back by relevance: an entry held from an earlier window returns only when a file of its technology was read or changed since the last full print; the rest is a count, and kb_touch names them again once a file of theirs is touched
@@ -412,7 +429,23 @@ pub fn restore_line(_anchor: &str) -> Result<(), String> {
             parts.push(format!("{rest} more entr{} held from earlier, for technologies no file touched since the last full print (named again when one is)", if rest == 1 { "y" } else { "ies" }));
         }
     }
-    if !parts.is_empty() {
+    // Comment (decision): PM-356 (owner, 2026-12-24): 'the purpose of a refresh is to give back the exact text that would get lost', so a refresh prints the layers reached and the knowledge entries in full instead of naming them
+    if crate::engine::r4::footer_body::refresh_now() {
+        let layers = crate::engine::r4::layer_print::reached_layers_text();
+        let lib = kb_library();
+        let mut ids: Vec<String> = kb.clone();
+        ids.extend(held_all.into_iter().filter(|i| !kb.contains(i)));
+        let entries: Vec<String> = ids.iter().filter_map(|id| lib.iter().find(|e| e["id"] == id.as_str())).map(|e| {
+            let fields: Vec<String> = e.as_object().map(|o| o.iter().filter(|(k, v)| !["tech", "id", "file", "detect", "cls"].contains(&k.as_str()) && v.is_string() && !vtext(v).is_empty()).map(|(k, v)| format!("{k}: {}", vtext(v))).collect()).unwrap_or_default();
+            format!("  KB {} ({}): {}", vtext(&e["id"]), vtext(&e["tech"]), fields.join(" | "))
+        }).collect();
+        if !parts.is_empty() || !layers.is_empty() || !entries.is_empty() {
+            println!("[L1-Restore] given back in full, since this is a refresh: the layered rules, cases and notes at the layer this session reached, and the knowledge it used{}", if tags.is_empty() { String::new() } else { format!(" | tags: {}", tags.iter().map(|k| format!("{k} = {}", vtext(&GLOSSARY[k]))).collect::<Vec<_>>().join("; ")) });
+            for l in layers.iter().chain(entries.iter()) {
+                println!("{l}");
+            }
+        }
+    } else if !parts.is_empty() {
         println!("[L1-Restore] what this session used before this full print, which a summary may have dropped: {} | reread only what the current work still needs; this list starts over now, so what is not reread drops off", parts.join(" | "));
     }
     Ok(())
@@ -478,25 +511,55 @@ pub fn compacted_cli() -> Result<(), String> {
             (all.clone(), String::new())
         };
         let r = if r.is_empty() { "host compaction hook (--compacted) | High".to_string() } else { r };
-        for nm in &n {
-            if let Some(rec) = reg.get_mut(nm).filter(|x| x.is_object()) {
-                let o = rec.as_object_mut().unwrap();
-                o.remove("l1_anchor");
-                o.remove("l1_token");
-                o.remove("turn_seen");
-                o.insert("l1_compact_turns".into(), json!(0));
-                o.insert("compacted_reason".into(), json!(r));
-                o.insert("compacted_at".into(), json!(now()));
-            }
-        }
+        mark_compacted(&mut reg, &n, &r);
         if !n.is_empty() {
             let _ = save_json(Path::new(&sessions_path()), &reg);
         }
         names = n;
         reason = r;
     }
-    println!("COMPACTED: marked {} ({reason}); next run will restore full L1 and report the reason.", if names.is_empty() { "no matching session".to_string() } else { names.join(", ") });
+    // Comment (decision): PM-356 cause (2): the hook runs in the main folder while the chat's session lives in a worktree's registry, so it marked nothing and still said the next run would restore the rules; the other checkouts are searched for the host id too
+    let mut elsewhere: Vec<String> = vec![];
+    if let Some(h) = &host {
+        for (folder, state) in crate::engine::r3::messages::sibling_checkouts() {
+            let path = Path::new(&state).join("sessions.json");
+            let mut sreg = load_json(&path, json!({}));
+            let hit: Vec<String> = sreg.as_object().map(|o| o.iter().filter(|(_, r)| r.is_object() && r["host_session_id"] == h.as_str()).map(|(k, _)| k.clone()).collect()).unwrap_or_default();
+            if hit.is_empty() {
+                continue;
+            }
+            mark_compacted(&mut sreg, &hit, &reason);
+            if save_json(&path, &sreg).is_ok() {
+                elsewhere.push(format!("{} in {folder}", hit.join(", ")));
+            }
+        }
+    }
+    if names.is_empty() && elsewhere.is_empty() {
+        let none = match &host { Some(h) => format!("no session in this project's checkouts runs in host session {h}"), None => "no session matched".to_string() };
+        println!("COMPACTED: nothing was marked: {none} ({reason}); no run restores the rules by itself, so the chat sends '@L1_REFRESH <how it noticed> | High' in its next script.");
+    } else {
+        let mut all = vec![];
+        if !names.is_empty() {
+            all.push(names.join(", "));
+        }
+        all.extend(elsewhere);
+        println!("COMPACTED: marked {} ({reason}); the next run of each restores full L1 and reports the reason.", all.join("; "));
+    }
     Ok(())
+}
+
+/// Marks sessions of a registry as compacted: their anchors go, so their next run prints the rules in full and says why.
+fn mark_compacted(reg: &mut Value, names: &[String], reason: &str) {
+    for nm in names {
+        if let Some(o) = reg.get_mut(nm).and_then(Value::as_object_mut) {
+            o.remove("l1_anchor");
+            o.remove("l1_token");
+            o.remove("turn_seen");
+            o.insert("l1_compact_turns".into(), json!(0));
+            o.insert("compacted_reason".into(), json!(reason));
+            o.insert("compacted_at".into(), json!(now()));
+        }
+    }
 }
 
 #[cfg(test)]
