@@ -48,6 +48,13 @@ fn both_hooks_are_answered_by_the_installed_rust_program() {
     let compact = format!(r#"{{"session_id":"{sid}","source":"compact","cwd":"{}"}}"#, proj.display());
     let (out, err) = hook(&adapters, "compact_hook.py", &compact, &harness, &inst, &proj);
     assert!(out.contains("additionalContext") && !err.contains("could not be recorded"), "the Rust program answered the compaction hook: {out} {err}");
+    // Comment: with no engine.txt (nothing installs one) the Rust program is still the default
+    std::fs::remove_file(inst.join("engine.txt")).unwrap();
+    let (out, err) = hook(&adapters, "new_turn_hook.py", &turn.replace("p1", "p0"), &harness, &inst, &proj);
+    assert!(out.contains("AGENT TURN 2 starts") && !out.contains("PYTHON ANSWERED") && out.contains("--engine"), "no switch written: the Rust program answers and the chat is told its call: {out} {err}");
+    std::fs::write(inst.join("engine.txt"), "python\n").unwrap();
+    let (out, _) = hook(&adapters, "new_turn_hook.py", &turn.replace("p1", "p9"), &harness, &inst, &proj);
+    assert!(out.contains("PYTHON ANSWERED"), "engine.txt saying python sends the hook to harness.py: {out}");
     // Comment: with the program gone the hooks fall back to harness.py, so a missing program never holds a prompt back
     std::fs::remove_file(&exe).unwrap();
     let (out, _) = hook(&adapters, "new_turn_hook.py", &turn.replace("p1", "p2"), &harness, &inst, &proj);

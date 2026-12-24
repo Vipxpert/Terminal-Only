@@ -48,9 +48,10 @@ def program_path(harness):
 
 
 def rust_program(harness):
-    """The installed Rust program when it is there and the engine switch says rust, else None."""
+    """The installed Rust program when it is there and the engine switch does not say python, else None."""
     here = os.path.dirname(harness)
-    # Comment (invariant): the switch the launcher reads (harness_launcher.py _engine_switch): LLM_HARNESS_ENGINE, then engine.txt beside it, default python, so a user's '--engine python' sends chats back to the python call too
+    # Comment (invariant): the switch the launcher reads (harness_launcher.py _engine_switch): LLM_HARNESS_ENGINE, then engine.txt beside it, so a user's '--engine python' sends chats and hooks back to the python call too
+    # Comment (decision): leader PM-377, the owner's words: "You're still using the python version? Why not use rust?": with no switch written (nothing installs engine.txt) the installed Rust program answers, for the chat's call and the hooks alike
     want = os.environ.get("LLM_HARNESS_ENGINE", "").strip().lower()
     if not want:
         try:
@@ -59,7 +60,7 @@ def rust_program(harness):
         except OSError:
             want = ""
     exe = program_path(harness)
-    return exe if want == "rust" and os.path.isfile(exe) else None
+    return exe if want != "python" and os.path.isfile(exe) else None
 
 
 def harness_runner(harness):
