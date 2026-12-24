@@ -5,11 +5,13 @@
 # Pitfalls of the chat window itself, which rewrites what an AI writes. One entry per pitfall.
 
 ## chatui-triple-backticks
-tags: markdown, code block, backticks, fence, truncated, regex, rendering
-symptom: A reply is cut off in the middle, or renders as broken blocks, when its code mentions Markdown fences.
-trap: Three literal backticks inside a code block (in a regex or a string) end that block early in the chat's Markdown renderer.
-fix: never output three consecutive backticks inside a code block: use a quantifier (`{3}), concatenation, or chr(96) * 3.
-verified: reported from production use, 2026-11
+tags: markdown, code block, backticks, fence, truncated, regex, rendering, high-confidence
+symptom: A reply is cut off in the middle, or renders as broken blocks, when its code or Markdown mentions fenced code blocks.
+trap: Three literal backticks inside a code block (in a regex, string, or @NEW_FILE Markdown file like SKILL.md) end that block early in the chat's Markdown renderer (Gemini, ChatGPT, Claude web).
+fix: never output three consecutive backticks inside a code block: in harness script payloads use the SYNTAX CARD's BT3 sentinel (double-@ around BT3), in Markdown files use 4-space indented code blocks, and in code use a quantifier (`{3}), concatenation, or chr(96) * 3.
+observed: Gemini web UI closed the outer PowerShell script fence early when @NEW_FILE emitted a Markdown file with fenced code blocks (2026-12-24).
+variables: any Markdown-rendering chat UI wrapping harness scripts in triple-backtick fences.
+verified: reported from production use, 2026-11; re-verified in Gemini chat UI, 2026-12-24
 versions: all
 
 ## chatui-url-autolink
