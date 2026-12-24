@@ -374,7 +374,11 @@ pub fn send_messages(p: &mut Value) -> Result<(), String> {
             }
         }
         let wr = wait_rule.as_ref().map(|(r, s)| (r.as_str(), s.as_deref()));
-        let to_clean = clean(&raw_to);
+        let mut to_clean = clean(&raw_to);
+        // Comment (decision): a renamed session keeps its old name as an alias (docs/specs/team-and-roles.md 1c), so a message to the old name goes to the session that holds it
+        if reg.get(&to_clean).is_none() {
+            if let Some(h) = crate::engine::r2::names::name_holder(&reg, &to_clean) { to_clean = h; }
+        }
         let swarm_ws = if kind == "message" && !text.is_empty() { swarm_route(&me, &to_clean) } else { None };
         // Comment (decision): the leader's brief (2026-12-22): a reply to a message that reached this chat through a redirect goes back to the sender's folder, whose mailbox the sender reads
         let back_ws = if kind == "message" && !text.is_empty() && swarm_ws.is_none() && raw_to != "*" && !raw_to.contains(':') { redirect_back_ws(&me, &to_clean, &text, reg.get(&to_clean).is_some()) } else { None };

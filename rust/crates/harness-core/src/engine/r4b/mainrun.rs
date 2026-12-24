@@ -152,6 +152,7 @@ fn main_run() -> Result<i32, String> {
     if has(&argv, "--step") { step_cli(); return Ok(0); }
     if has(&argv, "--work-mode") { solo_cli(); return Ok(0); }
     if has(&argv, "--session-role") { session_role_cli()?; return Ok(0); }
+    if has(&argv, "--session-name") { crate::engine::r3::roledirs::session_name_cli()?; return Ok(0); }
     if has(&argv, "--contract-close") { contract_close_cli()?; return Ok(0); }
     if has(&argv, "--group") { crate::engine::r3::groups::group_cli()?; return Ok(0); }
     if has(&argv, "--swarm-hosts") { swarm_hosts_cli(); return Ok(0); }
@@ -281,7 +282,13 @@ fn main_run() -> Result<i32, String> {
             return Ok(0);
         }
     }
-    script_run(p, raw_txt, shell)
+    let me_due = vtext(vget(&p, "session"));
+    let rc = script_run(p, raw_txt, shell);
+    // Comment (order): an approved rename moves the session's record, so it is taken only after the whole run, never while later steps still read the record under the old name
+    if !me_due.is_empty() {
+        crate::engine::r3::roledirs::rename_when_due(&me_due);
+    }
+    rc
 }
 
 /// The branch HEAD names, read from the repository's HEAD file as 'git rev-parse --abbrev-ref HEAD' prints it ("HEAD" when detached); None when there is no readable HEAD file.
@@ -705,6 +712,7 @@ fn script_body(mut p: Value, raw_txt: String, shell: String, mut state: Value, t
     let mut reached = super::steps::Reached { ok: arr(&p, "warnings").is_empty(), ..Default::default() };
     // Comment (order): PM-285: @ROLE runs before messages, @SPLIT and @SCOPE, so a role picked anywhere in this script counts for the role gate right after it
     if t(&p, "role") && !t(&p, "scope_end") { role_directive(&p)?; }
+    if t(&p, "session_name") { crate::engine::r3::roledirs::session_name_directive(&p)?; }
     {
         let me = vtext(vget(&p, "session"));
         let reg = load_json(Path::new(&sessions_path()), json!({}));

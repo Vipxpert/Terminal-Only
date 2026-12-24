@@ -244,6 +244,89 @@ pub fn role_directive(p: &Value) -> Result<(), String> {
     Ok(())
 }
 
+fn rename_busy(me: &str) -> bool {
+    !crate::engine::r2::events::own_uncommitted(me).is_empty()
+}
+
+/// @SESSION_NAME <new> | <why>: the chat asks the owner to rename its session (docs/specs/team-and-roles.md 1c); manual chat asks at the terminal, auto-shell in the desk tab, where y runs '--session-name <me> yes' and n keeps the name.
+pub fn session_name_directive(p: &Value) -> Result<(), String> {
+    let me = vtext(vget(p, "session"));
+    let raw = vtext(vget(p, "session_name"));
+    let (new, why) = match raw.split_once('|') { Some((n, w)) => (n.trim().to_string(), w.trim().to_string()), None => (raw.trim().to_string(), String::new()) };
+    if me.is_empty() || new.is_empty() || why.is_empty() {
+        println!("  [REFUSED] @SESSION_NAME needs this session's @SESSION line, the new name and why: '@SESSION_NAME <new name> | <why it fits the work>'. Nothing changed.");
+        return Ok(());
+    }
+    let to = match crate::engine::r2::names::record_rename_ask(&me, &new, &why) {
+        Ok(t) => t,
+        Err(e) => { println!("  [REFUSED] @SESSION_NAME {new}: {e}. Nothing changed."); return Ok(()); }
+    };
+    let busy = rename_busy(&me);
+    if !agent_mode() {
+        let ans = ask_console(&format!("\nThe AI asks to rename session {me} to {to}: {why}\n'{me}' stays an alias that still receives messages.\nPress Enter or y to rename, or type n to keep {me}: "), true);
+        match ans {
+            Some(a) => match crate::engine::r2::names::apply_name_answer(&me, yes(&a), busy) {
+                Ok(s) => println!("  {s}"),
+                Err(e) => println!("  [REFUSED] @SESSION_NAME {to}: {e}. Nothing changed."),
+            },
+            None => println!("  [RENAME ASKED] renaming {me} to {to} waits for the owner's y or n at a terminal ('--session-name {me} yes' or 'no'); the footer says so until then"),
+        }
+        return Ok(());
+    }
+    let ws = std::env::current_dir().map(|d| d.display().to_string()).unwrap_or_default();
+    let args = format!("--session-name {me} yes");
+    if !desk_available() || !desk_open(&me, &ws).map(|v| truthy(&v)).unwrap_or(false) {
+        println!("  [RENAME ASKED] renaming {me} to {to} waits for the owner: no desk tab here, so the owner answers with the harness command --workspace '{ws}' --session-name {me} yes (or no)");
+        return Ok(());
+    }
+    name_session(p);
+    let item = desk_cmd_item(&me, &ws, &json!(["--session-name", me, "yes"]), &args);
+    println!("  [DESK] renaming {me} to {to} ({why}) went to the tab 'chat {me}': the owner's y renames it, n keeps the name");
+    let wait = std::env::var("LLM_HARNESS_DESK_WAIT").ok().and_then(|v| v.parse::<f64>().ok()).unwrap_or(900.0);
+    // Comment (decision): a desk item runs one command and its n only cancels, so the n is recorded here; an n given after this wait leaves the question open, and the footer's NAME CHECK line keeps asking
+    match desk_wait(&item, wait, Some(&ws)) {
+        None => println!("  -> the owner has not answered yet; never send @SESSION_NAME again for it, the footer says when it is answered"),
+        Some(r) if vget(&r, "state").as_str() == Some("ran") => println!("  [DESK] the owner answered y: send @SESSION {to} from now on, unless the rename waits for unmerged work"),
+        Some(_) => match crate::engine::r2::names::apply_name_answer(&me, false, busy) {
+            Ok(s) => println!("  {s}"),
+            Err(e) => println!("  [REFUSED] {e}"),
+        },
+    }
+    Ok(())
+}
+
+/// User-only command: harness.py --workspace <folder> --session-name <session> yes|no, the owner's answer to the chat's @SESSION_NAME.
+pub fn session_name_cli() -> Result<(), String> {
+    let args: Vec<String> = crate::engine::r2::pyutil::sys_argv().into_iter().skip(1).collect();
+    let i = args.iter().position(|a| a == "--session-name").unwrap_or(0);
+    let rest: Vec<String> = args.iter().skip(i + 1).take(2).filter(|a| !a.starts_with("--")).cloned().collect();
+    let err = enter_workspace(arg_value("--workspace").as_deref());
+    if !err.is_empty() {
+        println!("{err}");
+        return Ok(());
+    }
+    if rest.len() != 2 || !matches!(rest[1].to_lowercase().as_str(), "yes" | "no" | "y" | "n") {
+        println!("  usage: --session-name <session> yes|no (the answer to the session's @SESSION_NAME)");
+        return Ok(());
+    }
+    match crate::engine::r2::names::apply_name_answer(&rest[0], rest[1].to_lowercase().starts_with('y'), rename_busy(&rest[0])) {
+        Ok(s) => println!("  {s}"),
+        Err(e) => println!("  [REFUSED] {e}. Nothing changed."),
+    }
+    Ok(())
+}
+
+/// A rename the owner approved while the session was busy, taken on its first run with no unmerged work.
+pub fn rename_when_due(me: &str) {
+    let reg = load_json(Path::new(&sessions_path()), json!({}));
+    if crate::engine::r2::names::due_rename(vget(&reg, me), rename_busy(me)).is_some() {
+        match crate::engine::r2::names::apply_name_answer(me, true, false) {
+            Ok(s) => println!("  {s}"),
+            Err(e) => println!("  [RENAME HELD] {e}"),
+        }
+    }
+}
+
 /// User-only command: harness.py --workspace <folder> --session-role <session> <role or a+b>.
 pub fn session_role_cli() -> Result<(), String> {
     let args: Vec<String> = crate::engine::r2::pyutil::sys_argv().into_iter().skip(1).collect();
