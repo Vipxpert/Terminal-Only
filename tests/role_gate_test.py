@@ -150,12 +150,16 @@ def main():
     out = run(ws, "p2", "@ROLE developer", *edit("p2"), env=agent("p2"))
     check("@ROLE in the same script before the edit lets it through to the desk", GATE not in out and len(queued(ws)) == len(before) + 1, out)
     out = run(ws, "p3", *(edit("p3") + ["@ROLE developer"]))
-    check("@ROLE after the edit in the same script does not let the edit through", GATE in out and not made(ws, "p3"), out)
+    # Comment (decision): cli-redesign (PM-334, 2026-12-24): @ROLE counts anywhere in the script; what matters is that the role and its description stand in the output before any edit acts
+    acts = out.find("[SCOPE] p3 scope set")
+    check("@ROLE after the edit in the same script still comes first: the role and its description print before the edit acts", made(ws, "p3") and -1 < out.find("[ROLE] p3") < acts and -1 < out.find("delivers working code") < acts, out)
     out = run(ws, "h1", "@ROLE worker")
     check("'worker' is a privilege, not a role: answered with the hint developer, and not recorded", "developer" in out and reg(ws).get("h1", {}).get("job") != "worker", (out, who(ws, "h1")))
+    had = who(ws, "l1")
     out = run(ws, "l1", "@ROLE leader")
-    rec = reg(ws).get("l1", {})
-    check("'@ROLE leader' records the role and keeps the leader's privileges", rec.get("job") == "leader" and "leader" in str(rec.get("role", "")), (out, rec))
+    now = who(ws, "l1")
+    # Comment: 'leader' is a role here with a delivery and an end of its own (team-and-roles.md 1); the privileges the session had stay as they were
+    check("'@ROLE leader' records the role, and the session keeps the privileges it had", now["job"] == "leader" and (now["role"], now["roles"]) == (had["role"], had["roles"]) and "[ROLE] l1 picked the role leader" in out, (out, had, now))
     out = run(ws, "n1", "@PROBE /seed.txt | Lines | all")
     check("reads stay open without a role", GATE not in out and "On-Disk Lines" in out, out)
     out = run(ws, "n1", "@MESSAGE p1 | hello | wait none")
@@ -172,7 +176,7 @@ def main():
     check("'@ROLE worker' first and '@ROLE leader' after it ends with the role leader", reg(ws).get("h2", {}).get("job") == "leader" and "[ROLE REFUSED]" not in out, (out, who(ws, "h2")))
     out = run(ws, "q1", "@LIST_DIR /")
     role_line = next((l for l in out.splitlines() if l.startswith("[L1-Role]")), "")
-    check("a session without a role is told in [L1-Role] itself that it has none yet", "no role yet" in role_line and "@ROLE" in role_line, role_line or out)
+    check("a session without a role is told in [L1-Role] itself that it has none yet", "NO ROLE PICKED YET" in role_line and "@ROLE <name>" in role_line, role_line or out)
 
     # Comment: the three cases rust-direct could not try live (PM-313)
     run(ws, "l1", "@SPLIT kid2 | build a part | | a member; Decisions: none yet; Left: everything")
@@ -187,6 +191,55 @@ def main():
     a = T.at_terminal([sys.executable, HARNESS], ("@WORKSPACE %s\n@SESSION p4 | gate test\n@ROLE qa\n" % ws).encode("utf-8"), [("Press Enter or y to agree", "y")], ENV, timeout=120)
     if T.typed(a, name):
         check(name, a.done and reg(ws).get("p4", {}).get("job") == "qa", (a.out[-1500:], who(ws, "p4")))
+
+    # Comment (decision): the owner (cli-redesign, PM-328, 2026-12-24): the responsibility description appears correctly on the role received, for every way a role arrives: at once, in full, and no other role's shown as its own
+    dev, qa = "delivers working code", "delivers findings and the tests"
+
+    def describes(out, role, phrase, other):
+        own = re.findall(r"YOUR ROLE is \[([^\]]+)\]", out)
+        return bool(own) and set(own) == {role} and phrase in out and other not in out
+
+    def owner_sets(name, role):
+        return subprocess.run([sys.executable, HARNESS, "--workspace", ws, "--session-role", name, role], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=60, env=ENV).stdout.decode("utf-8", "replace")
+
+    out = run(ws, "rd", "@ROLE developer")
+    check("@ROLE by the chat: the developer's description at once, and no other's", describes(out, "developer", dev, qa), out)
+    run(ws, "rq", "@LIST_DIR /")
+    given = owner_sets("rq", "qa")
+    out = run(ws, "rq", "@LIST_DIR /")
+    check("the owner's --session-role: the chat's next run shows the qa description, and no other's", describes(out, "qa", qa, dev), (given, out))
+    run(ws, "ro", "@LIST_DIR /")
+    given = owner_sets("ro", "translator")
+    out = run(ws, "ro", "@LIST_DIR /")
+    check("a role in the owner's own words shows as its own, and asks the chat to say what it delivers", describes(out, "translator", "@DUTY owes", dev) and qa not in out, (given, out))
+    out = run(ws, "rd", "@L1_REFRESH test | High")
+    check("after @L1_REFRESH the same description again", describes(out, "developer", dev, qa), out)
+    owner_sets("rd", "qa")
+    out = run(ws, "rd", "@LIST_DIR /")
+    check("after a change the old description is gone and the new one is there", describes(out, "qa", qa, dev), out)
+    run(ws, "tk-old", "@LIST_DIR /")
+    owner_sets("tk-old", "qa")
+    run(ws, "tk-new", "@LIST_DIR /")
+    name = "a takeover: the chat that takes over shows the role it took, with its description"
+    a = T.at_terminal([sys.executable, HARNESS], ("@WORKSPACE %s\n@SESSION tk-new | gate test\n@TAKEOVER tk-old\n" % ws).encode("utf-8"), [("asks to take over what session", "")], ENV, timeout=120)
+    if T.typed(a, name):
+        out = a.out + run(ws, "tk-new", "@GREP /x/ | in *.txt")
+        check(name, describes(out, "qa", qa, dev), out)
+    # Comment: an approved team's member: the leader proposes, the user's y in the desk tab approves, the leader opens the member, and the member's first run shows its role
+    run(ws, "tl", "@ROLE leader")
+    run(ws, "tl", "@TEAM propose t9 | check it", "new qa9 | qa | claude-code | check the tests | tests/** | prefetch: none, it knows the tests", "@END_TEAM")
+    before = queued(ws)
+    run(ws, "tl", "@TEAM approve t9", "@DESK --recommend y | as proposed", env=agent("tl"))
+    new = [f for f in queued(ws) if f not in before]
+    approved = ""
+    if new:
+        with open(os.path.join(ws, ".git", "llm_harness", "desk", new[0]), encoding="utf-8") as f:
+            item = json.load(f)
+        p = subprocess.run([sys.executable, HARNESS], input=item.get("script", "").encode("utf-8"), stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=120, env=dict(ENV, LLM_HARNESS_DESK_SESSION="tl"))
+        approved = p.stdout.decode("utf-8", "replace")
+    opened = run(ws, "tl", "@SPLIT qa9 as qa | check the tests | | the approved member; Decisions: none yet; Left: everything")
+    out = run(ws, "qa9", "@LIST_DIR /")
+    check("an approved team member's first run shows its role's description, and no other's", "[TEAM APPROVED]" in approved and describes(out, "qa", qa, dev), (approved, opened, out))
 
     # Comment: the runner's stand-in (PM-317): it lets a suite's session through and is never written to its record
     out = run(ws, "sx", *edit("sx"), env=dict(ENV, LLM_HARNESS_ROLE="developer"))
