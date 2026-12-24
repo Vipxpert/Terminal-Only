@@ -99,7 +99,11 @@ fn an_install_without_harness_py_runs_its_program() {
     std::fs::set_permissions(&exe, std::fs::Permissions::from_mode(0o755)).unwrap();
     assert_eq!(rust_program(&harness).as_deref(), exe.to_str(), "without harness.py the program is what runs, whatever the switch");
     std::fs::write(&harness, "").unwrap();
-    assert_eq!(rust_program(&harness), None, "an older install that never switched keeps harness.py");
+    // Comment (decision): leader PM-377, the owner's words: "Why not use rust?": with no switch written the installed program runs; only a switch saying python keeps harness.py
+    assert_eq!(rust_program(&harness).as_deref(), exe.to_str(), "an install that never switched runs its program");
+    std::fs::write(inst.join("engine.txt"), "python\n").unwrap();
+    assert_eq!(rust_program(&harness), None, "an install switched to python keeps harness.py");
+    std::fs::remove_file(inst.join("engine.txt")).unwrap();
     std::fs::remove_file(&harness).unwrap();
 
     std::env::set_current_dir(&src).unwrap();

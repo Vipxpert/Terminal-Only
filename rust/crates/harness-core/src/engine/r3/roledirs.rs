@@ -246,6 +246,31 @@ pub fn role_directive(p: &Value) -> Result<(), String> {
     Ok(())
 }
 
+/// What the terminal asks the owner: the one rename question (names::rename_question), then how to answer.
+pub fn rename_console_prompt(question: &str, me: &str) -> String {
+    format!("\n{question}\nPress Enter or y to rename, or type n to keep {me}: ")
+}
+
+/// What the desk tab shows for the rename: the one rename question above the command a y runs.
+pub fn rename_desk_script(question: &str, args: &str) -> String {
+    let lines: Vec<String> = question.lines().map(|l| format!("# {l}")).collect();
+    format!("{}\n@DESK {args}", lines.join("\n"))
+}
+
+/// Keeps the one rename question on the session's rename record, where the page reads it. -> the question.
+// Comment (decision): leader PM-403: the terminal, the desk tab and the page say the same words, which name what moves and what keeps the old name, so the question is made once here from names::rename_question and kept with the record
+pub fn keep_rename_question(me: &str, to: &str, why: &str) -> String {
+    let q = crate::engine::r2::names::rename_question(me, to, why);
+    if let Ok(_lock) = state_lock("rename_question") {
+        let mut reg = load_json(Path::new(&sessions_path()), json!({}));
+        if reg.get(me).is_some_and(|r| r.get("rename").is_some()) {
+            reg[me]["rename"]["question"] = json!(q);
+            let _ = save_json(Path::new(&sessions_path()), &reg);
+        }
+    }
+    q
+}
+
 fn rename_busy(me: &str) -> bool {
     !crate::engine::r2::events::own_uncommitted(me).is_empty()
 }
@@ -264,8 +289,9 @@ pub fn session_name_directive(p: &Value) -> Result<(), String> {
         Err(e) => { println!("  [REFUSED] @SESSION_NAME {new}: {e}. Nothing changed."); return Ok(()); }
     };
     let busy = rename_busy(&me);
+    let question = keep_rename_question(&me, &to, &why);
     if !agent_mode() {
-        let ans = ask_console(&format!("\nThe AI asks to rename session {me} to {to}: {why}\n'{me}' stays an alias that still receives messages.\nPress Enter or y to rename, or type n to keep {me}: "), true);
+        let ans = ask_console(&rename_console_prompt(&question, &me), true);
         match ans {
             Some(a) => match crate::engine::r2::names::apply_name_answer(&me, yes(&a), busy) {
                 Ok(s) => println!("  {s}"),
@@ -282,7 +308,9 @@ pub fn session_name_directive(p: &Value) -> Result<(), String> {
         return Ok(());
     }
     name_session(p);
-    let item = desk_cmd_item(&me, &ws, &json!(["--session-name", me, "yes"]), &args);
+    let mut item = desk_cmd_item(&me, &ws, &json!(["--session-name", me, "yes"]), &args);
+    item["script"] = json!(rename_desk_script(&question, &args));
+    let _ = save_json(Path::new(&crate::engine::r2::desk::desk_item_path(&item)), &item);
     // Comment (decision): PM-345: one action is confirmed once, so an n pressed after the wait below must count too; the item is kept on the question and read again on the session's next run (rename_when_due)
     if let Ok(_lock) = state_lock("session_name_directive") {
         let mut reg = load_json(Path::new(&sessions_path()), json!({}));
@@ -585,6 +613,18 @@ fn carry_role(src: &str, src_rec: &Value, me: &str) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_terminal_the_desk_tab_and_the_page_ask_the_same_rename_question() {
+        let _g = crate::engine::suite_ports::SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+        let q = crate::engine::r2::names::rename_question("dev-1", "page-developer", "it builds the page");
+        assert!(q.contains("Rename session dev-1 to page-developer?") && q.contains("Why: it builds the page.") && q.contains("stays an alias"), "{q}");
+        assert!(rename_console_prompt(&q, "dev-1").starts_with(&format!("\n{q}\n")), "the terminal");
+        let desk = rename_desk_script(&q, "--session-name dev-1 yes");
+        assert!(desk.ends_with("\n@DESK --session-name dev-1 yes") && q.lines().all(|l| desk.contains(&format!("# {l}\n"))), "the desk tab: {desk}");
+        let src = include_str!("roledirs.rs");
+        assert!(!src.contains(&["The AI asks to rename", " session"].concat()), "no second wording at the terminal");
+    }
 
     #[test]
     fn a_role_in_the_owners_words_changes_the_name_only() {

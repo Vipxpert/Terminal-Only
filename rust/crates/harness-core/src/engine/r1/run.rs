@@ -180,7 +180,18 @@ impl RunCode {
 }
 
 static NESTED_SH: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"\b(?:ba|da|z)?sh\s+-c\s+"[^"]*\$"#).unwrap());
-static USER_FLAGS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)harness\.py\b.*--(grant|revoke|release|unbrake|merge|check|link|steward|step|work-mode|session-role|session-name|swarm-hosts|peer|auto|agent-allow|inspect|trust|rules|confirm-verdict|pick)\b").unwrap());
+static USER_FLAGS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)harness\.py\b.*--(grant|revoke|release|unbrake|merge|check|link|steward|step|work-mode|session-role|git-holder|session-name|swarm-hosts|peer|auto|agent-allow|inspect|trust|rules|confirm-verdict|pick)\b").unwrap());
+#[cfg(test)]
+mod git_holder_flag_tests {
+    #[test]
+    fn a_chat_cannot_run_git_holder_itself() {
+        // Comment: leader PM-403: who holds the project's git duty is the owner's choice (N058), so the command is the user's own, like --session-role
+        assert!(super::USER_FLAGS.is_match("python harness.py --workspace D:/p --git-holder dev-1"));
+        assert!(super::USER_FLAGS.is_match("python harness.py --session-role dev-1 developer"));
+        assert!(!super::USER_FLAGS.is_match("python harness.py --workspace D:/p --list"));
+    }
+}
+
 static OFFLINE_CRATES: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"no matching package named|attempting to make an HTTP request, but --offline was specified|failed to download .* offline").unwrap());
 
 fn last_chars(s: &str, n: usize) -> String {
@@ -256,7 +267,7 @@ pub fn run_command(cmd: &str, timeout: Option<u64>, shell: &str, explicit: bool)
         return None;
     }
     if USER_FLAGS.is_match(cmd) {
-        print("  [REFUSED] --grant, --revoke, --release, --unbrake, --merge, --check, --link, --steward, --step, --peer, --auto, --agent-allow, --inspect, --trust, --rules and --confirm-verdict are the user's own commands, typed in their terminal; a script never runs them, never inside @RUN; use in-script @PEER instead of --peer.");
+        print("  [REFUSED] --grant, --revoke, --release, --unbrake, --merge, --check, --link, --steward, --step, --session-role, --git-holder, --session-name, --peer, --auto, --agent-allow, --inspect, --trust, --rules and --confirm-verdict are the user's own commands, typed in their terminal; a script never runs them, never inside @RUN; use in-script @PEER instead of --peer.");
         RUN_FAILED.store(true, Ordering::SeqCst);
         return None;
     }
@@ -282,6 +293,7 @@ pub fn run_command(cmd: &str, timeout: Option<u64>, shell: &str, explicit: bool)
         }
         let rc = res.get("rc").map_or(0, |r| r.as_i64().or_else(|| r.as_str().and_then(|s| s.trim().parse().ok())).unwrap_or(0)) as i32;
         print(&format!("  [exit {} | {:.1}s]", rc, t0.elapsed().as_secs_f64()));
+        crate::engine::r2::deviceline::print_device_notes(&out, rc != 0);
         record_run(cmd, Some(rc));
         if rc != 0 {
             RUN_FAILED.store(true, Ordering::SeqCst);
@@ -467,6 +479,7 @@ pub fn run_command(cmd: &str, timeout: Option<u64>, shell: &str, explicit: bool)
         print(&format!("  {}{}", l.chars().take(400).collect::<String>(), if n > 400 { format!(" ...[{} more characters on this line; @PROBE the file, or cut the line in the command]", n - 400) } else { String::new() }));
     }
     print(&format!("  [exit {} | {:.1}s]", code.shown(), start.elapsed().as_secs_f64()));
+    crate::engine::r2::deviceline::print_device_notes(&out, code != RunCode::Exit(0));
     record_run(&cmd, match code { RunCode::Exit(c) => Some(c), RunCode::Timeout => None });
     if code != RunCode::Exit(0) {
         RUN_FAILED.store(true, Ordering::SeqCst);

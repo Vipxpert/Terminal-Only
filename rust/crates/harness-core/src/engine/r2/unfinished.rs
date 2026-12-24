@@ -240,13 +240,46 @@ pub fn print_unfinished_report() {
     if !tp.is_empty() {
         println!("{tp}");
     }
-    let r = unfinished_report(cur.as_deref());
+    let mut r = unfinished_report(cur.as_deref());
+    // Comment (decision): docs/specs/team-and-roles.md 1d: only the git holder sees every session's unfinished work; another chat sees its own, what it waits on and one line naming the holder; the user's terminal commands (unfinished_tail) keep the full list
+    if let (Some(c), true) = (cur.as_deref(), r.starts_with(UNFINISHED_HEAD)) {
+        let reg = load_json(Path::new(&sessions_path()), json!({}));
+        let rows: Vec<String> = r.lines().skip(1).map(String::from).collect();
+        if let Some(short) = super::githolder::shorten_rows(&rows, &reg, c, super::githolder::holder(&super::githolder::load()).as_deref()) {
+            r = if short.is_empty() { UNFINISHED_NONE.to_string() } else { format!("{}\n{}", UNFINISHED_HEAD, short.join("\n")) };
+        }
+    }
+    // Comment (decision): the holder's footer counts the release lines since the last tag; a project with one session notices nothing new, so it is left out there
+    if let Some(c) = cur.as_deref().filter(|_| g(&MODE) == "git") {
+        let reg = load_json(Path::new(&sessions_path()), json!({}));
+        if reg.as_object().map_or(0, |o| o.len()) > 1 && super::githolder::holder(&super::githolder::load()).as_deref() == Some(c) {
+            if let Some(l) = super::githolder::release_count_line(&super::githolder::release_lines()) {
+                r = if r.starts_with(UNFINISHED_HEAD) { format!("{r}\n{l}") } else { format!("{UNFINISHED_HEAD}\n{l}") };
+            }
+        }
+        // Comment (decision): owner 2026-12-24: finished work must not stay open, so the holder sees the count of served items not settled since a merge; in a project with one session the holder is that session, so it sees it too
+        if super::githolder::holder(&super::githolder::load()).as_deref() == Some(c) {
+            if let Some(l) = super::serves::count_line() {
+                r = if r.starts_with(UNFINISHED_HEAD) { format!("{r}\n{l}") } else { format!("{UNFINISHED_HEAD}\n{l}") };
+            }
+        }
+    }
     // Comment (constraint): only an auto-shell chat gets the short form: in a manual chat the user reads this report in their own terminal, where nothing earlier shows it
-    if r.starts_with(UNFINISHED_HEAD) && crate::engine::r1::stubs::agent_mode() && !crate::engine::r3::glossary::line_due("unfinished", &r) {
+    if unfinished_short(&r, crate::engine::r1::stubs::agent_mode(), crate::engine::r3::glossary::line_due("unfinished", &r), refresh_run()) {
         println!("=== UNFINISHED WORK: {} item(s), unchanged since they were listed in full earlier in this prompt ===", r.lines().count() - 1);
     } else if !r.is_empty() {
         println!("{r}");
     }
+}
+
+/// True when the report prints as one 'unchanged' line: an auto-shell chat that saw it in full earlier, and never on a refresh.
+pub fn unfinished_short(report: &str, agent: bool, due: bool, refresh: bool) -> bool {
+    // Comment (decision): owner 2026-12-24: "The purpose of a refresh is to give back the exact text that would get lost ... Not to show that something is unchanged", so @L1_REFRESH and the first run after a compaction print the list in full
+    report.starts_with(UNFINISHED_HEAD) && agent && !due && !refresh
+}
+
+fn refresh_run() -> bool {
+    crate::engine::r4::footer_body::refresh_now()
 }
 
 /// The unfinished-work report for the end of a terminal command's output, which has no script footer to carry it.
@@ -285,4 +318,19 @@ pub fn foot_mine() -> Value {
 pub fn foot_state() -> Value {
     let s = _FOOT_CTX.lock().unwrap().state.clone();
     s.unwrap_or_else(load_state)
+}
+
+#[cfg(test)]
+mod short_tests {
+    use super::*;
+
+    #[test]
+    fn a_refresh_prints_unfinished_work_in_full() {
+        let r = format!("{UNFINISHED_HEAD}\n  a | holds files");
+        assert!(unfinished_short(&r, true, false, false), "seen earlier in an auto-shell chat: the short line");
+        assert!(!unfinished_short(&r, true, false, true), "a refresh gives the full list back");
+        assert!(!unfinished_short(&r, false, false, false), "a manual chat always reads it in full");
+        assert!(!unfinished_short(&r, true, true, false), "due again: in full");
+        assert!(!unfinished_short(UNFINISHED_NONE, true, false, false));
+    }
 }

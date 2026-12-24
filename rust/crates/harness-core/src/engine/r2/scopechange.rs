@@ -194,6 +194,9 @@ pub fn apply_scope_change(p: &mut Value) -> Result<(), String> {
             let mut ho: BTreeSet<String> = strs(vget(&rec, "handed_over")).into_iter().collect();
             ho.extend(pending.iter().cloned());
             reg[me.as_str()]["handed_over"] = json!(ho.into_iter().collect::<Vec<_>>());
+            if truthy(&se) {
+                super::githolder::on_end(&me, None);
+            }
             let mut kind = if truthy(&se) { "session ended".to_string() } else { "scope released".to_string() };
             if !pending.is_empty() {
                 kind += &format!("; uncommitted work handed over: {}", pending.iter().take(8).cloned().collect::<Vec<_>>().join(", "));

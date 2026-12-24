@@ -305,6 +305,7 @@ pub fn unclaim_directive(p: &mut Value) -> Result<(), String> {
         write_portable_session(&me, &reg[&me], "unclaimed", _session_dirty_count(&held) as i64);
         crate::engine::r2::carry::hand_over_workers(&reg, &me);
     }
+    crate::engine::r2::githolder::on_end(&me, None);
     p["unclaimed_now"] = json!(true);
     if crate::engine::r2::carry::is_worker() {
         println!("  [HANDED OVER] {me}'s brief and reads wait for its leader, whose own @UNCLAIM takes them to another computer with the team; commit your work, tell your leader with @MESSAGE, and stop. A message from the leader wakes this chat, which then goes on as {me}.");

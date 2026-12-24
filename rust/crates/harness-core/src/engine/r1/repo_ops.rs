@@ -222,6 +222,9 @@ pub fn repo_op_tag(op: &Value, policy: &Value) -> bool {
     let src = policy.get("tags_from").filter(|s| truthy(s)).and_then(Value::as_str).map(String::from);
     if why.is_empty() {
         why = repo_guard("tagging", true, false);
+        if why.is_empty() {
+            why = crate::engine::r2::githolder::guard_here(&crate::engine::r2::githolder::Shared::Tag);
+        }
     }
     if why.is_empty() {
         if let Some(src) = &src {
@@ -356,6 +359,10 @@ pub fn repo_op_push(op: &Value, policy: &Value) -> bool {
     }
     if why.is_empty() {
         why = repo_guard("pushing", false, false);
+    }
+    if why.is_empty() {
+        use crate::engine::r2::githolder::{guard_here, Shared};
+        why = guard_here(&if tag.is_empty() { Shared::Push(target_branch.clone()) } else { Shared::Tag });
     }
     if !why.is_empty() {
         print(&format!("  [PUSH REFUSED] {}. Nothing was pushed.", why));
@@ -551,6 +558,7 @@ pub fn repo_op_pull(op: &Value, here: &str) -> bool {
         "merge" => format!("merged {} commit(s) from {}", behind, up),
         _ => format!("fast-forwarded {} commit(s) from {}", behind, up),
     };
+    crate::engine::r2::serves::after_merge(&bookmark);
     let mine = my_scope_paths();
     let hit: Vec<String> = files.iter().filter(|f| mine.iter().any(|e| scope_path_covers(f, e))).cloned().collect();
     let listed = files[..files.len().min(8)].join(", ") + &if files.len() > 8 { format!(" +{} more", files.len() - 8) } else { String::new() };
@@ -593,6 +601,14 @@ pub fn repo_op_merge(op: &Value, here: &str) -> bool {
         print("  [MERGE ABORTED] restored pre-merge state");
         return true;
     }
+    if arg != "--continue" {
+        let into = run_git(&["rev-parse", "--abbrev-ref", "HEAD"]).1;
+        let why = crate::engine::r2::githolder::guard_here(&crate::engine::r2::githolder::Shared::Merge(into.trim().to_string()));
+        if !why.is_empty() {
+            print(&format!("  [MERGE REFUSED] {why}. Nothing changed."));
+            return false;
+        }
+    }
     // Comment (invariant): a merge opens the review as a commit does, so it too carries the chat's recommendation, saved before the review opens
     if super::stubs::trusted() && super::stubs::agent_mode() && super::stubs::COMMIT_RECOMMEND.lock().unwrap().is_none() {
         print("  [MERGE REFUSED] a trusted chat's merge opens a --trust review, so the same script says which answer fits: add the line '@DESK --recommend <k|c|p|d> | <why>' (k keep, c keep and go on trusting, p keep and push, d discard) and send the merge again. Nothing changed.");
@@ -621,6 +637,7 @@ pub fn repo_op_merge(op: &Value, here: &str) -> bool {
             return false;
         }
         print(&format!("  [MERGED] merge commit completed on {}", here));
+        crate::engine::r2::serves::after_merge("ORIG_HEAD");
         review_after_merge();
         return true;
     }
@@ -660,6 +677,7 @@ pub fn repo_op_merge(op: &Value, here: &str) -> bool {
     if rc == 0 {
         print(&format!("  [MERGED] merged {} into {}", reference, here));
         print(&format!("  -> pre-merge HEAD is bookmarked as {}", bookmark));
+        crate::engine::r2::serves::after_merge(&bookmark);
         review_after_merge();
         if !tokens_note.is_empty() {
             print(&format!("  -> tokens.json: the local token counts were set aside for the merge and {} (still uncommitted)", tokens_note));
@@ -802,6 +820,7 @@ pub fn run_repo_ops(ops: &[Value]) -> bool {
             "merge" => repo_op_merge(op, &here),
             "remote" => repo_op_remote(op),
             "account" => repo_op_account(op),
+            "restore" => crate::engine::r2::gitrestore::repo_op_restore(op),
             _ => true,
         };
         if !go_on {
