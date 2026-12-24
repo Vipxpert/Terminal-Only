@@ -551,6 +551,7 @@ mod tests {
 
     #[test]
     fn glossary_bits() {
+        let _g = crate::engine::suite_ports::SERIAL.lock().unwrap_or_else(|e| e.into_inner());
         assert_eq!(gloss_keys().first().map(|s| s.as_str()), Some("CHECKPOINT"));
         push_capture();
         print_tag("revisit");

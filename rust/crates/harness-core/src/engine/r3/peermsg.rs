@@ -249,6 +249,7 @@ mod tests {
 
     #[test]
     fn peer_messages() {
+        let _g = crate::engine::suite_ports::SERIAL.lock().unwrap_or_else(|e| e.into_inner());
         assert_eq!(seq_ratio("abcd", "bcde"), 0.75);
         assert!((seq_ratio("abxcd", "abcd") - 8.0 / 9.0).abs() < 1e-12);
         assert_eq!(seq_ratio("abc", "xyz"), 0.0);
