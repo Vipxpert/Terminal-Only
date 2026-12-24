@@ -383,6 +383,17 @@ pub fn apply_scope_change(p: &mut Value) -> Result<(), String> {
                 let _ = save_json(Path::new(&sp), &reg);
                 return Ok(());
             }
+            // Comment (decision): PM-459: a swarm worker's registry is in its own worktree, so a worker could claim a file its leader was changing in another folder; the other checkouts' uncommitted changes refuse the claim too
+            let cross = super::crossclaim::cross_clashes(&paths, &me, &super::crossclaim::checkouts_now());
+            if !cross.is_empty() {
+                p["scope_refused"] = json!(true);
+                FAIL_KINDS.lock().unwrap().insert("scope".to_string());
+                for l in super::crossclaim::cross_lines(&cross) {
+                    println!("{l}");
+                }
+                let _ = save_json(Path::new(&sp), &reg);
+                return Ok(());
+            }
             reg[me.as_str()]["scope"] = json!({"aim": aim, "paths": paths});
             if g(&MODE) == "git" {
                 let (rc_br, cur_br, _) = run_git(&["rev-parse", "--abbrev-ref", "HEAD"]);

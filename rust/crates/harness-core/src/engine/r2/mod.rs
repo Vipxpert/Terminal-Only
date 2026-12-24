@@ -57,6 +57,7 @@ pub use unfinished::*;
 pub mod githolder;
 pub mod gitrestore;
 pub mod serves;
+pub mod crossclaim;
 pub mod advisors;
 pub use advisors::*;
 pub mod contracts;
