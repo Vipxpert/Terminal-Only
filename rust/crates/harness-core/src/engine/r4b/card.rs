@@ -48,6 +48,7 @@ pub fn card_text(git: bool) -> String {
     let first = tail.first().copied().unwrap_or("");
     if git {
         s.push_str(&GIT_CARD);
+        s.push_str(crate::engine::r2::githolder::HOLDER_CARD);
     } else {
         let a = first.find("else \"").map(|i| i + 6).unwrap_or(0);
         let b = first.find("\") + \"\"\"").unwrap_or(first.len());
