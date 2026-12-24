@@ -4,6 +4,8 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- feat(footer): the THIS SESSION line says the role first, `role: <job> (<state>)`, or `NO ROLE: pick one with @ROLE ...`, then the privileges as `may: ...`; the name check prints right under it on every run until the owner answers
+- fix(names): the name check reads the job as sessions record it today, as text, so it speaks for them too
 - feat(names): the name check speaks for sessions that recorded no area too (the area is taken from the name), shows on every run with the exact `@SESSION_NAME <new> | <why>` that asks the owner, and the owner's y renames the session, keeping the old name as an alias that still receives messages and is never given to another session; while it has unmerged work a y waits for the merge
 - feat(names): a session's name is checked against its recorded roles and area, and a footer line asks the chat to propose `<area>-<role>` to the owner; a privilege (worker, advisor) is never read as a role, an unknown role or area is kept as written, and the owner's n quiets it until the roles or the area change
 - feat(names): one function cleans and checks a session name, and a `+` joins its parts (`ui+backend-developer`) instead of turning into `-`; a name with nothing usable or over 64 characters is refused with the reason

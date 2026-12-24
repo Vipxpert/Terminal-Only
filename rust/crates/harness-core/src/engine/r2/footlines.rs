@@ -26,6 +26,7 @@ fn sess_text() -> String {
 /// Python's import-time @footer_rule registrations of this range, in file order; main calls it once at startup.
 pub fn register_footer_rules_r2() {
     footer_rule("THIS SESSION", &["has-session"], _foot_this_session);
+    footer_rule("NAME CHECK", &["has-session"], _foot_name_check);
     footer_rule("WAITING_MSG", &["waits-for-message"], _foot_waiting_msg);
     footer_rule("WAITING ON", &["waits-on-files"], _foot_waiting);
     footer_rule("WAITING ON YOU", &["reply-owed"], _foot_owed_reply);
@@ -44,6 +45,11 @@ pub fn _foot_this_session(_why: &str) -> Value {
     let reg = foot_reg();
     let fs = foot_session();
     s(json!(format!("THIS SESSION: {} | {}", sess_text(), session_describe(&foot_mine(), !full, Some(&reg), fs.as_deref()))))
+}
+
+/// The name check (docs/specs/team-and-roles.md 1c), right under the session line: empty while the name says the session's role and area.
+pub fn _foot_name_check(_why: &str) -> Value {
+    json!(crate::engine::r2::names::name_check_line(&sess_text(), &foot_mine(), false, crate::engine::r3::agent_mode()).unwrap_or_default())
 }
 
 pub fn _foot_waiting_msg(_why: &str) -> Value {

@@ -58,10 +58,12 @@ pub fn record_roles(rec: &Value) -> Vec<String> {
     let jobs: Vec<Value> = match (rec.get("jobs"), rec.get("job")) {
         (Some(Value::Array(a)), _) => a.clone(),
         (_, Some(j)) if j.is_object() => vec![j.clone()],
+        // Comment (invariant): r3/roledirs.rs and r2/team.rs record the job as plain text ("job": "qa"), so today's sessions are checked by it
+        (_, Some(Value::String(s))) if !s.trim().is_empty() => vec![serde_json::json!({"role": s})],
         _ => vec![],
     };
     // Comment (decision): docs/specs/team-and-roles.md 1: a privilege is never a role, and worker is pointed to developer; no role is refused or bent for being unknown
-    let from_jobs = dedup(jobs.iter().flat_map(|j| texts(j.get("role").unwrap_or(&Value::Null))).map(|r| if name_part(&r) == "worker" { "developer".to_string() } else { r }));
+    let from_jobs = dedup(jobs.iter().flat_map(|j| if j.is_string() { texts(j) } else { texts(j.get("role").unwrap_or(&Value::Null)) }).map(|r| if name_part(&r) == "worker" { "developer".to_string() } else { r }));
     if !from_jobs.is_empty() {
         return from_jobs;
     }
@@ -354,6 +356,10 @@ mod tests {
         assert!(name_check_line("solo", &dev, false, true).unwrap().contains("'solo-developer'"));
         assert!(name_check_line("ui-developer", &dev, false, true).is_none());
         assert!(name_check_line("developer", &dev, false, true).unwrap().contains("'<area>-developer'"));
+        let today = serde_json::json!({"job": "developer", "roles": ["worker", "advisor"]});
+        assert!(name_check_line("msg-redirect", &today, false, true).unwrap().contains("'msg+redirect-developer'"));
+        assert_eq!(record_roles(&serde_json::json!({"job": "qa+docs"})), vec!["qa", "docs"]);
+        assert_eq!(record_roles(&serde_json::json!({"jobs": ["qa", {"role": "worker"}]})), vec!["qa", "developer"]);
     }
 
     #[test]

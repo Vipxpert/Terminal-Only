@@ -1283,10 +1283,6 @@
                             └── tests()
                                 └── a_reviews_rows_become_buttons() (L144-L157)
                         ├── contracts.rs
-                            ├── tests() (L268-L302)
-                                ├── contract_line_text() (L272-L276)
-                                ├── contract_op_list_and_bad() (L279-L284)
-                                └── format_roles_with_write_perm_cases() (L287-L301)
                             ├── contract_pin_outside() (L17-L35)
                             ├── contracts_for() (L38-L63)
                             ├── contract_line() (L66-L76)
@@ -1298,7 +1294,12 @@
                             ├── foot_advisor() (L198-L200)
                             ├── recent_milestones() (L202-L206)
                             ├── session_describe() (L208-L253)
-                            └── format_roles_with_write_perm() (L256-L265)
+                            ├── role_text() (L256-L263)
+                            ├── format_roles_with_write_perm() (L256-L265)
+                            └── tests() (L268-L302)
+                                ├── contract_line_text() (L272-L276)
+                                ├── contract_op_list_and_bad() (L279-L284)
+                                └── format_roles_with_write_perm_cases() (L287-L301)
                         ├── guard.rs
                             ├── check_waiting() (L18-L56)
                             ├── own_scope_covers() (L59-L63)
@@ -1735,7 +1736,7 @@
                                 ├── rename_keeps_the_old_name_as_an_alias() (L360-L386)
                                 ├── no_says_no_until_roles_change() (L389-L402)
                                 └── check_refuses_empty_and_long() (L405-L410)
-                        └── deskguard.rs
+                        ├── deskguard.rs
                             ├── win() (L23-L38)
                                 ├── GetForegroundWindow() (L26-L26)
                                 ├── GetWindowTextW() (L27-L27)
@@ -1771,6 +1772,23 @@
                             ├── desk_note_cancel() (L460-L474)
                             └── tests() (L477-L504)
                                 └── answer_guards_and_console() (L481-L503)
+                        └── footlines.rs
+                            ├── s() (L14-L16)
+                            ├── strs() (L18-L20)
+                            ├── sess_text() (L22-L24)
+                            ├── register_footer_rules_r2() (L27-L40)
+                            ├── _foot_this_session() (L42-L48)
+                            ├── _foot_name_check() (L51-L53)
+                            ├── _foot_waiting_msg() (L55-L64)
+                            ├── _foot_waiting() (L66-L79)
+                            ├── _foot_owed_reply() (L81-L97)
+                            ├── _foot_deadlock() (L99-L118)
+                            ├── _foot_inherited() (L120-L133)
+                            ├── _foot_delegated() (L135-L152)
+                            ├── _foot_advisor() (L154-L167)
+                            ├── _foot_advised() (L169-L174)
+                            ├── _foot_split_from() (L176-L180)
+                            └── _foot_contracts() (L182-L194)
                     ├── /r4
                         ├── layered.rs
                             ├── py_repr() (L20-L48)
