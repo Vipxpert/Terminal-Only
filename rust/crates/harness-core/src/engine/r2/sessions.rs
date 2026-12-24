@@ -472,6 +472,7 @@ pub fn touch_session(p: &mut Value) -> Result<(), String> {
     }
     rec["used"] = json!(used.into_iter().collect::<Vec<_>>());
     reg[&sess] = rec;
+    super::githolder::on_touch(&reg, &sess);
     let _ = save_json(Path::new(&sp), &reg);
     Ok(())
 }

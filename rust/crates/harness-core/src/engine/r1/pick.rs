@@ -208,6 +208,7 @@ fn pick_in(path: &str, branch: &str, todo: &[String], base: &str, local: &str, r
         run_git(&["update-ref", &format!("refs/heads/{}", branch), &head, local]);
     }
     print(&format!("  [PICKED] {} commit(s) onto {}: {}", todo.len(), branch, shorts));
+    crate::engine::r2::serves::after_pick(path, branch, base, &head);
     if push && !remote.is_empty() && !rref.is_empty() {
         // Comment (invariant): the harness builds the refspec from the picked commit and the branch it was fetched from, so the push only fast-forwards; a rejection is reported, never forced
         let (rc, out, err) = run_git_network(&["push", remote, &format!("{}:refs/heads/{}", head, branch)], 120, false);
