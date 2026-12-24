@@ -122,7 +122,8 @@ def main():
         with open(full, "w", encoding="utf-8") as f:
             f.write(body)
     # Comment: the limits themselves, reached the way the owner sets them now: --session-role <session> ba narrows the privileges; a chat cannot widen them back
-    out = owner(ws3, "ba0", "ba")
+    # Comment: ba0 gets a territory beside ba1's (src/api/** next to src/ui/**): a whole-project ba would rightly refuse ba1 (one advisor per territory), checked on its own in ws5 below
+    out = owner(ws3, "ba0", "ba on src/api/**")
     check("the owner's --session-role ba narrows to [advisor+worker] limited to docs/prototypes/, docs/specs/", reg(ws3)["ba0"].get("roles") == ["advisor", "worker"] and reg(ws3)["ba0"].get("worker_limit") == ["docs/prototypes/", "docs/specs/"], (out[:1200], reg(ws3).get("ba0")))
     out = run(ws3, "ba0", "@SCOPE code | src/ui/a.py")
     check("a ba the owner narrowed is refused code", "[REFUSED]" in out and "docs/prototypes/, docs/specs/" in out and "[SCOPE] ba0 scope set" not in out, out[:1500])
@@ -158,6 +159,11 @@ def main():
           "[SCOPE] qa0 scope set" in out2 and "TREE SYNC REMINDER" not in out2 and os.path.isfile(os.path.join(ws3, "tests", "new_suite", "invite_test.py")), out2[:2500])
     out3 = run(ws3, "qa0", "@SCOPE code | src/ui/a.py")
     check("qa is refused src/", "[REFUSED]" in out3 and "tests/, docs/debug/" in out3, out3[:1500])
+
+    ws5 = tempfile.mkdtemp(prefix="harness-role-kernel5-")
+    owner(ws5, "whole", "ba")
+    out = owner(ws5, "part", "ba on src/ui/**")
+    check("a ba of the whole project refuses a second ba on part of it (one advisor per territory)", "already the advisor" in out and reg(ws5)["part"].get("advisor_domain") != "ba", (out[:1200], reg(ws5).get("part")))
 
     # 7. Manual chat in-script @ROLE change confirmed interactively at the terminal (N015/N031 parity): the question is answered at a pseudo-terminal as a person does.
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))

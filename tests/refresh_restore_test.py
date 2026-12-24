@@ -33,6 +33,7 @@ W = lambda text: {"words": text}
 SKILL = {"id": "rfskill", "kind": "skill", "description": "a refresh fixture", "rules": [
     {"id": "step", "layers": [{"id": "look", "text": SKILL_L1, "exits": [{"when": W("the step is needed"), "go": "next"}]},
                               {"id": "do", "text": SKILL_L2, "exits": [{"when": W("the step is done"), "go": "first"}]}]}]}
+SKILL2 = json.loads(json.dumps(SKILL).replace("rfskill", "rfskill2").replace("SKILL-L1-7Q", "SKILL2-L1-7Q").replace("SKILL-L2-7Q", "SKILL2-L2-7Q"))
 RESULTS = []
 STEP = [0]
 
@@ -142,6 +143,11 @@ with open(sk, "w") as f:
 out = cli(WS, "--context-import", sk)
 sent, said = approve("rfskill", WS)
 check("the layered skill is imported and approved", sent and os.path.isdir(os.path.join(WS, ".agents", "skills", "rfskill")), out + said)
+with open(sk, "w") as f:
+    json.dump(SKILL2, f)
+out = cli(WS, "--context-import", sk)
+sent, said = approve("rfskill2", WS)
+check("a second layered skill is imported and approved", sent, out + said)
 git(WS, "add", ".")
 git(WS, "commit", "-qm", "start")
 
@@ -169,12 +175,15 @@ check("an entry whose text cannot be found is still named, and said to be missin
 # 2) a host compaction: the session in a worktree, the hook started in the main folder
 git(WS, "worktree", "add", "-q", WT, "-b", "side")
 cli(WT, "--workspace", WT, "--new-turn", "ev-2")
+# Comment: the safe side of a shared approval (PM-450): a skill whose text in the worktree differs from what the user approved is not approved there
+lj = os.path.join(WT, ".agents", "skills", "rfskill2", "layers.json")
+with open(lj, encoding="utf-8") as f:
+    text = f.read()
+with open(lj, "w", encoding="utf-8") as f:
+    f.write(text.replace("SKILL2-L1-7Q", "SKILL2-EDIT-7Q"))
 seen = chat(WT, "beta", SID_B, "@LIST_DIR /")
 check("a skill the user approved in the main folder fits a session in its worktree", SKILL_L1 in flat(seen), seen)
-# Comment: approved again in the worktree, so the refresh checks below do not hang on the check above
-sent, said = approve("rfskill", WT)
-check("the skill is approved in the worktree", sent, said)
-chat(WT, "beta", SID_B, "@LIST_DIR /")
+check("a skill whose text in the worktree differs from the approved one is not approved there", "SKILL2-L1-7Q" in text and "SKILL2-EDIT-7Q" not in seen and "SKILL2-L1-7Q" not in seen, [l[:200] for l in seen.split("\n") if "SKILL2" in l or "rfskill2" in l])
 note_b, case_b, rule_b, moved_b, read_b, _ = open_all(WT, "beta", SID_B)
 check("in the worktree the skill moves to its second layer too", SKILL_L2 in flat(moved_b), moved_b)
 check("and the entry is read there", all(k in read_b for k in KB), read_b)
@@ -207,12 +216,12 @@ check("the big session holds 30 opened notes", len(notes) == 30, len(notes))
 MORE = re.compile(r"=== (OUTPUT CUT|RULES CONTINUED)")
 
 
-def parts_of(body):
-    parts = [chat(WS, "gamma", SID_C, body)]
+def parts_of(body, mode=None):
+    parts = [chat(WS, "gamma", SID_C, body, extra=mode)]
     for _ in range(10):
         if not MORE.search(parts[-1]):
             break
-        parts.append(chat(WS, "gamma", SID_C, "@MORE"))
+        parts.append(chat(WS, "gamma", SID_C, "@MORE", extra=mode))
     return parts
 
 
@@ -224,14 +233,16 @@ def judge_big(where, parts):
     check("%s: the runs joined hold every opened note in full, and the goal" % where, not lost and flat(GOAL) in joined, (lost, len(parts)))
 
 
-judge_big("a lone @L1_REFRESH", parts_of("@L1_REFRESH a summary replaced the turns | High"))
-first = chat(WS, "gamma", SID_C, "@L1_REFRESH a summary replaced the turns | High")
-again = parts_of("@L1_REFRESH sent again before the rest was read | High")
 held = lambda out: [n[:14] for n in notes if flat(n) in flat(out)] + (["goal"] if flat(GOAL) in flat(out) else [])
-check("a second @L1_REFRESH sent before the rest was read starts again from the beginning", held(again[0]) == held(first) and held(first), (held(first), held(again[0])))
-judge_big("the second @L1_REFRESH", again)
-chat(WS, "gamma", SID_C, "@PROBE /big.txt | Lines | 1-400")
-judge_big("a lone @L1_REFRESH after a long run", parts_of("@L1_REFRESH after a long run | High"))
+# Comment: both ways a Claude Code chat runs: the plain mode and the experimental context mode; the host keeps only a preview of any output over its limit in either
+for label, mode in (("plain mode", None), ("experimental context mode", {"LLM_HARNESS_EXPERIMENTAL_CONTEXT": "1"})):
+    judge_big("%s, a lone @L1_REFRESH" % label, parts_of("@L1_REFRESH a summary replaced the turns | High", mode))
+    first = chat(WS, "gamma", SID_C, "@L1_REFRESH a summary replaced the turns | High", extra=mode)
+    again = parts_of("@L1_REFRESH sent again before the rest was read | High", mode)
+    check("%s, a second @L1_REFRESH sent before the rest was read starts again from the beginning" % label, held(again[0]) == held(first) and held(first), (held(first), held(again[0])))
+    judge_big("%s, the second @L1_REFRESH" % label, again)
+    chat(WS, "gamma", SID_C, "@PROBE /big.txt | Lines | 1-400", extra=mode)
+    judge_big("%s, a lone @L1_REFRESH after a long run" % label, parts_of("@L1_REFRESH after a long run | High", mode))
 print("test workspace: " + TMP)
 print("refresh restore: %d/%d checks passed" % (sum(RESULTS), len(RESULTS)))
 sys.exit(0 if all(RESULTS) else 1)
