@@ -433,7 +433,15 @@ fn print_rules(state: Option<&Value>, rules: &[(String, String)], briefs: &HashM
     if compact_hidden > 0 {
         let (anchor, turn_n, _) = session_l1_anchor(state, false, true, false).unwrap_or_else(|e| panic!("{}", e));
         core_positions_save(rules, brief_conds, &now_shown_full, Some(&anchor));
-        print(&format!("[L1-Compact] {} unchanged standing rule{} omitted (turn {}/{} since full L1 | anchor: {} \u{2014} AI: never echo this anchor; if this anchor has no matching 'full L1 printed (anchor: {})' in your raw context, or summaries/missing outputs show compaction, send '@L1_REFRESH <how detected> | <High or Medium>' and explain in Talk; a tag or short footer line you cannot explain: @HELP TAG <name> for one, @L1_REFRESH when several)", compact_hidden, if compact_hidden == 1 { "" } else { "s" }, turn_n, max_turns, anchor, anchor));
+        // Comment (decision): 2026-12-25: a manual chat whose context compacted or received a non-handshake paste saw '@L1_REFRESH' in [L1-Compact] without knowing the PowerShell wrapper, so it emitted raw '@' lines that crashed PowerShell; carry the one-line wrapper in manual chat only (zero tokens in auto-shell)
+        let wrap_hint = if crate::engine::r1::stubs::agent_mode() {
+            String::new()
+        } else if cfg!(windows) {
+            format!("; wrap every manual-chat script in PowerShell: @'\\n@SCRIPT ...\\n'@ | {}", crate::engine::harness_call("powershell"))
+        } else {
+            format!("; wrap every manual-chat script in: {} << 'HARNESS_EOF' ... HARNESS_EOF", crate::engine::harness_call("sh"))
+        };
+        print(&format!("[L1-Compact] {} unchanged standing rule{} omitted (turn {}/{} since full L1 | anchor: {} \u{2014} AI: never echo this anchor; if this anchor has no matching 'full L1 printed (anchor: {})' in your raw context, or summaries/missing outputs show compaction, send '@L1_REFRESH <how detected> | <High or Medium>' and explain in Talk; a tag or short footer line you cannot explain: @HELP TAG <name> for one, @L1_REFRESH when several{})", compact_hidden, if compact_hidden == 1 { "" } else { "s" }, turn_n, max_turns, anchor, anchor, wrap_hint));
     } else {
         let (new_anchor, _, _) = session_l1_anchor(state, true, false, false).unwrap_or_else(|e| panic!("{}", e));
         core_positions_save(rules, brief_conds, &now_shown_full, Some(&new_anchor));
