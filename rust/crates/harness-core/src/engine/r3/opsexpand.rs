@@ -475,9 +475,11 @@ pub fn expand_copy_from_ops(p: &mut Value) {
 #[cfg(test)]
 mod copy_from_tests {
     use super::*;
+    static CWD_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
     #[test]
     fn copy_from_file_dir_slice_and_replace() {
+        let _guard = CWD_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let base = std::env::temp_dir().join(format!("copy-from-test-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&base);
         let ws = base.join("ws");
@@ -515,6 +517,117 @@ mod copy_from_tests {
         std::env::set_current_dir(prev).unwrap();
         let _ = std::fs::remove_dir_all(&base);
     }
+
+    #[test]
+    fn translate_shell_read_runs_converts_simple_cat_and_ls() {
+        let _guard = CWD_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let base = std::env::temp_dir().join(format!("translate-run-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(base.join("sub")).unwrap();
+        std::fs::write(base.join("a.txt"), "hello\n").unwrap();
+        let prev = std::env::current_dir().unwrap();
+        std::env::set_current_dir(&base).unwrap();
+
+        let mut p = json!({
+            "runs": [
+                {"cmd": "Get-Content a.txt"},
+                {"cmd": "Get-ChildItem -Recurse sub"},
+                {"cmd": "cat a.txt | wc -l"}
+            ],
+            "probes": [],
+            "list_dir": [],
+            "list_rec": []
+        });
+        translate_shell_read_runs(&mut p);
+        assert_eq!(vget(&p, "runs").as_array().unwrap().len(), 1, "piped command stays in runs");
+        assert_eq!(vget(&p, "probes"), &json!(["/a.txt | Lines | all"]));
+        assert_eq!(vget(&p, "list_rec"), &json!(["/sub"]));
+
+        std::env::set_current_dir(prev).unwrap();
+        let _ = std::fs::remove_dir_all(&base);
+    }
+}
+
+/// Auto-translate simple single-line shell file-read (`cat`, `Get-Content`, `type`) and
+/// directory-listing (`ls`, `dir`, `Get-ChildItem`) `@RUN` commands into native `@PROBE` / `@LIST_DIR` / `@LIST_RECURSIVE`
+/// with a `[TIP]` so the AI's turn isn't wasted; complex piped/multi-line shell reads still run with a gentle `[TIP]`.
+pub fn translate_shell_read_runs(p: &mut Value) {
+    let runs = match vget(p, "runs").as_array() {
+        Some(a) if !a.is_empty() => a.clone(),
+        _ => return,
+    };
+    let mut kept: Vec<Value> = Vec::new();
+    let mut add_probes: Vec<Value> = Vec::new();
+    let mut add_list_dir: Vec<Value> = Vec::new();
+    let mut add_list_rec: Vec<Value> = Vec::new();
+    for r in runs {
+        let cmd = py_str(vget(&r, "cmd")).trim().to_string();
+        let has_shell_ops = cmd.contains('\n') || ["|", "&", ";", ">", "<", "`", "$("].iter().any(|op| cmd.contains(op));
+        if !has_shell_ops {
+            let toks: Vec<String> = cmd
+                .split_whitespace()
+                .map(|t| t.trim_matches(|c| c == '"' || c == '\'').to_string())
+                .filter(|t| !t.is_empty())
+                .collect();
+            if let Some(first) = toks.first() {
+                let prog = first.to_ascii_lowercase();
+                if matches!(prog.as_str(), "cat" | "get-content" | "gc" | "type") {
+                    let args: Vec<&str> = toks[1..].iter().map(String::as_str).filter(|a| !a.starts_with('-')).collect();
+                    if args.len() == 1 {
+                        let rel_raw = norm(args[0]);
+                        if let Some(rel) = safe_rel(&rel_raw, false).filter(|s| !s.is_empty() && isfile(s)) {
+                            println!("  [TIP] ran '@RUN {cmd}' as '@PROBE /{rel} | Lines | all' instead of raw shell — use @PROBE directly next time.");
+                            add_probes.push(json!(format!("/{rel} | Lines | all")));
+                            continue;
+                        }
+                    }
+                } else if matches!(prog.as_str(), "ls" | "dir" | "get-childitem" | "gci") {
+                    let recursive = toks[1..].iter().any(|a| {
+                        let al = a.to_ascii_lowercase();
+                        al == "-r" || al == "-recurse" || al == "-la" && false || (a.starts_with('-') && !a.starts_with("--") && a.contains('R'))
+                    });
+                    let args: Vec<&str> = toks[1..].iter().map(String::as_str).filter(|a| !a.starts_with('-')).collect();
+                    if args.len() <= 1 {
+                        let raw_dir = args.first().copied().unwrap_or(".");
+                        let rel_raw = norm(raw_dir);
+                        let target = if rel_raw.is_empty() || rel_raw == "." {
+                            Some(String::new())
+                        } else {
+                            safe_rel(&rel_raw, false).filter(|s| isdir(s))
+                        };
+                        if let Some(rel) = target {
+                            let display = if rel.is_empty() { "/".to_string() } else { format!("/{rel}") };
+                            let directive = if recursive { "@LIST_RECURSIVE" } else { "@LIST_DIR" };
+                            println!("  [TIP] ran '@RUN {cmd}' as '{directive} {display}' instead of raw shell — use {directive} directly next time.");
+                            if recursive {
+                                add_list_rec.push(json!(display));
+                            } else {
+                                add_list_dir.push(json!(display));
+                            }
+                            continue;
+                        }
+                    }
+                }
+            }
+        }
+        let low = cmd.to_ascii_lowercase();
+        if low.contains("get-content") || low.contains("get-childitem") || low.contains("select-string") {
+            println!("  [TIP] this @RUN reads/lists files with shell commands — prefer @PROBE / @FIND / @GREP / @LIST_DIR (or <name>::/<path> for @ATTACHed folders) next time.");
+        }
+        kept.push(r);
+    }
+    p["runs"] = json!(kept);
+    let append_to = |p: &mut Value, key: &str, items: Vec<Value>| {
+        if items.is_empty() {
+            return;
+        }
+        let mut arr = vget(p, key).as_array().cloned().unwrap_or_default();
+        arr.extend(items);
+        p[key] = json!(arr);
+    };
+    append_to(p, "probes", add_probes);
+    append_to(p, "list_dir", add_list_dir);
+    append_to(p, "list_rec", add_list_rec);
 }
 
 /// @DELETE_FILE on a folder or glob becomes one delete per file.

@@ -868,6 +868,7 @@ fn script_body(mut p: Value, raw_txt: String, shell: String, mut state: Value, t
     if t(&p, "notes") {
         execute_note_ops(&arr(&p, "notes"));
     }
+    translate_shell_read_runs(&mut p);
     let run_shell = opt_str(&state, "shell").unwrap_or_else(|| shell.clone());
     let prior_failed = (t(&p, "git") && !git_ok) || (t(&p, "ops") && RUN_FAILED.load(std::sync::atomic::Ordering::SeqCst));
     let watched = if t(&p, "runs") { watch_other_scopes(sess_opt) } else { None };

@@ -4,6 +4,7 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- feat(run): auto-translate simple shell file-read (`cat`, `Get-Content`, `type`) and directory-list (`ls`, `dir`, `Get-ChildItem`) `@RUN` commands into native `@PROBE` / `@LIST_DIR` / `@LIST_RECURSIVE` with a `[TIP]` (and emit a non-blocking `[TIP]` on complex shell reads) so the AI's turn is never wasted
 - fix(rules,docs): ban using `@RUN`/`@RUN_BLOCK` as a file browser/reader in `[L1-Script]` (pointing sibling-repo reads to `@ATTACH` `name::/<path>` / `case/coordination`), hide the manual-chat `@CONFIRM` guide from auto-shell by moving it to `[L1-Harness] (chat)`, and record the audience-hiding principle ("hide instead of forbid") in `docs/specs/layered-writing.md`
 - feat(copy): extend existing `@NEW_FILE /<dst> from <project>:/<src> [| replace] [| <first> | <stop>]` for zero-token verbatim file and recursive folder transfer across registered/`@ATTACH`/`@PEER` projects (or same workspace), and add `=== NEW FROM ===` inside `@HUNK` to snap-and-replace a symbol `#scope` verbatim without adding any new `@`-directive
 - fix(trust,desk): switch back to `base` and delete empty, clean checkpoint branches on `--trust off`, and print a `[DESK HINT]` in `desk_waits_unseen` listing any already-open live desk tabs in the workspace when a chat queues under a different `@SESSION` name
