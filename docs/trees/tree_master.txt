@@ -532,7 +532,11 @@
                             ├── line_slice() (L28-L32)
                             ├── read_or_raise() (L34-L36)
                             ├── show_lines() (L39-L46)
-                            └── run_probe() (L48-L168)
+                            ├── run_probe() (L48-L168)
+                            ├── out_of_scope_probe_tip_for() (L175-L185)
+                            ├── out_of_scope_probe_tip() (L187-L199)
+                            └── probe_scope_tests() (L202-L214)
+                                └── out_of_scope_probe_tip_flags_outside_files_and_skips_trees_and_unscoped() (L206-L213)
                         ├── refs.rs
                             ├── const_name() (L25-L31)
                             ├── RepoLines() (L37-L37)

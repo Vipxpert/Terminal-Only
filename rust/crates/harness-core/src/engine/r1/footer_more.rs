@@ -231,6 +231,9 @@ pub fn main_drift_file_owners() -> std::collections::BTreeMap<String, (String, u
 // Comment (decision): the owner works on two machines and wanted unfinished work parked on a branch to be noticed on the other one instead of forgotten (2026-12-07); git does not record which machine pushed, so a remote branch with commits no local branch holds stands in for "pushed from elsewhere", and what to do with it stays the user's call
 pub fn _foot_parked(_why: &str) -> FootText {
     let rows = foot_memo("parked", parked_rows);
+    if rows.is_empty() {
+        return FootText::One(String::new());
+    }
     let mut scope_hits: Vec<String> = Vec::new();
     if let Some(sess) = foot_session() {
         let sp = sessions_path();

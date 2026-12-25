@@ -60,6 +60,9 @@ pub fn run_probe(spec: &str) {
     }
     let tot = lines.len() as i64;
     print(&format!("\n=== FILE: /{} (Total: {}L | Line-1 Header: {}) ===", rel, tot, ensure_line1_header(&rel, &text).1));
+    if let Some(tip) = out_of_scope_probe_tip(&rel) {
+        print(&tip);
+    }
     let range_src = if target.is_empty() { parts.get(1).cloned().unwrap_or_default() } else { target.clone() };
     let m = RANGE.captures(&range_src);
     let rel_spec = parts.get(3).map_or(String::new(), |s| s.trim().to_string());
@@ -164,5 +167,48 @@ pub fn run_probe(spec: &str) {
         let scope_label = if applied.is_empty() { tl.to_string() } else { format!("{} ({})", tl, applied) };
         print(&format!("--- [On-Disk Lines {}-{} of {} | Scope: {}{}] ---", s_lo + 1, cut, tot, scope_label, more));
         show_lines(&rel, &lines, s_lo, cut);
+    }
+}
+
+/// Pure helper: return a non-blocking `[TIP]` when a session holding an active `@SCOPE`
+/// probes a non-tree file outside its claimed scope (referencing is allowed; editing needs `@SCOPE`).
+pub(crate) fn out_of_scope_probe_tip_for(rel: &str, scope_paths: &[String]) -> Option<String> {
+    if scope_paths.is_empty() || is_tree_file(rel) {
+        return None;
+    }
+    if scope_paths.iter().any(|pat| crate::engine::scope_path_covers(rel, pat)) {
+        return None;
+    }
+    Some(format!(
+        "  [TIP] /{rel} is outside your claimed scope (read-only reference is fine; expand @SCOPE before editing it)."
+    ))
+}
+
+fn out_of_scope_probe_tip(rel: &str) -> Option<String> {
+    let sess = crate::engine::foot_session()?;
+    let reg = crate::engine::r1::io::load_json(&crate::engine::sessions_path(), serde_json::json!({}));
+    let paths: Vec<String> = reg
+        .get("sessions")
+        .and_then(|s| s.get(&sess))
+        .and_then(|r| r.get("scope"))
+        .and_then(|sc| sc.get("paths"))
+        .and_then(serde_json::Value::as_array)
+        .map(|a| a.iter().filter_map(|v| v.as_str().map(String::from)).collect())
+        .unwrap_or_default();
+    out_of_scope_probe_tip_for(rel, &paths)
+}
+
+#[cfg(test)]
+mod probe_scope_tests {
+    use super::*;
+
+    #[test]
+    fn out_of_scope_probe_tip_flags_outside_files_and_skips_trees_and_unscoped() {
+        let scope = vec!["src/billing/**".to_string(), "src/main.rs".to_string()];
+        assert!(out_of_scope_probe_tip_for("src/billing/webhook.rs", &scope).is_none());
+        assert!(out_of_scope_probe_tip_for("docs/trees/tree_master.txt", &scope).is_none());
+        assert!(out_of_scope_probe_tip_for("src/auth/login.rs", &[]).is_none());
+        let tip = out_of_scope_probe_tip_for("src/auth/login.rs", &scope).expect("should warn on out-of-scope probe");
+        assert!(tip.contains("[TIP]") && tip.contains("outside your claimed scope"), "{tip}");
     }
 }
