@@ -4,6 +4,8 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- feat(launcher): route `run.sh` and `run.cmd` install/update steps (`--launch`, `--update-guard`, `--install-step refusal|changes|merge-tokens|ensure-git|setup-extras`) through `llm_harness_engine` when present, allowing engine-only installs without `harness.py` or Python while keeping Python fallback when no engine binary is built yet; verified with new engine-only checks in `tests/install_launch_test.py`.
+
 - fix(guard): extend `parked_file_owners()` (`r1/footer_more.rs`) with `local_unmerged_branch_files()` so edits touching files modified on local unmerged feature/swarm branches are refused even after the other session wrapped up and released its `@SCOPE` (overridable via `--allow-parked <branch>`)
 
 - feat(probe,perf): emit a non-blocking yellow `[TIP]` in `@PROBE` (`r1/probe.rs`) when probing a non-tree file outside the current session's claimed `@SCOPE` (allowing read-only referencing while flagging scope boundaries); fast-return `_foot_parked()` (`r1/footer_more.rs`) when no parked branches exist to skip unnecessary per-turn `parked_file_owners()` git scans

@@ -22,22 +22,36 @@ if defined RUST_BIN if not defined LLM_INSTALL_ONLY if not defined LLM_HARNESS_I
     if errorlevel 1 if defined LLM_HARNESS_PAUSE pause
     exit /b %errorlevel%
 )
-:: Comment (constraint): every step below runs python, and a double-clicked window closes the moment cmd exits, so a missing python, or the Store stub that answers to the name while no real Python is installed, must stop here with a message and a pause; without it the window vanished at once (seen 2026-12-05 on a PC part-way through moving to a machine-wide Python)
-python -c "import sys" >nul 2>&1
-if errorlevel 1 (
-    echo ERROR: Python could not be started: python is missing from PATH, or it is the Microsoft Store stub.
-    echo Install Python from python.org, but do NOT click the big highlighted Download button: it gets the Installer MSIX, the Python install manager. Take Windows installer 64-bit, the .exe, or the .msi instead, tick Install for all users and Add Python to environment variables, turn off the python.exe and python3.exe App execution aliases, then run this again.
-    if defined LLM_HARNESS_PAUSE pause
-    exit /b 1
+set "ENGINE_BIN="
+if exist "%~dp0bin\llm_harness_engine.exe" set "ENGINE_BIN=%~dp0bin\llm_harness_engine.exe"
+if not defined ENGINE_BIN if exist "%USERPROFILE%\.llm_harness\bin\llm_harness_engine.exe" set "ENGINE_BIN=%USERPROFILE%\.llm_harness\bin\llm_harness_engine.exe"
+if not defined ENGINE_BIN if exist "%~dp0rust\dist\windows-x86_64\llm_harness_engine.exe" set "ENGINE_BIN=%~dp0rust\dist\windows-x86_64\llm_harness_engine.exe"
+if not defined ENGINE_BIN if exist "%~dp0rust\target\release\llm_harness_engine.exe" set "ENGINE_BIN=%~dp0rust\target\release\llm_harness_engine.exe"
+if not defined ENGINE_BIN if exist "%~dp0rust\target\debug\llm_harness_engine.exe" set "ENGINE_BIN=%~dp0rust\target\debug\llm_harness_engine.exe"
+:: Comment (constraint): when no Rust engine binary is present yet, the legacy steps below run python, and a double-clicked window closes the moment cmd exits, so a missing python, or the Store stub that answers to the name while no real Python is installed, must stop here with a message and a pause; without it the window vanished at once (seen 2026-12-05 on a PC part-way through moving to a machine-wide Python)
+if not defined ENGINE_BIN (
+    python -c "import sys" >nul 2>&1
+    if errorlevel 1 (
+        echo ERROR: Python could not be started: python is missing from PATH, or it is the Microsoft Store stub.
+        echo Install Python from python.org, but do NOT click the big highlighted Download button: it gets the Installer MSIX, the Python install manager. Take Windows installer 64-bit, the .exe, or the .msi instead, tick Install for all users and Add Python to environment variables, turn off the python.exe and python3.exe App execution aliases, then run this again.
+        if defined LLM_HARNESS_PAUSE pause
+        exit /b 1
+    )
 )
 :: Comment (constraint): an install replaces the copy in the install folder while it runs, and cmd reads a batch file as it runs, so each hand-over and its exit /b stay on one line
 :: Comment (constraint): a hand-over that fails (a traceback in the installed harness) must also wait for a key in a double-clicked window, or its message vanishes with the window
+if /i "%~dp0"=="%USERPROFILE%\.llm_harness\" if exist "%~dp0bin\llm_harness_engine.exe" "%~dp0bin\llm_harness_engine.exe" --launch %* && exit /b 0 || ((if defined LLM_HARNESS_PAUSE pause) & exit /b 1)
 if /i "%~dp0"=="%USERPROFILE%\.llm_harness\" python "%~dp0harness.py" --launch %* && exit /b 0 || ((if defined LLM_HARNESS_PAUSE pause) & exit /b 1)
-if not defined LLM_HARNESS_INSTALLING if exist "%USERPROFILE%\.llm_harness\run.cmd" set "LLM_HARNESS_SOURCE=%~dp0" & python "%USERPROFILE%\.llm_harness\harness.py" --launch %* && exit /b 0 || ((if defined LLM_HARNESS_PAUSE pause) & exit /b 1)
+if not defined LLM_HARNESS_INSTALLING if exist "%USERPROFILE%\.llm_harness\run.cmd" if exist "%USERPROFILE%\.llm_harness\bin\llm_harness_engine.exe" set "LLM_HARNESS_SOURCE=%~dp0" & "%USERPROFILE%\.llm_harness\bin\llm_harness_engine.exe" --launch %* && exit /b 0 || ((if defined LLM_HARNESS_PAUSE pause) & exit /b 1)
+if not defined LLM_HARNESS_INSTALLING if exist "%USERPROFILE%\.llm_harness\run.cmd" if exist "%USERPROFILE%\.llm_harness\harness.py" set "LLM_HARNESS_SOURCE=%~dp0" & python "%USERPROFILE%\.llm_harness\harness.py" --launch %* && exit /b 0 || ((if defined LLM_HARNESS_PAUSE pause) & exit /b 1)
 :: Comment (invariant): a first install runs this folder's own files with the user's rights, so it too refuses while a chat is trusted here or its trusted work waits for review (exit code 3 from install_refusal)
 :: Comment (invariant): the check fails closed: any other non-zero exit (a traceback in this folder's harness.py) stops the install too, and its error stays visible; it used to be hidden and only exit code 3 or more stopped, so a crashing check installed anyway
 if not defined LLM_HARNESS_INSTALLING (
-    python -c "import importlib.util,sys; s=importlib.util.spec_from_file_location('lh',sys.argv[1]); m=importlib.util.module_from_spec(s); s.loader.exec_module(m); w=m.install_refusal(sys.argv[2]); w and print(w); sys.exit(3 if w else 0)" "%~dp0harness.py" "%~dp0."
+    if defined ENGINE_BIN (
+        "%ENGINE_BIN%" --install-step refusal "%~dp0."
+    ) else (
+        python -c "import importlib.util,sys; s=importlib.util.spec_from_file_location('lh',sys.argv[1]); m=importlib.util.module_from_spec(s); s.loader.exec_module(m); w=m.install_refusal(sys.argv[2]); w and print(w); sys.exit(3 if w else 0)" "%~dp0harness.py" "%~dp0."
+    )
     if errorlevel 1 (
         if not errorlevel 3 echo ERROR: the check whether a chat is trusted here failed ^(its error is above^), so nothing was installed.
         if defined LLM_HARNESS_PAUSE pause
@@ -80,10 +94,15 @@ if defined TOK_STATUS (
 )
 :: Comment (decision): --update-guard runs before the upstream check so an empty leftover branch (with or without an upstream) is switched back to main first; in a user's clone it also offers to set aside local edits/commits (exit 3 skips the update)
 set "UPDATE_SKIPPED="
-where python >nul 2>&1
-if not errorlevel 1 (
-    python "%~dp0harness.py" --update-guard "%~dp0."
+if defined ENGINE_BIN (
+    "%ENGINE_BIN%" --update-guard "%~dp0."
     if errorlevel 3 set "UPDATE_SKIPPED=1"
+) else (
+    where python >nul 2>&1
+    if not errorlevel 1 if exist "%~dp0harness.py" (
+        python "%~dp0harness.py" --update-guard "%~dp0."
+        if errorlevel 3 set "UPDATE_SKIPPED=1"
+    )
 )
 set "NO_UPSTREAM="
 if not defined UPDATE_SKIPPED (
@@ -110,7 +129,11 @@ if not defined UPDATE_SKIPPED if not defined NO_UPSTREAM (
         for %%M in (.terminal-only .llm_harness) do if not defined TOK_PICKED if exist "%~dp0%%M\" (
             set "TOK_PICKED=1"
             if defined LLM_SETUP_PULLED if exist "%~dp0%%M\tokens.json" (
-                python -c "import importlib.util,os,sys; h,bp,lp,tp=sys.argv[1:5]; s=importlib.util.spec_from_file_location('lh',h); m=importlib.util.module_from_spec(s); s.loader.exec_module(m); r=lambda p: open(p,encoding='utf-8').read() if os.path.isfile(p) else ''; out=m.merge_tokens_text(r(bp),r(lp),r(tp)); open(tp,'w',encoding='utf-8',newline='\n').write(out)" "%~dp0harness.py" "%TOK_BASE%" "%TOK_LOCAL%" "%~dp0%%M\tokens.json" >nul 2>&1 && set "TOK_MERGED=1"
+                if defined ENGINE_BIN (
+                    "%ENGINE_BIN%" --install-step merge-tokens "%TOK_BASE%" "%TOK_LOCAL%" "%~dp0%%M\tokens.json" >nul 2>&1 && set "TOK_MERGED=1"
+                ) else if exist "%~dp0harness.py" (
+                    python -c "import importlib.util,os,sys; h,bp,lp,tp=sys.argv[1:5]; s=importlib.util.spec_from_file_location('lh',h); m=importlib.util.module_from_spec(s); s.loader.exec_module(m); r=lambda p: open(p,encoding='utf-8').read() if os.path.isfile(p) else ''; out=m.merge_tokens_text(r(bp),r(lp),r(tp)); open(tp,'w',encoding='utf-8',newline='\n').write(out)" "%~dp0harness.py" "%TOK_BASE%" "%TOK_LOCAL%" "%~dp0%%M\tokens.json" >nul 2>&1 && set "TOK_MERGED=1"
+                )
             )
             if not defined TOK_MERGED copy /y "%TOK_LOCAL%" "%~dp0%%M\tokens.json" >nul 2>&1
         )
@@ -134,11 +157,13 @@ echo   source: %SOURCE_DIR%
 echo   target: %TARGET_DIR%
 echo.
 
-for %%F in (harness.py workflow_commands.txt) do (
-    if not exist "%SOURCE_DIR%%%F" (
-        echo ERROR: %%F is missing. Put it in the same folder as this setup file: %SOURCE_DIR%
-        goto :failed
-    )
+if not exist "%SOURCE_DIR%workflow_commands.txt" (
+    echo ERROR: workflow_commands.txt is missing. Put it in the same folder as this setup file: %SOURCE_DIR%
+    goto :failed
+)
+if not defined ENGINE_BIN if not exist "%SOURCE_DIR%harness.py" (
+    echo ERROR: harness.py is missing. Put it in the same folder as this setup file: %SOURCE_DIR%
+    goto :failed
 )
 
 :: Comment (invariant): an unfinished merge or a marker at the start of a line means the checkout may hold broken or half-merged files; installing it would replace a working harness with a broken one, so nothing is installed
@@ -157,17 +182,31 @@ call :getver "%SOURCE_DIR%harness.py" AVAILABLE
 if exist "%TARGET_DIR%\harness_core.py" (call :getver "%TARGET_DIR%\harness_core.py" INSTALLED_BEFORE) else call :getver "%TARGET_DIR%\harness.py" INSTALLED_BEFORE
 echo Harness version: %INSTALLED_BEFORE% -^> %AVAILABLE%
 set "PYTHON_UP_TO_DATE="
-if exist "%TARGET_DIR%\harness.py" python -c "import importlib.util,sys; s=importlib.util.spec_from_file_location('lh',sys.argv[1]); m=importlib.util.module_from_spec(s); s.loader.exec_module(m); sys.exit(1 if m.install_changes(sys.argv[2],sys.argv[3]) else 0)" "%SOURCE_DIR%harness.py" "%SOURCE_DIR%." "%TARGET_DIR%" 2>nul && set "PYTHON_UP_TO_DATE=1"
+if defined ENGINE_BIN (
+    if exist "%TARGET_DIR%\bin\llm_harness_engine.exe" (
+        "%ENGINE_BIN%" --install-step changes "%SOURCE_DIR%." "%TARGET_DIR%" >nul 2>&1 && set "PYTHON_UP_TO_DATE=1"
+    ) else if exist "%TARGET_DIR%\harness.py" (
+        "%ENGINE_BIN%" --install-step changes "%SOURCE_DIR%." "%TARGET_DIR%" >nul 2>&1 && set "PYTHON_UP_TO_DATE=1"
+    )
+) else if exist "%TARGET_DIR%\harness.py" if exist "%SOURCE_DIR%harness.py" (
+    python -c "import importlib.util,sys; s=importlib.util.spec_from_file_location('lh',sys.argv[1]); m=importlib.util.module_from_spec(s); s.loader.exec_module(m); sys.exit(1 if m.install_changes(sys.argv[2],sys.argv[3]) else 0)" "%SOURCE_DIR%harness.py" "%SOURCE_DIR%." "%TARGET_DIR%" 2>nul && set "PYTHON_UP_TO_DATE=1"
+)
 if defined PYTHON_UP_TO_DATE (
     echo The installed harness is up to date with %SOURCE_DIR%
     rem Comment (decision): a run by hand with nothing to install still gets the Docker step and the optional Claude Code step, or they ran only in installs, and those are --install-only runs that skip them (seen 2026-12-06); the same call follows the git check below
-    python -c "import importlib.util,sys; s=importlib.util.spec_from_file_location('lh',sys.argv[1]); m=importlib.util.module_from_spec(s); s.loader.exec_module(m); m.setup_extras()" "%SOURCE_DIR%harness.py" 2>nul
+    if defined ENGINE_BIN (
+        "%ENGINE_BIN%" --install-step setup-extras 2>nul
+    ) else if exist "%SOURCE_DIR%harness.py" (
+        python -c "import importlib.util,sys; s=importlib.util.spec_from_file_location('lh',sys.argv[1]); m=importlib.util.module_from_spec(s); s.loader.exec_module(m); m.setup_extras()" "%SOURCE_DIR%harness.py" 2>nul
+    )
     call :sync_rust_bin
     goto :end
 )
-for /f %%I in ('python -c "import time; print(time.strftime('%%Y%%m%%d-%%H%%M%%S'))"') do set "STAMP=%%I"
+set "STAMP="
+for /f %%I in ('powershell -NoProfile -Command "Get-Date -Format yyyyMMdd-HHmmss" 2^>nul') do set "STAMP=%%I"
+if not defined STAMP for /f %%I in ('python -c "import time; print(time.strftime('%%Y%%m%%d-%%H%%M%%S'))" 2^>nul') do set "STAMP=%%I"
 if not defined STAMP (
-    echo ERROR: Python could not be started to read the date.
+    echo ERROR: Could not read the date for setup temp folder.
     goto :failed
 )
 set "TEMP_DIR=%TARGET_DIR%\.setup-tmp-%STAMP%"
@@ -184,12 +223,14 @@ if not exist "%TEMP_DIR%" (
     goto :failed
 )
 
-:: Comment (decision): with harness_launcher.py here, the harness goes in as harness_core.py and the launcher as harness.py, so each run loads the compiled harness from its cache instead of compiling it (harness_launcher.py says how)
-if exist "%SOURCE_DIR%harness_launcher.py" (
-    copy /y "%SOURCE_DIR%harness.py" "%TEMP_DIR%\harness_core.py" >nul || goto :failed
-    copy /y "%SOURCE_DIR%harness_launcher.py" "%TEMP_DIR%\harness.py" >nul || goto :failed
-) else (
-    copy /y "%SOURCE_DIR%harness.py" "%TEMP_DIR%\harness.py" >nul || goto :failed
+:: Comment (decision): with harness_launcher.py here, the harness goes in as harness_core.py and the launcher as harness.py, so each run loads the compiled harness from its cache instead of compiling it (harness_launcher.py says how); when harness.py is absent, skip Python staging
+if exist "%SOURCE_DIR%harness.py" (
+    if exist "%SOURCE_DIR%harness_launcher.py" (
+        copy /y "%SOURCE_DIR%harness.py" "%TEMP_DIR%\harness_core.py" >nul || goto :failed
+        copy /y "%SOURCE_DIR%harness_launcher.py" "%TEMP_DIR%\harness.py" >nul || goto :failed
+    ) else (
+        copy /y "%SOURCE_DIR%harness.py" "%TEMP_DIR%\harness.py" >nul || goto :failed
+    )
 )
 copy /y "%SOURCE_DIR%workflow_commands.txt" "%TEMP_DIR%\workflow_commands.txt" >nul
 if errorlevel 1 goto :failed
@@ -219,9 +260,17 @@ if not defined LLM_SKIP_CBM if exist "%SOURCE_DIR%install_cbm.ps1" (
     start "" /b powershell -NoProfile -ExecutionPolicy Bypass -File "%SOURCE_DIR%install_cbm.ps1" "%TEMP_DIR%" >nul 2>&1 <nul
 )
 :: Comment (decision): trusted chats keep their checkpoints in git, so setup installs git when it is missing (winget on Windows); a failure is only a warning, since the harness itself runs without git
-python -c "import importlib.util,sys; s=importlib.util.spec_from_file_location('lh',sys.argv[1]); m=importlib.util.module_from_spec(s); s.loader.exec_module(m); w=m.ensure_git(); w and print('WARNING: '+w+' (trusted chats need git for their checkpoints)')" "%SOURCE_DIR%harness.py" 2>nul
+if defined ENGINE_BIN (
+    "%ENGINE_BIN%" --install-step ensure-git 2>nul
+) else if exist "%SOURCE_DIR%harness.py" (
+    python -c "import importlib.util,sys; s=importlib.util.spec_from_file_location('lh',sys.argv[1]); m=importlib.util.module_from_spec(s); s.loader.exec_module(m); w=m.ensure_git(); w and print('WARNING: '+w+' (trusted chats need git for their checkpoints)')" "%SOURCE_DIR%harness.py" 2>nul
+)
 :: Comment (decision): the owner wants setup to install Docker Desktop when Docker is missing and start it when it is stopped, so --sandbox and its tests work with no step by hand; only they need Docker, so a failure is only a warning; LLM_SKIP_DOCKER=1 skips it, for tests and offline installs; then the optional Claude Code step (LLM_SKIP_CLAUDE=1 skips it)
-python -c "import importlib.util,sys; s=importlib.util.spec_from_file_location('lh',sys.argv[1]); m=importlib.util.module_from_spec(s); s.loader.exec_module(m); m.setup_extras()" "%SOURCE_DIR%harness.py" 2>nul
+if defined ENGINE_BIN (
+    "%ENGINE_BIN%" --install-step setup-extras 2>nul
+) else if exist "%SOURCE_DIR%harness.py" (
+    python -c "import importlib.util,sys; s=importlib.util.spec_from_file_location('lh',sys.argv[1]); m=importlib.util.module_from_spec(s); s.loader.exec_module(m); m.setup_extras()" "%SOURCE_DIR%harness.py" 2>nul
+)
 if "%EXISTING%"=="1" (
     echo Existing harness installation detected. Upgrading...
     mkdir "%BACKUP_DIR%" 2>nul
@@ -240,12 +289,14 @@ if "%EXISTING%"=="1" (
 set "INSTALL_STARTED=1"
 
 :: Comment (order): the harness goes in before the launcher, so a launcher never starts without it; an install without the launcher removes a harness_core.py left from before only once its own harness.py is in place
-if exist "%TEMP_DIR%\harness_core.py" (
-    move /y "%TEMP_DIR%\harness_core.py" "%TARGET_DIR%\harness_core.py" >nul || goto :failed
+if exist "%TEMP_DIR%\harness.py" (
+    if exist "%TEMP_DIR%\harness_core.py" (
+        move /y "%TEMP_DIR%\harness_core.py" "%TARGET_DIR%\harness_core.py" >nul || goto :failed
+    )
+    move /y "%TEMP_DIR%\harness.py" "%TARGET_DIR%\harness.py" >nul
+    if errorlevel 1 goto :failed
+    if not exist "%SOURCE_DIR%harness_launcher.py" if exist "%TARGET_DIR%\harness_core.py" del /q "%TARGET_DIR%\harness_core.py"
 )
-move /y "%TEMP_DIR%\harness.py" "%TARGET_DIR%\harness.py" >nul
-if errorlevel 1 goto :failed
-if not exist "%SOURCE_DIR%harness_launcher.py" if exist "%TARGET_DIR%\harness_core.py" del /q "%TARGET_DIR%\harness_core.py"
 move /y "%TEMP_DIR%\workflow_commands.txt" "%TARGET_DIR%\workflow_commands.txt" >nul
 if errorlevel 1 goto :failed
 if exist "%TEMP_DIR%\knowledge\" (
