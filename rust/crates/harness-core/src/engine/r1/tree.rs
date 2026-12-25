@@ -365,30 +365,60 @@ pub fn tree_find_file(rel: &str) -> Option<String> {
 }
 
 // Comment (decision): keep tree_find_file() exact-match for @TREE /file probes; @TREE sync picks an exact match across all trees first, else the split tree owning the deepest matching parent folder.
-/// Pick the docs/trees/*.txt file for `@TREE sync`: exact file match first, then the tree listing the deepest matching parent folder, else None.
+/// Pick the docs/trees/*.txt file for `@TREE sync`: exact file match first, then longest multi-segment suffix match for subfolder-rooted split trees, then the tree listing the deepest matching parent folder, else None.
 pub fn tree_find_sync_target_in(rel: &str, trees: &[(String, Vec<String>)], is_dir: impl Fn(&str) -> bool) -> Option<String> {
     let target = rel.replace('\\', "/");
     let target = target.trim_start_matches('/');
     let target = target.strip_prefix("./").unwrap_or(target);
-    let mut best_dir: Option<(usize, String)> = None;
+    let mut best_file_suffix: Option<(usize, String)> = None;
+    let mut best_dir: Option<(usize, bool, String)> = None;
+    let norm = |p: &str| {
+        let s = p.replace('\\', "/");
+        let s = s.trim_start_matches('/');
+        s.strip_prefix("./").unwrap_or(s).to_string()
+    };
     for (name, lines) in trees {
-        let paths = strip_root_prefix_paths(lines, tree_node_paths(lines), &is_dir);
-        if paths.iter().any(|(_, p)| p == target) {
+        let raw_paths = tree_node_paths(lines);
+        let stripped = strip_root_prefix_paths(lines, raw_paths.clone(), &is_dir);
+        // Comment (workaround): PM-533 (2026-12-25): split trees rooted at a subfolder (e.g. /go_backend under apis/go_backend) have their root stripped when is_dir("go_backend") is false; check both raw and stripped paths so suffix matching still finds the right split tree instead of falling back to an alphabetically earlier tree with a shallow /apis stub
+        let all_paths: Vec<String> = stripped
+            .into_iter()
+            .map(|(_, p)| p)
+            .chain(raw_paths.into_iter().map(|(_, p)| norm(&p)))
+            .filter(|p| !p.is_empty())
+            .collect();
+        if all_paths.iter().any(|p| p == target) {
             return Some(name.replace('\\', "/"));
+        }
+        for p in &all_paths {
+            if p.contains('/') && target.ends_with(&format!("/{p}")) {
+                let segs = p.split('/').count();
+                if best_file_suffix.as_ref().map_or(true, |(bs, _)| segs > *bs) {
+                    best_file_suffix = Some((segs, name.replace('\\', "/")));
+                }
+            }
         }
         let mut dir = target.rsplit_once('/').map_or("", |(d, _)| d);
         while !dir.is_empty() {
-            if paths.iter().any(|(_, p)| p == dir) {
+            if all_paths.iter().any(|p| p == dir) {
                 let depth = dir.split('/').count();
-                if best_dir.as_ref().map_or(true, |(bd, _)| depth > *bd) {
-                    best_dir = Some((depth, name.replace('\\', "/")));
+                if best_dir.as_ref().map_or(true, |(bd, ex, _)| depth > *bd || (depth == *bd && !*ex)) {
+                    best_dir = Some((depth, true, name.replace('\\', "/")));
                 }
                 break;
+            }
+            for p in &all_paths {
+                if p.contains('/') && dir.ends_with(&format!("/{p}")) {
+                    let segs = p.split('/').count();
+                    if best_dir.as_ref().map_or(true, |(bd, _, _)| segs > *bd) {
+                        best_dir = Some((segs, false, name.replace('\\', "/")));
+                    }
+                }
             }
             dir = dir.rsplit_once('/').map_or("", |(d, _)| d);
         }
     }
-    best_dir.map(|(_, name)| name)
+    best_file_suffix.map(|(_, name)| name).or_else(|| best_dir.map(|(_, _, name)| name))
 }
 
 /// Find the docs/trees/*.txt file for `@TREE sync` on disk (exact file match, then deepest matching parent folder).
@@ -602,6 +632,34 @@ print(json.dumps({
         assert_eq!(
             tree_find_sync_target_in("untracked/new.py", &trees, |_| false),
             None
+        );
+        // PM-533 regression: subfolder-rooted split tree (/go_backend) must beat an alphabetically earlier tree that only has a shallow /apis folder
+        let split_trees = vec![
+            (
+                "docs/trees/tree_analytic_core_cache.txt".to_string(),
+                vec![
+                    "/halagames-tools".to_string(),
+                    format!("    {T_MID}/apis"),
+                    format!("        {T_END}other.py (Other)"),
+                ],
+            ),
+            (
+                "docs/trees/tree_go_backend.txt".to_string(),
+                vec![
+                    "/go_backend".to_string(),
+                    format!("    {T_MID}/internal"),
+                    format!("        {T_MID}/api"),
+                    format!("            {T_END}layered_rules_patch_handlers.go (Handlers)"),
+                ],
+            ),
+        ];
+        assert_eq!(
+            tree_find_sync_target_in("apis/go_backend/internal/api/layered_rules_patch_handlers.go", &split_trees, |d| d == "apis").as_deref(),
+            Some("docs/trees/tree_go_backend.txt")
+        );
+        assert_eq!(
+            tree_find_sync_target_in("apis/go_backend/internal/api/brand_new.go", &split_trees, |d| d == "apis").as_deref(),
+            Some("docs/trees/tree_go_backend.txt")
         );
     }
 }
