@@ -21,14 +21,18 @@ static RED_RE: LazyLock<regex::Regex> = LazyLock::new(|| {
 });
 static EXIT_RE: LazyLock<regex::Regex> = LazyLock::new(|| regex::Regex::new(r"\[exit [1-9]").unwrap());
 static GREEN_RE: LazyLock<regex::Regex> = LazyLock::new(|| {
-    regex::Regex::new(r"^(\[(OK|COMMITTED|PUSHED|PULLED|PASS|KEPT|SCOPE|ASSIGNED|NOTE EDITED|INSTALLED|SHARED COMMITTED)\b|PASS\b)").unwrap()
+    regex::Regex::new(r"^(\[(OK|COMMITTED|PUSHED|PULLED|PASS|KEPT|SCOPE|ASSIGNED|NOTE EDITED|INSTALLED|SHARED COMMITTED|VERDICT|SENT|MSG_ACK|ATTACH REGISTERED|SESSION CREATED|GOAL SET)\b|PASS\b)").unwrap()
 });
 static YELLOW_RE: LazyLock<regex::Regex> = LazyLock::new(|| {
-    regex::Regex::new(r"^(\[(TIP|WARN|WARNING|STALE|DESK HINT|CONFIRM|REVISIT|COMMENT|KB FORMAT)\b|->)").unwrap()
+    regex::Regex::new(r"^(\[(TIP|WARN|WARNING|STALE|DESK HINT|CONFIRM|REVISIT|FRAGMENTED|COMMENT|KB FORMAT|VERDICT TIP|CHANGED|NEW)\b|->)").unwrap()
 });
+static TOC_LINE_RE: LazyLock<regex::Regex> = LazyLock::new(|| regex::Regex::new(r"^(\s*)(L\d+:)(\s*.*)$").unwrap());
+static GREP_HIT_RE: LazyLock<regex::Regex> = LazyLock::new(|| regex::Regex::new(r"^(\s*)(/[^\s:]+:\d+:)(\s*.*)$").unwrap());
+static TIMING_RE: LazyLock<regex::Regex> = LazyLock::new(|| regex::Regex::new(r"^\(\d+(?:\.\d+)?s\)$").unwrap());
 
-/// The colour of one line of harness output (shared by desk tab and manual chat terminals):
-/// headers cyan, results green, refusals and failures red, tips/warnings/next steps yellow, metadata dim.
+/// The colour of one line of harness output (shared by desk tab, swarm watch, and manual chat terminals):
+/// headers cyan, results green, refusals and failures red, tips/warnings/next steps yellow,
+/// probe/TOC/grep/tree lines structured in cyan/dim, metadata dim.
 pub fn paint_line(line: &str) -> String {
     if line.contains("\x1b[") {
         return line.to_string();
@@ -36,6 +40,9 @@ pub fn paint_line(line: &str) -> String {
     let s = line.trim_start();
     if s.starts_with("===") {
         return paint(line, "1;36");
+    }
+    if s.starts_with("--- [") {
+        return paint(line, "36");
     }
     if RED_RE.is_match(s) || EXIT_RE.is_match(s) {
         return paint(line, "1;31");
@@ -46,7 +53,20 @@ pub fn paint_line(line: &str) -> String {
     if YELLOW_RE.is_match(s) {
         return paint(line, "33");
     }
-    if s.starts_with("--- [") || s.starts_with("[L1-Compact]") {
+    if let Some(c) = TOC_LINE_RE.captures(line) {
+        return format!("{}{}{}", &c[1], paint(&c[2], "36"), &c[3]);
+    }
+    if let Some(c) = GREP_HIT_RE.captures(line) {
+        return format!("{}{}{}", &c[1], paint(&c[2], "36"), &c[3]);
+    }
+    if s.starts_with("├──") || s.starts_with("└──") || s.starts_with("│") || s.starts_with("|--") || s.starts_with("`--") {
+        let indent = &line[..line.len() - s.len()];
+        if let Some((head, desc)) = s.split_once(" (") {
+            return format!("{}{}{}", indent, paint(head, "36"), paint(&format!(" ({desc}"), "2"));
+        }
+        return format!("{}{}", indent, paint(s, "36"));
+    }
+    if s.starts_with("[L1-Compact]") || TIMING_RE.is_match(s) {
         return paint(line, "2");
     }
     line.to_string()
@@ -244,6 +264,12 @@ mod tests {
         assert_eq!(paint_line("x [exit 2 | 1s]"), "\x1b[1;31mx [exit 2 | 1s]\x1b[0m");
         assert_eq!(paint_line("[OK] y"), "\x1b[32m[OK] y\x1b[0m");
         assert_eq!(paint_line("-> do"), "\x1b[33m-> do\x1b[0m");
+        assert_eq!(paint_line("--- [On-Disk Lines 1-10] ---"), "\x1b[36m--- [On-Disk Lines 1-10] ---\x1b[0m");
+        assert_eq!(paint_line("  L12: fn foo()"), "  \x1b[36mL12:\x1b[0m fn foo()");
+        assert_eq!(paint_line("  /src/a.rs:9: hit"), "  \x1b[36m/src/a.rs:9:\x1b[0m hit");
+        assert!(paint_line("  |-- /src (Code)").contains("\x1b[36m|-- /src\x1b[0m"));
+        assert!(paint_line("  [VERDICT] ok").starts_with("\x1b[32m"));
+        assert_eq!(paint_line("  (0.1s)"), "\x1b[2m  (0.1s)\x1b[0m");
         assert_eq!(paint_line("plain"), "plain");
         assert_eq!(desk_name("a b/c"), "a_b_c");
         assert_eq!(desk_name(""), "chat");

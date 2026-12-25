@@ -4,6 +4,9 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- perf(sandbox): set `CARGO_TARGET_DIR=/tmp/cargo-target` in `SANDBOX_CACHE_ENV` (`r3/sandbox.rs`) so Cargo inside Docker sandboxes builds on the container's native Linux filesystem instead of across the slow Windows bind mount (`/work/rust/target`), preventing 300s `cargo test` timeouts and keeping host `rust/target` clean
+- feat(ui): extend shared `paint_line()` (`r2/desk.rs`, used by manual chat, desk tabs, and swarm watch) to color `@PROBE` dividers (`--- [...]`), TOC lines (`L12:`), `@GREP`/`@XREF` hits (`/path:line:`), tree branches (`|--`/`--`), `[VERDICT]`/`[SENT]`/`[ATTACH]`/`[FRAGMENTED]`, and timing lines (`(0.1s)`)
+
 - feat(peers): allow `@MESSAGE <alias>:<session>` to fall back to `@ATTACH`ed folders (`folders.json`, both `inspect` and `normal` modes) so attached sibling repos need no separate `@PEER` registration; surface registered peers/attached aliases in the `OTHER SESSIONS:` footer line when non-empty and add concise cross-repo syntax to `[L1-Sessions]`
 
 - fix(copy,rules): unify `@NEW_FILE ... from` / `=== NEW FROM ===` source-project lookup onto real `@ATTACH` (`folders.json`, both `inspect` and `normal` modes), `@PEER` (`peers.json`), and `projects.json` with a diagnostic list of known sources on miss; run `@ATTACH` before `expand_copy_from_ops` so attach+copy works in one script; hide `@REDO` from `[L1-Script]` so it prints only on failure; add a non-blocking `[WARN]` on >250-line manual-chat scripts with same-script `@GIT_COMMIT`

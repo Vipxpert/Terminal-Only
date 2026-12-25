@@ -543,7 +543,7 @@ mod kept_sandbox_tests {
 
 // Comment (decision): one cache volume for every project's sandbox, so a package is downloaded once per machine, never the host's own caches (a trusted chat could plant packages there that this machine's builds would then use)
 pub const SANDBOX_CACHE: &str = "llm-harness-cache";
-pub const SANDBOX_CACHE_ENV: &[(&str, &str)] = &[("CARGO_HOME", "/cache/cargo"), ("NPM_CONFIG_CACHE", "/cache/npm"), ("YARN_CACHE_FOLDER", "/cache/yarn"), ("npm_config_store_dir", "/cache/pnpm"), ("BUN_INSTALL_CACHE_DIR", "/cache/bun"), ("PIP_CACHE_DIR", "/cache/pip"), ("UV_CACHE_DIR", "/cache/uv"), ("POETRY_CACHE_DIR", "/cache/poetry"), ("NUGET_PACKAGES", "/cache/nuget"), ("GOMODCACHE", "/cache/go/mod"), ("COMPOSER_CACHE_DIR", "/cache/composer"), ("BUNDLE_PATH", "/cache/bundle"), ("PUB_CACHE", "/cache/pub"), ("HEX_HOME", "/cache/hex"), ("GRADLE_USER_HOME", "/cache/gradle"), ("MAVEN_OPTS", "-Dmaven.repo.local=/cache/m2")];
+pub const SANDBOX_CACHE_ENV: &[(&str, &str)] = &[("CARGO_HOME", "/cache/cargo"), ("CARGO_TARGET_DIR", "/tmp/cargo-target"), ("NPM_CONFIG_CACHE", "/cache/npm"), ("YARN_CACHE_FOLDER", "/cache/yarn"), ("npm_config_store_dir", "/cache/pnpm"), ("BUN_INSTALL_CACHE_DIR", "/cache/bun"), ("PIP_CACHE_DIR", "/cache/pip"), ("UV_CACHE_DIR", "/cache/uv"), ("POETRY_CACHE_DIR", "/cache/poetry"), ("NUGET_PACKAGES", "/cache/nuget"), ("GOMODCACHE", "/cache/go/mod"), ("COMPOSER_CACHE_DIR", "/cache/composer"), ("BUNDLE_PATH", "/cache/bundle"), ("PUB_CACHE", "/cache/pub"), ("HEX_HOME", "/cache/hex"), ("GRADLE_USER_HOME", "/cache/gradle"), ("MAVEN_OPTS", "-Dmaven.repo.local=/cache/m2")];
 
 /// The project's dependency folders that get their own volume in the sandbox.
 pub fn sandbox_dep_dirs(root: &str) -> Vec<String> {
@@ -823,6 +823,7 @@ mod tests {
     fn sandbox_cache_includes_cargo_and_busy_guard_tracks_pid() {
         let _serial = crate::engine::suite_ports::SERIAL.lock().unwrap_or_else(|e| e.into_inner());
         assert!(SANDBOX_CACHE_ENV.contains(&("CARGO_HOME", "/cache/cargo")));
+        assert!(SANDBOX_CACHE_ENV.contains(&("CARGO_TARGET_DIR", "/tmp/cargo-target")));
         let name = format!("test-sb-{}", std::process::id());
         let path = sandbox_busy_path(&name);
         {
