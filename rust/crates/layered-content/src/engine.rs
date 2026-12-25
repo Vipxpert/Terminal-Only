@@ -1,4 +1,4 @@
-// /llm_harness/rust/crates/layered-rules/src/engine.rs
+// /llm_harness/rust/crates/layered-content/src/engine.rs
 //! Pure, stateless layered-rule state machine: position, view, move, step, applicability, and validation.
 
 use crate::when::{when_compound, when_eval, when_problems_with, when_signals, when_words, WHEN_KEYS};

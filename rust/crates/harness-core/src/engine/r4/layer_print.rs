@@ -209,7 +209,7 @@ pub fn layered_skill_rules() -> Vec<(String, String)> {
         }
     }
     if !waiting.is_empty() {
-        out.insert(0, ("[L1-Layered]".into(), format!("layered rules: when one of these holds, send @RULE_GO <rule or aspect> <n[, ...]> | <why> and the harness moves it: {}", waiting.join(" | "))));
+        out.insert(0, ("[L1-Layered]".into(), format!("layered content (layered rules, cases, skills, notes): when one of these holds, send @RULE_GO <item or aspect> <n[, ...]> | <why> and the harness moves it: {}", waiting.join(" | "))));
     }
     out
 }

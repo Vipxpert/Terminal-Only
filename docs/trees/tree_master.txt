@@ -1199,10 +1199,13 @@
                             ├── resolve_copy_source_root() (L181-L220)
                             ├── split_copy_source() (L222-L236)
                             ├── slice_copy_text() (L238-L257)
+                            ├── sibling_repo_warning() (L264-L297)
+                            ├── warn_sibling_once() (L299-L306)
                             ├── expand_copy_from_ops() (L261-L386)
                             ├── copy_from_tests() (L389-L423)
                                 ├── copy_from_file_dir_slice_and_replace() (L393-L422)
-                                └── translate_shell_read_runs_converts_simple_cat_and_ls() (L520-L545)
+                                ├── translate_shell_read_runs_converts_simple_cat_and_ls() (L520-L545)
+                                └── sibling_repo_warning_flags_non_main_and_dirty() (L604-L634)
                             ├── translate_shell_read_runs() (L551-L628)
                             ├── expand_delete_ops() (L167-L201)
                             ├── expand_text_ops() (L204-L288)
@@ -3066,7 +3069,7 @@
                         └── bridge_line_edits_and_text_replace_and_diff() (L222-L247)
                 └── main.rs (CLI entry point for one-shot and --stream JSONL stdio bridge.)
                     └── main() (L10-L45)
-        └── /layered-rules
+        └── /layered-content (Standalone, stateless layered-content engine (layered rules, cases, skills, notes, knowledge + hybrid boolean exits) + JSON stdio bridge.)
             ├── Cargo.toml
             ├── README.md
             └── /src

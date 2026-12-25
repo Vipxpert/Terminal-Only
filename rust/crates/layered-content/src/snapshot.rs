@@ -1,4 +1,4 @@
-// /llm_harness/rust/crates/layered-rules/src/snapshot.rs
+// /llm_harness/rust/crates/layered-content/src/snapshot.rs
 //! Stateless waiting-exit snapshot: groups active word exits by aspect across a set of skills/rules.
 
 use crate::engine::{py_iter, view};

@@ -1,4 +1,4 @@
-// /llm_harness/rust/crates/layered-rules/src/bridge.rs
+// /llm_harness/rust/crates/layered-content/src/bridge.rs
 //! JSON-in / JSON-out stateless bridge so Go, Python, TypeScript, or C# apps can snap in
 //! `layered-rules` with zero porting and identical semantics.
 

@@ -449,17 +449,17 @@ fn with(pos: &Value, pairs: Vec<(&str, Value)>) -> Value {
 
 /// pos after an exit to go: next (the following layer), back (the layer visited before this one), first (a full reset, retained layers included), discard (off for the session) or a layer's id (a layer already on the path cuts the path back to it).
 pub fn layer_move(rule: &Value, pos: &Value, go: &Value) -> Value {
-    layered_rules::move_to(rule, pos, go)
+    layered_content::move_to(rule, pos, go)
 }
 
-/// One turn of a layered rule: with report (the number, from 1, of a word exit layer_view lists) that exit moves it; otherwise the first signal exit, of the current layer and then of the whole rule, whose condition holds now and did not at the rule's last turn (so an exit fires once each time its condition becomes true, and two exits on one signal never loop). At most one move; a discarded rule stays discarded for the session. -> (new position, the exit that fired or None).
+/// One turn of a layered content item: with report (the number, from 1, of a word exit layer_view lists) that exit moves it; otherwise the first signal exit, of the current layer and then of the whole item, whose condition holds now and did not at its last turn (so an exit fires once each time its condition becomes true, and two exits on one signal never loop). At most one move; a discarded item stays discarded for the session. -> (new position, the exit that fired or None).
 pub fn layer_step(rule: &Value, pos: Option<&Value>, now: &[String], report: Option<&Value>) -> (Value, Option<Value>) {
-    layered_rules::step(rule, pos, now, report)
+    layered_content::step(rule, pos, now, report)
 }
 
 /// A standing rule with a brief as two layers, shared by the export and the rules print: the brief, whose exit on any of its signals opens the full rule, and the full rule, whose exit once none of them holds goes back to the brief.
 pub fn layer_brief_rule(conds: &[String], brief: &str, full: &str) -> Value {
-    layered_rules::brief_rule(conds, brief, full)
+    layered_content::brief_rule(conds, brief, full)
 }
 
 #[cfg(test)]

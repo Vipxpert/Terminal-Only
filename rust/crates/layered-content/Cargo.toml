@@ -1,0 +1,10 @@
+# /llm_harness/rust/crates/layered-content/Cargo.toml
+[package]
+name = "layered-content"
+version = "0.1.0"
+edition = "2021"
+description = "Stateless, portable layered-content engine (layered rules, cases, skills, notes, knowledge + hybrid boolean exits; Rust library + JSON stdio bridge)"
+
+[dependencies]
+regex = "1"
+serde_json = { version = "1", features = ["preserve_order"] }

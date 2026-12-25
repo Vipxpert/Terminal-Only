@@ -1,4 +1,4 @@
-// /llm_harness/rust/crates/layered-rules/src/when.rs
+// /llm_harness/rust/crates/layered-content/src/when.rs
 //! Hybrid boolean exit evaluator: combines host code signals and AI-reported `words`
 //! using `all`, `any`, `none`, `xor`, and `not` (up to 2 list levels deep).
 

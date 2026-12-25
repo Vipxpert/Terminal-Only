@@ -1,4 +1,4 @@
-// /llm_harness/rust/crates/layered-rules/src/lib.rs
+// /llm_harness/rust/crates/layered-content/src/lib.rs
 //! Stateless, zero-harness-dependency layered-rule engine.
 //!
 //! Snap into any Rust project as a library crate, or into Go / Python / Node / C#

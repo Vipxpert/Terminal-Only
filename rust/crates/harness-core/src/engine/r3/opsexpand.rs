@@ -259,8 +259,55 @@ fn slice_copy_text(text: &str, first: &str, stop: &str) -> Result<String, String
 /// Resolve `@HUNK` `=== NEW FROM ===` (`<project>:/<path>[#<scope>] [| <first> | <stop>]`),
 /// `@NEW_FILE /<dst> from <project>:/<src> [| replace]` (files or folders), and same-workspace folder copies
 /// into standard per-file ops so every destination file gets @SCOPE and @UNDO coverage.
+/// Inspect a sibling git repo root and return a warning when it is not on `main`/`master`
+/// or has uncommitted changes, so cross-repo copies never silently pull feature-branch/dirty code.
+pub(crate) fn sibling_repo_warning(proj: &str, src_root: &str) -> Option<String> {
+    let br_out = std::process::Command::new("git")
+        .args(["-C", src_root, "rev-parse", "--abbrev-ref", "HEAD"])
+        .output()
+        .ok()?;
+    if !br_out.status.success() {
+        return None;
+    }
+    let branch = String::from_utf8_lossy(&br_out.stdout).trim().to_string();
+    let st_out = std::process::Command::new("git")
+        .args(["-C", src_root, "status", "--porcelain"])
+        .output()
+        .ok();
+    let dirty = st_out
+        .filter(|o| o.status.success())
+        .map_or(false, |o| !String::from_utf8_lossy(&o.stdout).trim().is_empty());
+    let non_main = !branch.is_empty() && branch != "main" && branch != "master";
+    if !non_main && !dirty {
+        return None;
+    }
+    let mut notes = Vec::new();
+    if non_main {
+        notes.push(format!("on branch '{}' (not main/master)", branch));
+    }
+    if dirty {
+        notes.push("has uncommitted changes".to_string());
+    }
+    Some(format!(
+        "  [WARNING] copying from sibling project '{}' ({}): {} -- verify this is the version you intend to copy",
+        proj,
+        src_root,
+        notes.join(", ")
+    ))
+}
+
+fn warn_sibling_once(proj: &str, src_root: &str, warned: &mut std::collections::HashSet<String>) {
+    let key = format!("{}::{}", proj, src_root);
+    if warned.insert(key) {
+        if let Some(msg) = sibling_repo_warning(proj, src_root) {
+            print(&msg);
+        }
+    }
+}
+
 pub fn expand_copy_from_ops(p: &mut Value) {
     let mut out = vec![];
+    let mut warned_siblings: std::collections::HashSet<String> = std::collections::HashSet::new();
     for op in ops_of(p) {
         if truthy(vget(&op, "malformed")) || truthy(vget(&op, "blocked")) {
             out.push(op);
@@ -283,7 +330,10 @@ pub fn expand_copy_from_ops(p: &mut Value) {
             }
             let src_root = match &proj_opt {
                 Some(proj) => match resolve_copy_source_root(proj) {
-                    Some(r) => r,
+                    Some(r) => {
+                        warn_sibling_once(proj, &r, &mut warned_siblings);
+                        r
+                    }
                     None => {
                         out.push(blocked(&op, format!("unknown NEW FROM project '{}' (not in @ATTACH, @PEER, or registered projects)", proj)));
                         continue;
@@ -368,7 +418,10 @@ pub fn expand_copy_from_ops(p: &mut Value) {
         }
         let src_root = match &proj_opt {
             Some(proj) => match resolve_copy_source_root(proj) {
-                Some(r) => r,
+                Some(r) => {
+                    warn_sibling_once(proj, &r, &mut warned_siblings);
+                    r
+                }
                 None => {
                     out.push(blocked(&op, format!("unknown source project '{}' (not in @ATTACH, @PEER, or registered projects)", proj)));
                     continue;
@@ -544,6 +597,39 @@ mod copy_from_tests {
         assert_eq!(vget(&p, "list_rec"), &json!(["/sub"]));
 
         std::env::set_current_dir(prev).unwrap();
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn sibling_repo_warning_flags_non_main_and_dirty() {
+        let base = std::env::temp_dir().join(format!("sibling-warn-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(&base).unwrap();
+        let root = base.to_string_lossy().to_string();
+        let git = |args: &[&str]| {
+            std::process::Command::new("git")
+                .args(["-C", &root])
+                .args(args)
+                .output()
+                .unwrap()
+        };
+        assert!(git(&["init", "-b", "main"]).status.success());
+        assert!(git(&["config", "user.email", "t@example.com"]).status.success());
+        assert!(git(&["config", "user.name", "Test"]).status.success());
+        std::fs::write(base.join("a.txt"), "v1\n").unwrap();
+        assert!(git(&["add", "a.txt"]).status.success());
+        assert!(git(&["commit", "-m", "init"]).status.success());
+
+        assert!(sibling_repo_warning("sib", &root).is_none(), "clean main should not warn");
+
+        std::fs::write(base.join("a.txt"), "v2\n").unwrap();
+        let w_dirty = sibling_repo_warning("sib", &root).expect("dirty main should warn");
+        assert!(w_dirty.contains("uncommitted changes"), "{w_dirty}");
+
+        assert!(git(&["checkout", "-b", "feat/test"]).status.success());
+        let w_both = sibling_repo_warning("sib", &root).expect("dirty feature branch should warn");
+        assert!(w_both.contains("feat/test") && w_both.contains("uncommitted changes"), "{w_both}");
+
         let _ = std::fs::remove_dir_all(&base);
     }
 }

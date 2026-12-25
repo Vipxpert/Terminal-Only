@@ -5,7 +5,7 @@ use super::layered::layer_signal_known;
 use super::signals::LAYER_SIGNALS;
 use serde_json::Value;
 
-pub use layered_rules::when::{
+pub use layered_content::when::{
     when_compound, when_eval, when_open, when_signals, when_text, when_words, WHEN_KEYS,
 };
 
@@ -14,7 +14,7 @@ pub fn when_problems(w: &Value) -> Vec<String> {
     let mut known: Vec<&str> = LAYER_SIGNALS.iter().map(|(n, _)| *n).collect();
     known.sort();
     let hint = format!("signals: {}, or tag:<official tag>", known.join(", "));
-    layered_rules::when::when_problems_with(w, &layer_signal_known, &hint)
+    layered_content::when::when_problems_with(w, &layer_signal_known, &hint)
 }
 
 #[cfg(test)]

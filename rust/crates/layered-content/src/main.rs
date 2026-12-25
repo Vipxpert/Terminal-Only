@@ -1,4 +1,4 @@
-// /llm_harness/rust/crates/layered-rules/src/main.rs
+// /llm_harness/rust/crates/layered-content/src/main.rs
 use std::io::{self, BufRead, Read, Write};
 
 fn main() {
@@ -12,7 +12,7 @@ fn main() {
                 continue;
             }
             let resp = match serde_json::from_str::<serde_json::Value>(trimmed) {
-                Ok(req) => layered_rules::handle_request(&req),
+                Ok(req) => layered_content::handle_request(&req),
                 Err(e) => serde_json::json!({"ok": false, "error": format!("invalid json: {e}")}),
             };
             let _ = writeln!(stdout, "{}", resp);
@@ -23,7 +23,7 @@ fn main() {
     let mut raw = String::new();
     let _ = io::stdin().read_to_string(&mut raw);
     let resp = match serde_json::from_str::<serde_json::Value>(raw.trim()) {
-        Ok(req) => layered_rules::handle_request(&req),
+        Ok(req) => layered_content::handle_request(&req),
         Err(e) => serde_json::json!({"ok": false, "error": format!("invalid json: {e}")}),
     };
     println!("{resp}");

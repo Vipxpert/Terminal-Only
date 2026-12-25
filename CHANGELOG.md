@@ -4,6 +4,8 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- feat(copy,layered): warn when cross-repo `@NEW_FILE ... from <project>:/...` or `=== NEW FROM ===` copies from a sibling git repo that is not on `main`/`master` or has uncommitted changes; rebrand `rust/crates/layered-rules` -> `rust/crates/layered-content`, `[L1-Layered]`, `workflow_commands.txt`, and `N021` to the **layered content** family name (keeping rules as layered rules)
+
 - feat(edit): extract standalone, stateless `scoped-edit` crate (`rust/crates/scoped-edit`, zero harness dependencies -- only `regex` + `serde_json`, with `--stream` JSON stdio bridge for Python/Go/TS/C# snap-in) covering multi-language scope resolution, exact/fuzzy/whitespace-blind/elided hunk matching, `=== LINE EDITS ===`, `@TEXT_REPLACE`, `copy_range`, CPython-compatible `difflib` opcodes, and atomic writes; wire `harness-core` (`hunk.rs`, `r1/scope.rs`, `r1/matching.rs`, `r1/difflib.rs`) onto `scoped-edit` as single source of truth
 
 - feat(ui): color manual-chat terminal output automatically using the desk tab's shared `paint_line()` in `OutputTee` (cyan headers, green successes, red refusals/failures, yellow tips/warnings/next steps, dim metadata) when stdout is an interactive TTY (respecting `NO_COLOR` / `LLM_HARNESS_COLOR=0`), while keeping clipboard copies, replays, and piped/agent output 100% plain text

@@ -5,7 +5,7 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
-layered-rules = { path = "../layered-rules" }
+layered-content = { path = "../layered-content" }
 scoped-edit = { path = "../scoped-edit" }
 regex.workspace = true
 serde.workspace = true
