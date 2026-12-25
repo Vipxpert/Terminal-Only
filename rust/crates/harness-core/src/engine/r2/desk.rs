@@ -16,12 +16,23 @@ pub fn paint(text: &str, code: &str) -> String {
     if code.is_empty() { text.to_string() } else { format!("\x1b[{code}m{text}\x1b[0m") }
 }
 
-static RED_RE: LazyLock<regex::Regex> = LazyLock::new(|| regex::Regex::new(r"^(\[(REFUSED|ERROR|FAIL|FAILED|MALFORMED|CONFLICT|RULE ERROR|SKIPPED)\b|FAIL\b)").unwrap());
+static RED_RE: LazyLock<regex::Regex> = LazyLock::new(|| {
+    regex::Regex::new(r"^(\[(REFUSED|ERROR|FAIL|FAILED|MALFORMED|CONFLICT|RULE ERROR|SKIPPED|MISMATCH|AMBIGUOUS|ROLLED BACK|COMMIT HELD|PUSH HELD|REPO HELD|RELEASE REFUSED)\b|FAIL\b)").unwrap()
+});
 static EXIT_RE: LazyLock<regex::Regex> = LazyLock::new(|| regex::Regex::new(r"\[exit [1-9]").unwrap());
-static GREEN_RE: LazyLock<regex::Regex> = LazyLock::new(|| regex::Regex::new(r"^(\[(OK|COMMITTED|PUSHED|PASS|KEPT|SCOPE|ASSIGNED|NOTE EDITED)\b|PASS\b)").unwrap());
+static GREEN_RE: LazyLock<regex::Regex> = LazyLock::new(|| {
+    regex::Regex::new(r"^(\[(OK|COMMITTED|PUSHED|PULLED|PASS|KEPT|SCOPE|ASSIGNED|NOTE EDITED|INSTALLED|SHARED COMMITTED)\b|PASS\b)").unwrap()
+});
+static YELLOW_RE: LazyLock<regex::Regex> = LazyLock::new(|| {
+    regex::Regex::new(r"^(\[(TIP|WARN|WARNING|STALE|DESK HINT|CONFIRM|REVISIT|COMMENT|KB FORMAT)\b|->)").unwrap()
+});
 
-/// The colour of one line of harness output in the desk tab: headers cyan, results green, refusals and failures red, next steps yellow.
+/// The colour of one line of harness output (shared by desk tab and manual chat terminals):
+/// headers cyan, results green, refusals and failures red, tips/warnings/next steps yellow, metadata dim.
 pub fn paint_line(line: &str) -> String {
+    if line.contains("\x1b[") {
+        return line.to_string();
+    }
     let s = line.trim_start();
     if s.starts_with("===") {
         return paint(line, "1;36");
@@ -32,8 +43,11 @@ pub fn paint_line(line: &str) -> String {
     if GREEN_RE.is_match(s) || s.contains("[exit 0") {
         return paint(line, "32");
     }
-    if s.starts_with("->") {
+    if YELLOW_RE.is_match(s) {
         return paint(line, "33");
+    }
+    if s.starts_with("--- [") || s.starts_with("[L1-Compact]") {
+        return paint(line, "2");
     }
     line.to_string()
 }

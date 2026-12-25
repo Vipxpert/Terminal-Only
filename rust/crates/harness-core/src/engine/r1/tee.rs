@@ -97,8 +97,16 @@ fn page_spool(text: &str, budget: usize, force: bool, part: bool) -> String {
 
 impl OutputTee {
     pub fn new(stream: Box<dyn Write + Send>) -> Self {
-        // Comment (decision): only a run the desk tab starts sets LLM_HARNESS_COLOR; the colour goes to the screen line by line, while text() (replays, the record the chat reads) stays plain
-        let color = std::env::var("LLM_HARNESS_COLOR").map_or(false, |v| v == "1");
+        // Comment (decision): owner 2026-12-25: manual chat terminals share the desk tab's paint_line colours automatically when stdout is a TTY (and not agent_mode / NO_COLOR / LLM_HARNESS_COLOR=0), while text() (clipboard, replays, saved runs) stays plain
+        let color = match std::env::var("LLM_HARNESS_COLOR").as_deref() {
+            Ok("1") => true,
+            Ok("0") => false,
+            _ => {
+                std::env::var("NO_COLOR").is_err()
+                    && !crate::engine::agent_mode()
+                    && std::io::IsTerminal::is_terminal(&std::io::stdout())
+            }
+        };
         let st = TeeState { parts: Vec::new(), sent: 0, spent: 0, kept: String::new(), pending: String::new(), locked: false, held: false, hold_s: HOLD_MAX_S, cut: false };
         OutputTee { stream: Mutex::new(stream), st: Mutex::new(st), color }
     }
