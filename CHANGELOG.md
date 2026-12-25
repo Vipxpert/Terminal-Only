@@ -4,6 +4,8 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- `fix(engine)`: expand `@REDO` before `@DESK --recommend` / `role_hold` so redoing a commit script keeps its recommendation, and skip replay when a prior identical script was refused with no applied changes.
+
 - fix(adapter,test): invoke non-`.py` Rust engine binaries directly in `adapters/claude-code/host_payload.py` (fixing `tests/adapter_hook_test.py` on `llm_harness_engine`), and add permanent `@MORE` spool-draining unit test in `r2/output.rs`.
 
 - feat(pace): turn `[L1-Pace]` into a 3-level rule (`pace-autonomous` default, `pace-milestone`, `pace-step`) with both a global machine default (`~/.llm_harness/pace.json`, `--pace <level> --global`) and per-project override (`<state>/pace.json`, `--pace <level|default>`), wired into menu 7 (Advanced switches), Web UI settings, and backward-compatible `--step on|off`.
