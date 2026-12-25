@@ -375,12 +375,27 @@ pub fn report_scope_changes(watched: &ScopeWatch) {
             }
         }
     }
-    // Comment (decision): a long @RUN overlaps other sessions' own edits; a file whose current content is exactly what the harness wrote for any session since this run started is that edit, not the command's, so only changes the harness did not make are alerted
+    // Comment (decision): a long @RUN overlaps other sessions' own edits; a file whose current content (or __deleted__ tombstone) is what the harness wrote/deleted for any session since this run started is that edit, not the command's, so only unattributed changes are alerted
     let own = recent_harness_writes(watched.t0);
-    hits.retain(|h| !(h.2 != "deleted" && sha_of(&h.1).map(|s| own.get(&h.1.replace('\\', "/")).map(|set| set.contains(&s)).unwrap_or(false)).unwrap_or(false)));
-    if !hits.is_empty() {
+    hits.retain(|h| {
+        let key = h.1.replace('\\', "/");
+        let set = own.get(&key);
+        if h.2 == "deleted" {
+            return !set.map(|s| s.contains("__deleted__")).unwrap_or(false);
+        }
+        !sha_of(&h.1).map(|s| set.map(|st| st.contains(&s)).unwrap_or(false)).unwrap_or(false)
+    });
+    let active_owners = crate::engine::r1::io::recent_harness_sessions(watched.t0);
+    let (sibling_notes, alerts): (Vec<_>, Vec<_>) = hits.into_iter().partition(|(owner, _, _)| active_owners.contains(owner));
+    if !sibling_notes.is_empty() {
+        println!("\n=== [SCOPE NOTE] concurrent activity by active sibling session(s) during @RUN ===");
+        for (owner, f, what) in sibling_notes.iter().take(20) {
+            println!("  /{f} {what} (session {owner} was active during this @RUN)");
+        }
+    }
+    if !alerts.is_empty() {
         println!("\n=== [SCOPE ALERT] @RUN changed files inside other sessions' scopes ===");
-        for (owner, f, what) in hits.iter().take(20) {
+        for (owner, f, what) in alerts.iter().take(20) {
             println!("  /{f} {what} (session {owner})");
         }
         println!("  -> stop and tell the user: these files belong to another session's work.");

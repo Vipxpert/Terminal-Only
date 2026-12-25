@@ -24,6 +24,32 @@ fn num(s: &str) -> i64 {
     s.parse::<i64>().unwrap_or(i64::MAX / 4)
 }
 
+static DATA_B64_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"data:([a-zA-Z0-9/+._-]+);base64,([A-Za-z0-9+/=]{128,})").unwrap());
+
+/// Fold huge inline `data:*;base64,...` blobs (any file) and >2KB minified lines in HTML/SVG files
+/// so `@PROBE` never dumps a 400KB font/style line and truncates the document body (preserving exact line count).
+pub(crate) fn fold_probe_line(rel: &str, line: &str) -> String {
+    let folded = if line.contains(";base64,") {
+        DATA_B64_RE
+            .replace_all(line, |caps: &regex::Captures| {
+                let mime = &caps[1];
+                let kb = (caps[2].len() as f64 / 1024.0).max(0.1);
+                format!("data:{mime};base64,<...{kb:.1}KB folded>")
+            })
+            .into_owned()
+    } else {
+        line.to_string()
+    };
+    let lower = rel.to_lowercase();
+    let is_markup = lower.ends_with(".html") || lower.ends_with(".htm") || lower.ends_with(".svg");
+    if is_markup && folded.len() > 2000 {
+        let kb = folded.len() as f64 / 1024.0;
+        let head: String = folded.chars().take(160).collect();
+        return format!("{head} ... [folded {kb:.1}KB minified line; use @GREP to search inside]");
+    }
+    folded
+}
+
 /// "\n".join(lines[a:b]) with Python's slice clamping.
 pub fn line_slice(lines: &[String], a: i64, b: i64) -> String {
     let n = lines.len() as i64;
@@ -41,7 +67,14 @@ fn show_lines(rel: &str, lines: &[String], a: i64, b: i64) {
     if crate::engine::r3::passreads::had(rel, lines, from, to) {
         return;
     }
-    print(&line_slice(lines, a, b));
+    let n = lines.len() as i64;
+    let (lo, hi) = (a.clamp(0, n) as usize, b.clamp(0, n) as usize);
+    let rendered = if lo >= hi {
+        String::new()
+    } else {
+        lines[lo..hi].iter().map(|l| fold_probe_line(rel, l)).collect::<Vec<_>>().join("\n")
+    };
+    print(&rendered);
     note_inspection(rel, lines, from, to);
 }
 
@@ -257,6 +290,21 @@ mod probe_scope_tests {
         assert!(out_of_scope_probe_tip_for("src/auth/login.rs", &[]).is_none());
         let tip = out_of_scope_probe_tip_for("src/auth/login.rs", &scope).expect("should warn on out-of-scope probe");
         assert!(tip.contains("[TIP]") && tip.contains("outside your claimed scope"), "{tip}");
+    }
+
+    #[test]
+    fn fold_probe_line_folds_base64_and_minified_html_while_preserving_code() {
+        let blob = "A".repeat(4096);
+        let font_line = format!("@font-face {{ src: url(data:font/woff2;base64,{blob}); }}");
+        let folded = fold_probe_line("docs/export.html", &font_line);
+        assert!(folded.contains("data:font/woff2;base64,<...4.0KB folded>") && folded.len() < 120, "{folded}");
+
+        let style_line = format!("<style>{}</style>", ".a{color:red}".repeat(300));
+        let folded_style = fold_probe_line("docs/export.html", &style_line);
+        assert!(folded_style.starts_with("<style>") && folded_style.contains("folded") && folded_style.len() < 260, "{folded_style}");
+
+        let long_rs = format!("const X: &str = \"{}\";", "x".repeat(2500));
+        assert_eq!(fold_probe_line("src/lib.rs", &long_rs), long_rs, "non-HTML code lines are never folded");
     }
 }
 

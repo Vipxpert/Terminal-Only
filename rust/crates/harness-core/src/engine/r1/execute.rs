@@ -442,6 +442,7 @@ pub fn execute_ops(ops: &mut [Value]) -> (Vec<Value>, Map<String, Value>) {
         let Some(cur) = v.cur.get(rel).cloned().flatten() else {
             if os_path_isfile(rel) {
                 std::fs::remove_file(rel).unwrap_or_else(|e| panic!("OSError: {}", e));
+                super::io::log_harness_delete(rel);
                 changed.push(rel.clone());
             }
             continue;

@@ -17,7 +17,7 @@ pub fn paint(text: &str, code: &str) -> String {
 }
 
 static RED_RE: LazyLock<regex::Regex> = LazyLock::new(|| {
-    regex::Regex::new(r"^(\[(REFUSED|ERROR|FAIL|FAILED|MALFORMED|CONFLICT|RULE ERROR|SKIPPED|MISMATCH|AMBIGUOUS|ROLLED BACK|COMMIT HELD|PUSH HELD|REPO HELD|RELEASE REFUSED)\b|FAIL\b)").unwrap()
+    regex::Regex::new(r"^(\[(REFUSED|ERROR|FAIL|FAILED|MALFORMED|CONFLICT|RULE ERROR|SKIPPED|MISMATCH|AMBIGUOUS|ROLLED BACK|COMMIT HELD|PUSH HELD|REPO HELD|RELEASE REFUSED|SCOPE ALERT|REPLAY|WAIT_BROKEN|[A-Z_ ]*REFUSED)\b|FAIL\b|This script already ran\b|.*already running\b)").unwrap()
 });
 static EXIT_RE: LazyLock<regex::Regex> = LazyLock::new(|| regex::Regex::new(r"\[exit [1-9]").unwrap());
 static GREEN_RE: LazyLock<regex::Regex> = LazyLock::new(|| {

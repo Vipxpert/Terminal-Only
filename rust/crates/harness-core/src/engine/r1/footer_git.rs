@@ -332,6 +332,17 @@ pub fn unpushed_age() -> Option<(usize, String, String)> {
 }
 
 pub fn _foot_unpushed(_why: &str) -> FootText {
+    // Comment (decision): 2026-12-25: in multi-session checkouts with a git holder, route repo-wide UNPUSHED reminders only to the git holder so feature sessions do not nag the user to push
+    if let Some(cur) = crate::engine::CURRENT_SESSION.lock().unwrap().clone().filter(|s| !s.is_empty()) {
+        if let Some(holder) = crate::engine::r2::githolder::holder(&crate::engine::r2::githolder::load()) {
+            if holder != cur {
+                let reg = super::io::load_json(&crate::engine::sessions_path(), serde_json::json!({}));
+                if reg.as_object().map_or(0, |o| o.len()) > 1 {
+                    return FootText::One(String::new());
+                }
+            }
+        }
+    }
     FootText::One(match foot_memo("unpushed", unpushed_age) {
         Some((n, up, age)) => format!("UNPUSHED: this checkout has {} commit(s) that {} lacks, the oldest {} old; they exist only on this machine until pushed (@GIT_PUSH, with the user's go-ahead)", n, up, age),
         None => String::new(),

@@ -148,6 +148,53 @@ pub fn log_harness_write(rel: &str, data: &[u8]) {
     })();
 }
 
+/// Record a deletion tombstone in writes.log so concurrent @RUN scope checks do not blame a sibling's @DELETE_FILE/@RENAME.
+pub fn log_harness_delete(rel: &str) {
+    let path = rel.replace('\\', "/").trim_start_matches('/').to_string();
+    if crate::storage::in_memory_dir(&path) || path.starts_with(".git/") {
+        return;
+    }
+    let _ = (|| -> std::io::Result<()> {
+        let log = writes_log_path();
+        let d = os_path_dirname(&log);
+        makedirs(if d.is_empty() { "." } else { &d })?;
+        let s = CURRENT_SESSION.lock().unwrap().clone().unwrap_or_default();
+        let line = format!(
+            "{{\"path\": {}, \"sha\": \"__deleted__\", \"t\": {}, \"s\": {}}}\n",
+            common::dumps(&json!(path), None, false),
+            common::dumps(&json!(common::now()), None, false),
+            common::dumps(&json!(s), None, false)
+        );
+        let mut f = std::fs::OpenOptions::new().append(true).create(true).open(&log)?;
+        f.write_all(py_text_nl(&line).as_bytes())?;
+        Ok(())
+    })();
+}
+
+/// Sessions that wrote or deleted files through the harness since `since`.
+pub fn recent_harness_sessions(since: f64) -> HashSet<String> {
+    let mut out = HashSet::new();
+    let text = match std::fs::read_to_string(writes_log_path()) {
+        Ok(t) => norm_nl(&t),
+        Err(_) => return out,
+    };
+    let all = py_splitlines(&text);
+    for line in &all[all.len().saturating_sub(400)..] {
+        let Ok(e) = serde_json::from_str::<Value>(line) else { continue };
+        let t = match e.get("t") {
+            Some(Value::Number(n)) => n.as_f64().unwrap_or(0.0),
+            Some(Value::String(s)) if !s.is_empty() => s.trim().parse().unwrap_or(0.0),
+            _ => 0.0,
+        };
+        if t >= since {
+            if let Some(s) = e.get("s").and_then(Value::as_str).filter(|s| !s.is_empty()) {
+                out.insert(s.to_string());
+            }
+        }
+    }
+    out
+}
+
 /// {path: {content hashes}} of the files the harness wrote since this time, for any session.
 pub fn recent_harness_writes(since: f64) -> HashMap<String, HashSet<String>> {
     let mut out: HashMap<String, HashSet<String>> = HashMap::new();
