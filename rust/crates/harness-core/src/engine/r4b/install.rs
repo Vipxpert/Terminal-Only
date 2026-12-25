@@ -279,6 +279,19 @@ pub fn install_record(src: &str, path: &str) -> Vec<String> {
             out.push(format!("  To get them back, install from {} again, or merge that branch into {branch} first.", old["src"].as_str().unwrap_or("its folder")));
         }
     }
+    if !matches!(branch.as_str(), "" | "main" | "master" | "HEAD") {
+        let base = ["main", "master"].into_iter().find(|b| src_git(src, &["rev-parse", "--verify", b]).0 == 0);
+        if let Some(base) = base {
+            let (rc_cnt, cnt_s) = src_git(src, &["rev-list", "--count", &format!("{base}..HEAD")]);
+            if rc_cnt == 0 {
+                if let Ok(cnt) = cnt_s.trim().parse::<usize>() {
+                    if cnt > 0 {
+                        out.push(format!("NOTE: installing from unmerged branch {branch} ({cnt} commit(s) not on {base})."));
+                    }
+                }
+            }
+        }
+    }
     let folder = kept("LLM_HARNESS_KEPT_FROM").unwrap_or_else(|| src_git(src, &["rev-parse", "--show-toplevel"]).1);
     let rec = serde_json::json!({"commit": commit, "branch": branch, "rust": src_git(src, &["rev-parse", "HEAD:rust"]).1, "src": folder});
     let _ = std::fs::write(path, rec.to_string());
@@ -288,6 +301,39 @@ pub fn install_record(src: &str, path: &str) -> Vec<String> {
 #[cfg(test)]
 mod docs_keep_tests {
     use super::*;
+
+    #[test]
+    fn install_record_notes_unmerged_branch_only_when_ahead_of_main() {
+        let src = std::env::temp_dir().join(format!("install_unmerged_{}", std::process::id()));
+        let rec = std::env::temp_dir().join(format!("install_unmerged_rec_{}.json", std::process::id()));
+        let _ = std::fs::remove_dir_all(&src);
+        let _ = std::fs::remove_file(&rec);
+        crate::storage::make_dirs(&src).unwrap();
+        let git = |a: &[&str]| assert!(Command::new("git").arg("-C").arg(&src).args(a).output().unwrap().status.success(), "{a:?}");
+        git(&["init", "-q", "-b", "main"]);
+        git(&["config", "user.email", "t@example.com"]);
+        git(&["config", "user.name", "t"]);
+        std::fs::write(src.join("a.txt"), "one\n").unwrap();
+        git(&["add", "-A"]);
+        git(&["commit", "-qm", "init"]);
+        let s = src.to_string_lossy().to_string();
+        let r = rec.to_string_lossy().to_string();
+
+        let main_out = install_record(&s, &r);
+        assert!(!main_out.iter().any(|l| l.contains("unmerged branch")), "main should not warn: {main_out:?}");
+
+        git(&["checkout", "-qb", "feat/x"]);
+        let merged_out = install_record(&s, &r);
+        assert!(!merged_out.iter().any(|l| l.contains("unmerged branch")), "0 commits ahead should not warn: {merged_out:?}");
+
+        std::fs::write(src.join("a.txt"), "two\n").unwrap();
+        git(&["commit", "-qam", "feat: x"]);
+        let ahead_out = install_record(&s, &r);
+        assert!(ahead_out.iter().any(|l| l.contains("unmerged branch feat/x (1 commit(s) not on main)")), "expected unmerged notice: {ahead_out:?}");
+
+        let _ = std::fs::remove_dir_all(&src);
+        let _ = std::fs::remove_file(&rec);
+    }
 
     #[test]
     fn a_keep_of_docs_notes_or_trees_installs_nothing() {
