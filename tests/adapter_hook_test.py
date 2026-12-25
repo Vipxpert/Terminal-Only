@@ -36,7 +36,8 @@ def main():
     prompt = {"session_id": "s9", "prompt_id": "p1", "cwd": ws, "hook_event_name": "UserPromptSubmit", "prompt": "hello"}
     code, out, err = hook(prompt)
     ctx = context(out)
-    check("a prompt starts turn 1 and hands Claude Code the briefing as additionalContext, with the one allowed command", code == 0 and "AGENT TURN 1 starts for host session s9" in ctx and "| python '" in ctx, (out, err))
+    runner_ok = ("| python '" in ctx) if HARNESS.lower().endswith(".py") else ("| '" in ctx or "| & '" in ctx)
+    check("a prompt starts turn 1 and hands Claude Code the briefing as additionalContext, with the one allowed command", code == 0 and "AGENT TURN 1 starts for host session s9" in ctx and runner_ok, (out, err))
     code, out, err = hook(prompt)
     # Comment (decision): since f807c9a (2026-12-17) the hook prints nothing when the harness says the turn continues, so a hook run before every model step does not inject the briefing again; that the repeat was not counted shows in the next prompt being turn 2
     check("the same prompt_id again injects nothing", code == 0 and out.strip() == "", (out, err))

@@ -1,4 +1,4 @@
-// /port-r2/rust/crates/harness-core/src/engine/r2/output.rs
+// /llm_harness/rust/crates/harness-core/src/engine/r2/output.rs
 // harness.py 6634-6771: how long output is held, the experimental context mode, and paging a run's output under the host's limit (spool, @MORE).
 
 use super::pyutil::*;
@@ -234,5 +234,47 @@ mod tests {
         assert!(shown.contains("=== RULES CONTINUED"));
         assert!(late.starts_with("=== STANDING RULES, CONTINUED"));
         assert!(late.contains("[L1-9]"));
+    }
+
+    #[test]
+    fn print_more_pages_cut_output_and_drains_spool() {
+        let base = std::env::temp_dir().join(format!("more_test_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(&base).unwrap();
+        let prev_home = std::env::var("LLM_HARNESS_HOME").ok();
+        let prev_sid = std::env::var("LLM_HARNESS_HOST_SESSION").ok();
+        unsafe {
+            std::env::set_var("LLM_HARNESS_HOME", &base);
+            std::env::set_var("LLM_HARNESS_HOST_SESSION", "more-unit-sid");
+        }
+
+        let sp = spool_path();
+        makedirs(&dirname(&sp));
+        let big: String = (0..600).map(|i| format!("line-{i:04} {}\n", "z".repeat(40))).collect();
+        let _ = save_json(Path::new(&sp), &json!({"more": big}));
+
+        // First @MORE drains one MORE_PART chunk and leaves remainder in spool
+        print_more();
+        let after1 = load_json(Path::new(&sp), json!({}));
+        let rem1 = after1.get("more").and_then(|v| v.as_str()).unwrap_or("");
+        assert!(!rem1.is_empty() && rem1.len() < big.len(), "expected partial drain: {} vs {}", rem1.len(), big.len());
+
+        // Subsequent @MORE calls drain the spool completely
+        let mut guard = 0;
+        while !load_json(Path::new(&sp), json!({})).get("more").and_then(|v| v.as_str()).unwrap_or("").is_empty() && guard < 10 {
+            print_more();
+            guard += 1;
+        }
+        assert_eq!(load_json(Path::new(&sp), json!({})).get("more").and_then(|v| v.as_str()).unwrap_or(""), "");
+
+        match prev_home {
+            Some(v) => unsafe { std::env::set_var("LLM_HARNESS_HOME", v); },
+            None => unsafe { std::env::remove_var("LLM_HARNESS_HOME"); },
+        }
+        match prev_sid {
+            Some(v) => unsafe { std::env::set_var("LLM_HARNESS_HOST_SESSION", v); },
+            None => unsafe { std::env::remove_var("LLM_HARNESS_HOST_SESSION"); },
+        }
+        let _ = std::fs::remove_dir_all(&base);
     }
 }

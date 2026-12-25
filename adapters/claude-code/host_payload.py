@@ -64,17 +64,22 @@ def rust_program(harness):
 
 
 def harness_runner(harness):
-    """What follows the pipe in the harness call: the installed Rust program with --engine, else python and harness.py."""
+    """What follows the pipe in the harness call: the installed Rust program with --engine, else a direct engine binary, else python and harness.py."""
     # Comment (decision): owner 2026-12-22: harness.py is only a launcher that starts the Rust engine, so once that engine is installed and switched on the call names the program itself; --engine is required, since a script piped into it without that word reaches its separate native runner, with its own messages, verdicts and history
+    if not str(harness).lower().endswith(".py"):
+        return "& '%s'" % harness
     exe = rust_program(harness)
     return "& '%s' --engine" % exe if exe else "python '%s'" % harness
 
 
 def run_harness(harness, args, env, timeout):
-    """Run a hook's harness command (args after the program) with the program the chat's own call names: the installed Rust program with --engine, else python and harness.py; python also when the program cannot start."""
+    """Run a hook's harness command (args after the program) with the program the chat's own call names: the installed Rust program with --engine, a direct engine binary, else python and harness.py; python also when the program cannot start."""
     # Comment (decision): leader PM-370: harness.py is frozen, so a hook that always started python harness.py ran the frozen Python's --new-turn and --compacted, and the Rust engine's fixes (@SAID's note) never ran in a real chat
-    exe = rust_program(harness)
-    calls = ([[exe, "--engine"]] if exe else []) + [[sys.executable, harness]]
+    if not str(harness).lower().endswith(".py"):
+        calls = [[harness]]
+    else:
+        exe = rust_program(harness)
+        calls = ([[exe, "--engine"]] if exe else []) + [[sys.executable, harness]]
     for i, call in enumerate(calls):
         try:
             return subprocess.run(call + list(args), env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=timeout)
