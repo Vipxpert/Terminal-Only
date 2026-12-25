@@ -176,32 +176,53 @@ const COPY_SKIP_DIRS: &[&str] = &[
     ".next",
 ];
 
-/// Resolve a cross-project name in `@COPY_FROM <project>:/<path>` (or `<project>::/<path>`):
-/// checks attached folders, registered peers (`peers.json`), and registered projects (`projects.json`) by folder name.
-fn resolve_copy_source_root(project: &str) -> Option<String> {
+/// Resolve a cross-project name in `@NEW_FILE ... from <project>:/<path>` or `=== NEW FROM ===`:
+/// checks `@ATTACH` (`folders.json`, both `inspect` and `normal` modes), `@PEER` (`peers.json`),
+/// and registered projects (`projects.json`), returning a diagnostic summary of known sources on miss.
+pub(crate) fn resolve_copy_source_root_from(
+    project: &str,
+    folders_file: &str,
+    peers_file: &str,
+    projs_file: &str,
+) -> Result<String, String> {
     let want = project.trim();
     if want.is_empty() {
-        return None;
+        return Err("empty source project name".to_string());
     }
-    let att = load_json(Path::new(&join(&[&home_dir(), "attached.json"])), json!({}));
-    if let Some(m) = att.as_object() {
-        for (_ws, folders) in m {
-            if let Some(rec) = folders.get(want) {
-                let p = vtext(vget(rec, "path"));
-                if !p.is_empty() && isdir(&p) {
-                    return Some(p);
-                }
+    let mut attached_seen: Vec<String> = Vec::new();
+    let fdoc = load_json(Path::new(folders_file), json!({"folders": {}}));
+    if let Some(folders) = fdoc.get("folders").and_then(Value::as_object) {
+        for (name, rec) in folders {
+            let p = vtext(vget(rec, "path"));
+            let mode = vtext(vget(rec, "mode"));
+            let tag = if mode.is_empty() { name.clone() } else { format!("{name} ({mode})") };
+            attached_seen.push(tag);
+            if name.eq_ignore_ascii_case(want) && !p.is_empty() && isdir(&p) {
+                return Ok(p);
             }
         }
     }
-    let peers = load_json(Path::new(&join(&[&home_dir(), "peers.json"])), json!({}));
-    if let Some(rec) = peers.get(want) {
-        let p = rec.as_str().map(String::from).unwrap_or_else(|| vtext(vget(rec, "path")));
-        if !p.is_empty() && isdir(&p) {
-            return Some(p);
+    attached_seen.sort();
+
+    let mut peers_seen: Vec<String> = Vec::new();
+    let pdoc = load_json(Path::new(peers_file), json!({"peers": {}}));
+    let peers_map = pdoc.get("peers").and_then(Value::as_object).or_else(|| pdoc.as_object());
+    if let Some(peers) = peers_map {
+        for (name, rec) in peers {
+            if name == "peers" {
+                continue;
+            }
+            let p = rec.as_str().map(String::from).unwrap_or_else(|| vtext(vget(rec, "path")));
+            peers_seen.push(name.clone());
+            if name.eq_ignore_ascii_case(want) && !p.is_empty() && isdir(&p) {
+                return Ok(p);
+            }
         }
     }
-    let projs = load_json(Path::new(&join(&[&home_dir(), "projects.json"])), json!({}));
+    peers_seen.sort();
+
+    let mut projs_seen: Vec<String> = Vec::new();
+    let projs = load_json(Path::new(projs_file), json!({}));
     let list: Vec<String> = match &projs {
         Value::Object(o) => o.keys().cloned().collect(),
         Value::Array(a) => a.iter().filter_map(|v| v.as_str().map(String::from)).collect(),
@@ -212,11 +233,31 @@ fn resolve_copy_source_root(project: &str) -> Option<String> {
             continue;
         }
         let base = Path::new(&p).file_name().and_then(|s| s.to_str()).unwrap_or("");
+        if !base.is_empty() {
+            projs_seen.push(base.to_string());
+        }
         if base.eq_ignore_ascii_case(want) {
-            return Some(p);
+            return Ok(p);
         }
     }
-    None
+    projs_seen.sort();
+    projs_seen.dedup();
+    Err(format!(
+        "unknown source project '{}' (attached: [{}], peers: [{}], registered: [{}])",
+        want,
+        attached_seen.join(", "),
+        peers_seen.join(", "),
+        projs_seen.join(", ")
+    ))
+}
+
+fn resolve_copy_source_root(project: &str) -> Result<String, String> {
+    resolve_copy_source_root_from(
+        project,
+        &crate::engine::r3::directives::folders_path(),
+        &crate::engine::r3::peers::peers_path(),
+        &join(&[&home_dir(), "projects.json"]),
+    )
 }
 
 fn split_copy_source(src: &str) -> (Option<String>, String) {
@@ -330,12 +371,12 @@ pub fn expand_copy_from_ops(p: &mut Value) {
             }
             let src_root = match &proj_opt {
                 Some(proj) => match resolve_copy_source_root(proj) {
-                    Some(r) => {
+                    Ok(r) => {
                         warn_sibling_once(proj, &r, &mut warned_siblings);
                         r
                     }
-                    None => {
-                        out.push(blocked(&op, format!("unknown NEW FROM project '{}' (not in @ATTACH, @PEER, or registered projects)", proj)));
+                    Err(e) => {
+                        out.push(blocked(&op, format!("NEW FROM: {e}")));
                         continue;
                     }
                 },
@@ -418,12 +459,12 @@ pub fn expand_copy_from_ops(p: &mut Value) {
         }
         let src_root = match &proj_opt {
             Some(proj) => match resolve_copy_source_root(proj) {
-                Some(r) => {
+                Ok(r) => {
                     warn_sibling_once(proj, &r, &mut warned_siblings);
                     r
                 }
-                None => {
-                    out.push(blocked(&op, format!("unknown source project '{}' (not in @ATTACH, @PEER, or registered projects)", proj)));
+                Err(e) => {
+                    out.push(blocked(&op, e));
                     continue;
                 }
             },
@@ -639,6 +680,63 @@ mod copy_from_tests {
         assert!(tip.contains("@ATTACH"), "{tip}");
         assert!(cross_path_run_tip("cargo test --manifest-path ../../Cargo.toml").is_none(), "build command should not trigger reader tip");
         assert!(cross_path_run_tip("Get-Content README.md").is_none(), "local read has no parent escape");
+    }
+
+    #[test]
+    fn inspect_attached_copy_resolves_both_colons_and_lists_known_sources() {
+        let base = std::env::temp_dir().join(format!("attach-copy-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let sib = base.join("sib_repo");
+        std::fs::create_dir_all(sib.join("sub/.git")).unwrap();
+        std::fs::create_dir_all(sib.join("sub/target")).unwrap();
+        std::fs::write(sib.join("sub/lib.rs"), "pub fn ok() {}\n").unwrap();
+        std::fs::write(sib.join("sub/.git/HEAD"), "ref: main\n").unwrap();
+        std::fs::write(sib.join("sub/target/junk"), "x").unwrap();
+
+        let folders_file = base.join("folders.json");
+        let peers_file = base.join("peers.json");
+        let projs_file = base.join("projects.json");
+        std::fs::write(
+            &folders_file,
+            json!({"folders": {"llm_harness": {"path": sib.to_string_lossy(), "mode": "inspect"}}}).to_string(),
+        )
+        .unwrap();
+        std::fs::write(&peers_file, json!({"peers": {}}).to_string()).unwrap();
+        std::fs::write(&projs_file, json!({}).to_string()).unwrap();
+
+        let root = resolve_copy_source_root_from(
+            "llm_harness",
+            &folders_file.to_string_lossy(),
+            &peers_file.to_string_lossy(),
+            &projs_file.to_string_lossy(),
+        )
+        .expect("inspect-mode attachment must resolve");
+        assert_eq!(root, sib.to_string_lossy());
+
+        assert_eq!(split_copy_source("llm_harness:/sub"), (Some("llm_harness".into()), "sub".into()));
+        assert_eq!(split_copy_source("llm_harness::/sub"), (Some("llm_harness".into()), "sub".into()));
+
+        let miss = resolve_copy_source_root_from(
+            "typo_proj",
+            &folders_file.to_string_lossy(),
+            &peers_file.to_string_lossy(),
+            &projs_file.to_string_lossy(),
+        )
+        .unwrap_err();
+        assert!(miss.contains("attached: [llm_harness (inspect)]"), "{miss}");
+
+        let _guard = CWD_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let prev = std::env::current_dir().unwrap();
+        std::env::set_current_dir(&sib).unwrap();
+        let mut p = json!({"ops": [{"type": "copy_from", "src": "/sub", "file": "/out_sub", "replace": true}]});
+        expand_copy_from_ops(&mut p);
+        let ops = ops_of(&p);
+        assert_eq!(ops.len(), 1, "must skip .git and target");
+        assert_eq!(ops[0]["file"], json!("out_sub/lib.rs"));
+        assert_eq!(ops[0]["overwrite"], json!(true));
+        std::env::set_current_dir(prev).unwrap();
+
+        let _ = std::fs::remove_dir_all(&base);
     }
 }
 

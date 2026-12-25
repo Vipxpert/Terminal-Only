@@ -727,6 +727,10 @@ fn script_body(mut p: Value, raw_txt: String, shell: String, mut state: Value, t
     if t(&p, "peer") {
         peer_directive(&p);
     }
+    // Comment (order): apply @ATTACH before expand_copy_from_ops so a single script with @ATTACH + @NEW_FILE ... from resolves the new attachment in one turn
+    if t(&p, "attach") {
+        attach_directive(&p);
+    }
     send_messages(&mut p)?;
     crate::engine::r3::passreads::pass(&p)?;
     apply_msg_acks(&p)?;
@@ -763,7 +767,6 @@ fn script_body(mut p: Value, raw_txt: String, shell: String, mut state: Value, t
     if t(&p, "team") { crate::engine::r2::team::team_directive(&p)?; }
     if t(&p, "group") { crate::engine::r3::groups::group_directive(&p)?; }
     if t(&p, "contracts") { contract_directive(&p)?; }
-    if t(&p, "attach") { attach_directive(&p); }
     if t(&p, "inspect") { inspect_directive(&p); }
     if t(&p, "agent_allow") { agent_allow_directive(&p); }
     if !vget(&p, "milestone").is_null() { milestone_directive(&p)?; }
@@ -771,6 +774,15 @@ fn script_body(mut p: Value, raw_txt: String, shell: String, mut state: Value, t
         git_init(vget(&p, "git_init").as_str());
     }
     commit_order_warning(&mut p);
+    if !agent_mode() && !arr(&p, "git").is_empty() {
+        let added_lines: usize = arr(&p, "ops")
+            .iter()
+            .map(|o| vtext(vget(o, "replace")).lines().count())
+            .sum();
+        if added_lines > 250 {
+            println!("  [WARN] large manual-chat slice ({added_lines} new lines) with same-script @GIT_COMMIT -- consider reviewing test output before locking git history (or use @CONFIRM).");
+        }
+    }
     let mut git_ok = false;
     let gits = arr(&p, "git");
     let kind = |op: &Value| py_str(vget(op, "kind"));

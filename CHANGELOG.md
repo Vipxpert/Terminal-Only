@@ -4,6 +4,8 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- fix(copy,rules): unify `@NEW_FILE ... from` / `=== NEW FROM ===` source-project lookup onto real `@ATTACH` (`folders.json`, both `inspect` and `normal` modes), `@PEER` (`peers.json`), and `projects.json` with a diagnostic list of known sources on miss; run `@ATTACH` before `expand_copy_from_ops` so attach+copy works in one script; hide `@REDO` from `[L1-Script]` so it prints only on failure; add a non-blocking `[WARN]` on >250-line manual-chat scripts with same-script `@GIT_COMMIT`
+
 - feat(anti-drift): switch `gemini.google.com` in `knowledge/compactor.txt` from `anchor` to `proof` mode so Terminal-Only's existing `[L1-Proof]` challenge-response automatically catches Gemini web compaction; add parent-traversal cross-workspace `@RUN` reader `[TIP]` pointing to `@ATTACH` in `r3/opsexpand.rs`; add `[VERDICT TIP]` on `@SPLIT` when the parent session has not stamped any `@VERDICT` yet in `r3/split.rs`
 
 - feat(copy,layered): warn when cross-repo `@NEW_FILE ... from <project>:/...` or `=== NEW FROM ===` copies from a sibling git repo that is not on `main`/`master` or has uncommitted changes; rebrand `rust/crates/layered-rules` -> `rust/crates/layered-content`, `[L1-Layered]`, `workflow_commands.txt`, and `N021` to the **layered content** family name (keeping rules as layered rules)
