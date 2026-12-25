@@ -108,6 +108,7 @@ mod tests {
 
     #[test]
     fn expanduser_and_missing_workspace() {
+        let _g = crate::engine::suite_ports::SERIAL.lock().unwrap_or_else(|e| e.into_inner());
         assert_eq!(expanduser("~"), user_home());
         assert_eq!(expanduser("a/~b"), "a/~b");
         assert!(enter_workspace(None).starts_with("missing '@WORKSPACE <project folder>' line"));

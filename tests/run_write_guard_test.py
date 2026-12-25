@@ -7,7 +7,8 @@ import tempfile
 
 HARNESS = os.path.abspath(sys.argv[1])
 ENV = {k: v for k, v in os.environ.items() if not k.startswith(("LLM_HARNESS_", "CLAUDE_CODE", "CODEX_", "OPENCODE")) or k in ("LLM_HARNESS_SELF", "LLM_HARNESS_BIN")}
-ENV.update(LLM_HARNESS_HOME=tempfile.mkdtemp(prefix="run-write-home-"), LLM_SKIP_DOCKER="1")
+# Comment: LLM_HARNESS_ROLE stands in for a recorded role, which the role gate asks of every session that changes something (PM-292); role_gate_test checks the gate itself
+ENV.update(LLM_HARNESS_ROLE="developer", LLM_HARNESS_HOME=tempfile.mkdtemp(prefix="run-write-home-"), LLM_SKIP_DOCKER="1")
 RESULTS = []
 REFUSAL = "[REFUSED] this @RUN writes source files itself"
 
@@ -42,8 +43,9 @@ cases = [
 ]
 for cmd, want in cases:
     # Comment: each command runs in an empty project of its own, so an allowed one finds nothing to act on and a refused one leaves nothing behind
+    # Comment (constraint): an allowed command really runs, so its temp output goes to a temp folder of its own, never straight into the shared one, where another suite looks for such files (cli-redesign, PM-254)
     ws = tempfile.mkdtemp(prefix="run-write-ws-")
-    out = run(ws, ("@RUN %s\n" % cmd).encode("utf-8"))
+    out = run(ws, ("@RUN %s\n" % cmd.replace("/tmp/", tempfile.mkdtemp(prefix="run-write-tmp-") + "/")).encode("utf-8"))
     if want:
         ok = ("%s (%s)" % (REFUSAL, ", ".join(want))) in out and not any(os.path.exists(os.path.join(ws, p)) for p in want)
     else:

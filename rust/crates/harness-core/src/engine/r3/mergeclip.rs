@@ -490,6 +490,7 @@ mod tests {
 
     #[test]
     fn clip_bits() {
+        let _g = crate::engine::suite_ports::SERIAL.lock().unwrap_or_else(|e| e.into_inner());
         let t: HashMap<u32, u32> = [(5, 4), (4, 3), (3, 4)].into_iter().collect();
         assert_eq!(ancestors(5, &t), [4, 3].into_iter().collect());
         assert!(ancestors(9, &t).is_empty());

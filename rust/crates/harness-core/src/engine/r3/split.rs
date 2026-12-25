@@ -19,8 +19,33 @@ fn obj(v: Value) -> Value {
     if v.is_object() { v } else { json!({}) }
 }
 
-/// After the leader messages a worker, or resumes a paused one (with its own prompt): a worker whose run has ended is resumed on its own host session. -> True when a run was started.
-pub fn swarm_wake(me: &str, name: &str, prompt: Option<&str>) -> bool {
+/// Take a ' | behind ok' part off a directive's parts (in any place after the name, so a '| wait none' or '| run <host>' stays the last part): true when it was there.
+pub fn take_behind_ok(parts: &mut Vec<String>) -> bool {
+    let n = parts.len();
+    let first = parts.first().cloned();
+    parts.retain(|x| !x.trim().eq_ignore_ascii_case("behind ok"));
+    if parts.first() != first.as_ref() {
+        parts.insert(0, first.unwrap_or_default());
+    }
+    parts.len() != n
+}
+
+/// The [WORKER HELD] line for a wake held because this folder lacks the upstream commits in `st`.
+pub fn held_line(name: &str, what: &str, st: &Value) -> String {
+    format!("  [WORKER HELD] {name}: {what}: {} has {} commit(s) this folder lacks, so work was done elsewhere; send @GIT_PULL in a script of its own first (messages and brakes act before a pull in the same script) and read them, then send this again; when the pull really cannot happen yet, add ' | behind ok' to this line", st["up"].as_str().unwrap_or("the upstream"), st["behind"])
+}
+
+// Comment (decision): PM-265 (owner, 2026-12-24: 'Why does "I'm back" lead to an assumption of nothing change?'): a leader back after a night away woke its workers on a checkout 41 commits behind, so they planned on old code; while this folder (the leader's, the run's own cwd) lacks upstream commits no worker is started or woken, and ' | behind ok' is the way past it for a pull that really cannot happen yet
+/// The [WORKER HELD] line when this folder lacks commits of its upstream and the line did not say ' | behind ok'; None lets the wake go on.
+pub fn wake_held(name: &str, what: &str, behind_ok: bool) -> Option<String> {
+    if behind_ok {
+        return None;
+    }
+    crate::engine::r1::footer_git::upstream_status().map(|st| held_line(name, what, &st))
+}
+
+/// After the leader messages a worker, or resumes a paused one (with its own prompt): a worker whose run has ended is resumed on its own host session. -> True when a run was started. `behind_ok` skips the hold on a folder that lacks upstream commits (callers that checked it themselves pass true).
+pub fn swarm_wake(me: &str, name: &str, prompt: Option<&str>, behind_ok: bool) -> bool {
     // Comment (decision): a headless run answers one prompt and exits (docs/plan.md open question, settled here), so the leader's message would wait unread until the worker ran again; the harness resumes the worker's own host session instead of keeping a process alive
     let mut roster = obj(load_json(Path::new(&swarm_path()), json!({})));
     let mut w = obj(vget(&roster, name).clone());
@@ -29,6 +54,10 @@ pub fn swarm_wake(me: &str, name: &str, prompt: Option<&str>) -> bool {
         return false;
     }
     if w["state"] != "running" || pid_alive(py_int(vget(&w, "pid"))) {
+        return false;
+    }
+    if let Some(l) = wake_held(name, "the message is stored, but its ended run is not resumed", behind_ok) {
+        println!("{l}");
         return false;
     }
     let key = norm_real_path(&vtext(vget(&w, "worktree")));
@@ -144,6 +173,7 @@ fn path_list(s: &str) -> Vec<String> {
 /// @SPLIT <name> | <aim> | <paths, or nothing> | <brief>: set up a session no chat holds yet (UNCLAIMED). Call inside state_lock.
 pub fn create_session(reg: &mut Value, me: &str, kind: &str, arg: &str) {
     let mut parts: Vec<String> = arg.split('|').map(|x| x.trim().to_string()).collect();
+    let behind_ok = take_behind_ok(&mut parts);
     // Comment (decision): '| run <host>' as the last part opens the session as a swarm worker that host runs (decision 8 of docs/plan.md); it is taken off before the brief is joined, so it never reaches the worker's brief
     let (mut run_host, mut run_model): (Option<String>, Option<String>) = (None, None);
     if parts.len() > 4 && RUN_PART.is_match(parts.last().unwrap()) {
@@ -166,7 +196,7 @@ pub fn create_session(reg: &mut Value, me: &str, kind: &str, arg: &str) {
         (watch_only, adv_domain) = role_spec_flags(&m.1);
         raw_role = Some(m.1);
     }
-    let name = NAME_BAD.replace_all(parts.first().map(|s| s.as_str()).unwrap_or(""), "-").trim_matches('-').to_string();
+    let name = crate::engine::r2::names::clean_session_name(parts.first().map(|s| s.as_str()).unwrap_or(""));
     let need = 4;
     let form = "@SPLIT <name> [as <role>] | <aim> | <paths, or nothing for a session with no files> | <brief>";
     if parts.len() < need || name.is_empty() || parts[1].is_empty() || parts[3..].join(" | ").trim().is_empty() {
@@ -182,6 +212,13 @@ pub fn create_session(reg: &mut Value, me: &str, kind: &str, arg: &str) {
     let (aim, brief) = (parts[1].clone(), parts[need - 1..].join(" | "));
     let paths = path_list(&parts[2]);
     let approved = run_host.as_ref().and_then(|_| crate::engine::r2::team::approved_member(me, &name));
+    // Comment (decision): PM-343 (8): an approved team member takes the role the owner approved for it, also when the split opens no worker; a different 'as <role>' is refused, since the owner approved that one
+    let member = approved.clone().or_else(|| crate::engine::r2::team::approved_member(me, &name));
+    let member_role = member.as_ref().map(|m| vtext(vget(m, "role"))).unwrap_or_default();
+    if let Some(r) = raw_role.as_ref().filter(|r| !member_role.is_empty() && !r.eq_ignore_ascii_case(&member_role)) {
+        println!("  [SESSION REFUSED] {name} is a member of the approved team as {member_role}, so it opens as {member_role}, not as {r}: send '@SPLIT {name} | <aim> | <paths> | <brief>' with no 'as', or ask the owner to change the team. Nothing changed.");
+        return;
+    }
     let mut known = approved.as_ref().map(|m| strs(vget(m, "prefetch"))).unwrap_or_default();
     if returns {
         known.extend(strs(vget(&returning, "prefetch")).into_iter().filter(|l| !known.contains(l)).collect::<Vec<_>>());
@@ -209,6 +246,10 @@ pub fn create_session(reg: &mut Value, me: &str, kind: &str, arg: &str) {
     }
     let mut wt: Option<Value> = None;
     if let Some(h) = &run_host {
+        if let Some(l) = wake_held(&name, if reopen { "not reopened, nothing changed" } else { "not opened, nothing changed" }, behind_ok) {
+            println!("{l}");
+            return;
+        }
         let problem = swarm_gate(reg, me, &name, h, &paths).or_else(|| run_model.as_deref().and_then(|m| swarm_model_problem(h, m)));
         let made = if problem.is_none() { Some(if reopen { swarm_reopen(me, &name) } else { swarm_worktree(me, &name) }) } else { None };
         match (problem, made) {
@@ -222,7 +263,7 @@ pub fn create_session(reg: &mut Value, me: &str, kind: &str, arg: &str) {
     }
     let cur = CURRENT_SCRIPT.lock().unwrap().clone();
     reg[&name] = json!({"aim": aim, "unclaimed": true, "brief": brief, "created_by": me, "last_active": now(), "last_script": cur});
-    if let Some(m) = &approved {
+    if let Some(m) = &member {
         crate::engine::r2::team::member_facts(m, &mut reg[&name]);
     }
     if returns {
@@ -247,6 +288,21 @@ pub fn create_session(reg: &mut Value, me: &str, kind: &str, arg: &str) {
         if let Some(l) = &lens_info {
             rec["lens"] = json!(l.0);
         }
+    }
+    if let Some(l) = lens_info.as_ref().filter(|_| !truthy(vget(&reg[&name], "job"))) {
+        reg[&name]["job"] = json!(l.0);
+    }
+    // Comment (decision): PM-285/PM-291: a session opened with no role would start held by the role gate; it gets its role from '<name> as <role>' or from the approved team member's role word, as it is, and is refused here otherwise
+    if super::duty::gate_job(&reg[&name]).is_empty() {
+        reg.as_object_mut().unwrap().remove(&name);
+        if returns {
+            reg[&name] = returning;
+        }
+        if let Some(w) = wt.as_ref().filter(|_| !reopen) {
+            swarm_worktree_remove(w);
+        }
+        println!("  [SESSION REFUSED] {name} was not created: a new session needs its role, so give it one with '@SPLIT {name} as <role> | <aim> | <paths> | <brief>' (a role of @ROLE list, or of the approved team). Nothing changed.");
+        return;
     }
     if !paths.is_empty() {
         hand_over_work(reg, me, &format!("{name} | {} | {aim}", paths.join(", ")));
@@ -424,6 +480,45 @@ pub fn release_unfinished(reg: &mut Value, me: &str) {
             let ps = strs(&i["paths"]);
             log_event(json!({"session": me, "kind": "delegation dropped", "to": src, "paths": i["paths"], "text": format!("ended without finishing {} ({}); the files are free, claim them again with @SCOPE to continue", ps.iter().map(|p| format!("/{p}")).collect::<Vec<_>>().join(", "), py_str(&i["task"]))}));
         }
+    }
+}
+
+#[cfg(test)]
+mod held_tests {
+    use super::*;
+
+    fn v(s: &str) -> Vec<String> {
+        s.split('|').map(|x| x.trim().to_string()).collect()
+    }
+
+    #[test]
+    fn behind_ok_comes_off_in_any_place_and_the_last_part_stays_last() {
+        let mut p = v("w1 | resume | behind ok");
+        assert!(take_behind_ok(&mut p));
+        assert_eq!(p, v("w1 | resume"));
+        let mut p = v("w1 | hello | Behind OK | wait none");
+        assert!(take_behind_ok(&mut p));
+        assert_eq!(p, v("w1 | hello | wait none"));
+        let mut p = v("w | aim | | brief | run claude-code | behind ok");
+        assert!(take_behind_ok(&mut p));
+        assert!(RUN_PART.is_match(p.last().unwrap()));
+        let mut p = v("w1 | we are behind ok then");
+        assert!(!take_behind_ok(&mut p));
+        assert_eq!(p, v("w1 | we are behind ok then"));
+    }
+
+    #[test]
+    fn a_wake_is_held_while_the_folder_lacks_commits_and_not_once_pulled() {
+        let _s = crate::engine::suite_ports::SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+        use crate::engine::r1::footer_git::{upstream_forget, upstream_seen_set};
+        upstream_seen_set(Some(json!({"up": "origin/main", "behind": 3})));
+        let l = wake_held("w1", "not resumed, it stays paused", false).expect("held");
+        assert!(l.starts_with("  [WORKER HELD] w1: not resumed, it stays paused: origin/main has 3 commit(s) this folder lacks"), "{l}");
+        assert!(l.contains("send @GIT_PULL in a script of its own first") && l.contains("add ' | behind ok' to this line"), "{l}");
+        assert_eq!(wake_held("w1", "x", true), None, "behind ok lets it through");
+        upstream_seen_set(None);
+        assert_eq!(wake_held("w1", "x", false), None, "nothing is held once pulled");
+        upstream_forget();
     }
 }
 

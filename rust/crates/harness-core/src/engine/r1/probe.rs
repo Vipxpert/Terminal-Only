@@ -45,12 +45,59 @@ fn show_lines(rel: &str, lines: &[String], a: i64, b: i64) {
     note_inspection(rel, lines, from, to);
 }
 
+// Comment (decision): PM-379 (owner N059): on a network drive whose computer has gone away every read fails, and NOT FOUND sent chats looking for a file that is there; only the system's own no-such-file keeps that text
+/// Why a path could not be read, for a probe or listing header: NOT FOUND when the system says no such file (or the path is not readable here for another reason it named none), else that the folder or drive does not answer, with the system's words.
+pub fn not_found_label(path: &str) -> String {
+    let root = std::fs::read_dir(".").err();
+    let err = std::fs::metadata(if path.is_empty() { "." } else { path }).err();
+    unreadable_label(root.as_ref(), err.as_ref())
+}
+
+/// not_found_label's decision from the errors: listing the project root (`root`) and reading the path (`err`).
+pub fn unreadable_label(root: Option<&std::io::Error>, err: Option<&std::io::Error>) -> String {
+    use std::io::ErrorKind;
+    if let Some(e) = root {
+        return format!("THE PROJECT FOLDER DOES NOT ANSWER: {e}; on a network drive its computer may be off or unreachable, so nothing here can be read until it answers");
+    }
+    match err {
+        Some(e) if !matches!(e.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory) => format!("DOES NOT ANSWER: {e}; on a network drive its computer may be off or unreachable"),
+        _ => "NOT FOUND".to_string(),
+    }
+}
+
+// Comment (decision): PM-408 (N052): a leader that gave its worker's folder as a full path was told NOT FOUND and concluded it could not read the worker's code; <worker>::/path does that read-only, so the refusal names it
+/// For a path this session cannot read: when it lies inside the worktree of one of its own open workers, ' -> ...' naming the <worker>::/<path> form that reads it; else empty.
+pub fn worker_path_hint(roster: &serde_json::Value, me: &str, arg: &str) -> String {
+    let norm = |s: &str| s.trim().replace('\\', "/").trim_start_matches('/').trim_end_matches('/').to_lowercase();
+    let raw = arg.trim().replace('\\', "/");
+    let a = norm(arg);
+    let Some(o) = roster.as_object() else { return String::new() };
+    for (name, w) in o {
+        let t = norm(w.get("worktree").and_then(|v| v.as_str()).unwrap_or(""));
+        if me.is_empty() || t.is_empty() || w["leader"] != me || w["state"] == "closed" {
+            continue;
+        }
+        if a == t || a.starts_with(&format!("{t}/")) {
+            let rest = raw.trim_start_matches('/').get(t.len()..).unwrap_or("").trim_start_matches('/').to_string();
+            return format!(" -> that is your worker {name}'s worktree: read it as {name}::/{rest} (read-only)");
+        }
+    }
+    String::new()
+}
+
+/// worker_path_hint for this session and this project's swarm roster.
+pub fn worker_hint_here(arg: &str) -> String {
+    let me = crate::engine::CURRENT_SESSION.lock().unwrap().clone().unwrap_or_default();
+    let roster = crate::engine::r1::io::load_json(&crate::engine::r2::swarm::swarm_path(), serde_json::json!({}));
+    worker_path_hint(&roster, &me, arg)
+}
+
 pub fn run_probe(spec: &str) {
     let parts: Vec<String> = spec.split('|').map(|p| p.trim().to_string()).collect();
     let mode = parts.get(1).map_or(String::new(), |m| m.to_lowercase());
     let target = parts.get(2).cloned().unwrap_or_default();
     let Some(rel) = safe_rel(&parts[0], false).filter(|r| os_path_isfile(r)) else {
-        print(&format!("\n=== FILE: /{} (NOT FOUND) ===", parts[0].trim_start_matches('/')));
+        print(&format!("\n=== FILE: /{} ({}){} ===", parts[0].trim_start_matches('/'), not_found_label(parts[0].trim().trim_start_matches('/')), worker_hint_here(&parts[0])));
         return;
     };
     let text = read_or_raise(&rel);
@@ -210,5 +257,34 @@ mod probe_scope_tests {
         assert!(out_of_scope_probe_tip_for("src/auth/login.rs", &[]).is_none());
         let tip = out_of_scope_probe_tip_for("src/auth/login.rs", &scope).expect("should warn on out-of-scope probe");
         assert!(tip.contains("[TIP]") && tip.contains("outside your claimed scope"), "{tip}");
+    }
+}
+
+#[cfg(test)]
+mod unreadable_tests {
+    use super::*;
+    use std::io::{Error, ErrorKind};
+
+    #[test]
+    fn only_no_such_file_says_not_found() {
+        assert_eq!(unreadable_label(None, Some(&Error::from(ErrorKind::NotFound))), "NOT FOUND");
+        assert_eq!(unreadable_label(None, None), "NOT FOUND");
+        let gone = Error::new(ErrorKind::TimedOut, "The network path was not found");
+        let l = unreadable_label(None, Some(&gone));
+        assert!(l.starts_with("DOES NOT ANSWER: The network path was not found") && l.contains("network drive"), "{l}");
+        let root = Error::new(ErrorKind::Other, "The specified network name is no longer available");
+        let l = unreadable_label(Some(&root), Some(&Error::from(ErrorKind::NotFound)));
+        assert!(l.starts_with("THE PROJECT FOLDER DOES NOT ANSWER: The specified network name is no longer available"), "{l}");
+        assert_eq!(not_found_label("surely/not/here.txt"), "NOT FOUND");
+    }
+
+    #[test]
+    fn a_workers_full_path_names_the_worker_form() {
+        let r = serde_json::json!({"W1": {"leader": "lead", "state": "running", "worktree": "D:\\p\\x.swarm\\w1"}, "old": {"leader": "lead", "state": "closed", "worktree": "D:/p/old"}});
+        assert_eq!(worker_path_hint(&r, "lead", "d:/P/x.swarm/w1/src/a.rs"), " -> that is your worker W1's worktree: read it as W1::/src/a.rs (read-only)");
+        assert_eq!(worker_path_hint(&r, "lead", "D:\\p\\x.swarm\\w1"), " -> that is your worker W1's worktree: read it as W1::/ (read-only)");
+        assert_eq!(worker_path_hint(&r, "other", "D:/p/x.swarm/w1/a.rs"), "", "not this chat's worker");
+        assert_eq!(worker_path_hint(&r, "lead", "D:/p/old/a.rs"), "", "a closed worker");
+        assert_eq!(worker_path_hint(&r, "lead", "D:/p/x.swarm/w10/a.rs"), "", "a longer name is another folder");
     }
 }

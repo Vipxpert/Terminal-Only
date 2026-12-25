@@ -9,6 +9,7 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 - feat(probe,perf): emit a non-blocking yellow `[TIP]` in `@PROBE` (`r1/probe.rs`) when probing a non-tree file outside the current session's claimed `@SCOPE` (allowing read-only referencing while flagging scope boundaries); fast-return `_foot_parked()` (`r1/footer_more.rs`) when no parked branches exist to skip unnecessary per-turn `parked_file_owners()` git scans
 
 - perf(sandbox): set `CARGO_TARGET_DIR=/tmp/cargo-target` in `SANDBOX_CACHE_ENV` (`r3/sandbox.rs`) so Cargo inside Docker sandboxes builds on the container's native Linux filesystem instead of across the slow Windows bind mount (`/work/rust/target`), preventing 300s `cargo test` timeouts and keeping host `rust/target` clean
+
 - feat(ui): extend shared `paint_line()` (`r2/desk.rs`, used by manual chat, desk tabs, and swarm watch) to color `@PROBE` dividers (`--- [...]`), TOC lines (`L12:`), `@GREP`/`@XREF` hits (`/path:line:`), tree branches (`|--`/`--`), `[VERDICT]`/`[SENT]`/`[ATTACH]`/`[FRAGMENTED]`, and timing lines (`(0.1s)`)
 
 - feat(peers): allow `@MESSAGE <alias>:<session>` to fall back to `@ATTACH`ed folders (`folders.json`, both `inspect` and `normal` modes) so attached sibling repos need no separate `@PEER` registration; surface registered peers/attached aliases in the `OTHER SESSIONS:` footer line when non-empty and add concise cross-repo syntax to `[L1-Sessions]`
@@ -22,10 +23,15 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 - feat(edit): extract standalone, stateless `scoped-edit` crate (`rust/crates/scoped-edit`, zero harness dependencies -- only `regex` + `serde_json`, with `--stream` JSON stdio bridge for Python/Go/TS/C# snap-in) covering multi-language scope resolution, exact/fuzzy/whitespace-blind/elided hunk matching, `=== LINE EDITS ===`, `@TEXT_REPLACE`, `copy_range`, CPython-compatible `difflib` opcodes, and atomic writes; wire `harness-core` (`hunk.rs`, `r1/scope.rs`, `r1/matching.rs`, `r1/difflib.rs`) onto `scoped-edit` as single source of truth
 
 - feat(ui): color manual-chat terminal output automatically using the desk tab's shared `paint_line()` in `OutputTee` (cyan headers, green successes, red refusals/failures, yellow tips/warnings/next steps, dim metadata) when stdout is an interactive TTY (respecting `NO_COLOR` / `LLM_HARNESS_COLOR=0`), while keeping clipboard copies, replays, and piped/agent output 100% plain text
+
 - feat(run): auto-translate simple shell file-read (`cat`, `Get-Content`, `type`) and directory-list (`ls`, `dir`, `Get-ChildItem`) `@RUN` commands into native `@PROBE` / `@LIST_DIR` / `@LIST_RECURSIVE` with a `[TIP]` (and emit a non-blocking `[TIP]` on complex shell reads) so the AI's turn is never wasted
+
 - fix(rules,docs): ban using `@RUN`/`@RUN_BLOCK` as a file browser/reader in `[L1-Script]` (pointing sibling-repo reads to `@ATTACH` `name::/<path>` / `case/coordination`), hide the manual-chat `@CONFIRM` guide from auto-shell by moving it to `[L1-Harness] (chat)`, and record the audience-hiding principle ("hide instead of forbid") in `docs/specs/layered-writing.md`
+
 - feat(copy): extend existing `@NEW_FILE /<dst> from <project>:/<src> [| replace] [| <first> | <stop>]` for zero-token verbatim file and recursive folder transfer across registered/`@ATTACH`/`@PEER` projects (or same workspace), and add `=== NEW FROM ===` inside `@HUNK` to snap-and-replace a symbol `#scope` verbatim without adding any new `@`-directive
+
 - fix(trust,desk): switch back to `base` and delete empty, clean checkpoint branches on `--trust off`, and print a `[DESK HINT]` in `desk_waits_unseen` listing any already-open live desk tabs in the workspace when a chat queues under a different `@SESSION` name
+
 - feat(scope): add anchor-relative line offsets (`Anchor +N`, `Anchor -N`, `Anchor +N..+M`, `Anchor +N..<+M`) and cross-layer anchor-to-anchor ranges (`AnchorA .. AnchorB` inclusive, `AnchorA ..< AnchorB` exclusive, with optional endpoint offsets) in `r1/scope.rs::resolve_code_scope()`, automatically shared by `@SCOPE`, `@HUNK`, and `@PROBE | Scope`; update `README.md` with recent `main` features and the 7-crate workspace layout.
 
 - feat(guard): extend `r2/guard.rs` and `r1/footer_more.rs::main_drift_file_owners()` to block edits on non-`main` branches to files modified by newer commits on `main`/`origin/main` (or `master`/`origin/master`), safely skipping active merge/rebase/cherry-pick states, shared merge-driver files, `.llm_harness/`/`.terminal-only/` memory, and branch-only files, with explicit override via `--allow-parked <ref>`.
@@ -35,101 +41,193 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 - feat(guard): add parked-branch file-overlap safeguard in `harness-core` (`r1/footer_more.rs`, `r2/guard.rs`, `r4b/mainrun.rs`) — refuses edits touching files modified on an unmerged parked remote branch (ignoring `.llm_harness/` and `.terminal-only/` memory files and leaving unrelated files editable), surfaces `INSIDE YOUR SCOPE:` in the `PARKED:` footer, and supports explicit user override via `--allow-parked <branch>` (`@DESK --allow-parked <branch>` in auto-shell).
 
 - fix(rules,kb): add triple-backtick fence safety (BT3 sentinel / 4-space indented Markdown) to `[L1-Script]` so it survives compaction without needing a manual `@KB` pull, and update `chatui-triple-backticks` in `knowledge/chat-interfaces.txt`
+
 - fix(rules): update `[L1-Script]` missing-output rule to report unconfirmed effects without falsely claiming `[validated]` that the user did not run the script, exempt zero-directive/idle scripts, and allow cheap read-only `@GIT_STATUS`/`@PROBE` verification when ambiguous
+
 - feat(layered): extract standalone, stateless, zero-harness-dependency `layered-rules` crate (`rust/crates/layered-rules`, with JSON stdio binary for Go/Python/TS snap-in) and wire `harness-core` (`when.rs` and `layered.rs`) directly onto it
+
 - fix(desk,hooks): open the bound session's desk tab automatically from Antigravity's outside-sandbox `--hook-turn` hook (matching `--new-turn`), and queue `@DESK` scripts and commands as `unseen` in `desk_send` / `desk_send_cmd` instead of refusing when no tab is open yet
+
 - feat(redo): infer `@WORKSPACE` from CWD when `@REDO <n>` matches a saved run there, add `@DROP @FILE /<path>` and `@DROP @RUN <prefix>` shorthand inside `@REDO`, and document `@WORKSPACE` / `@DROP` in `[L1-Script]`, `@HELP REDO`, and refusal hints
+
 - feat(hooks): wire native `Stop` end-of-turn hook (`--hook-stop <agent>`) for Antigravity and Claude Code so desk tabs flip immediately to `CHAT DONE: your turn` instead of waiting for `DESK_TURN_QUIET_S`
+
 - feat(cli): make **Connect AI apps** (`hooks`) and **Upgrade dependencies** (`upgrade-deps`) interactive arrow-key submenus showing per-platform hook status (Antigravity / Claude Code) and live dependency versions (CBM with GitHub latest pre-check before prompting, Rust, Docker, Git, Python)
+
 - feat(graph): add `[DIRECT]` / `[INFERRED]` / `[AMBIGUOUS]` / `[RUNTIME]` / `[TEXT-FALLBACK]` evidence provenance, index freshness/coverage metadata, `@XREF <sym> | tests`, `@XREF status`, and a zero-Python Rust reader for optional local Graphify `graph.json` (`@XREF <topic> | related`)
+
+- feat(footer): a refresh (@L1_REFRESH, and the first run after a host compaction once that signal lands) prints whole what the footer otherwise shortens: this chat's scope paths, its hand-outs, the contracts with their text and the text of unanswered messages
+
+- feat(names): after a rename, messages and events still queued for the old name follow the session, its own chat sending the old name goes on under the new one, and any other chat is refused the old name
+
+- feat(names): a rename carries the session's trust, contracts, swarm record, inbox listener and desk tab too, and the owner's question names what keeps the old name (a worker's branch, folder and run log)
+
+- feat(footer): the THIS SESSION line says the role first, `role: <job> (<state>)`, or `NO ROLE: pick one with @ROLE ...`, then the privileges as `may: ...`; the name check prints right under it on every run until the owner answers
+
+- fix(names): the name check reads the job as sessions record it today, as text, so it speaks for them too
+
+- feat(names): the name check speaks for sessions that recorded no area too (the area is taken from the name), shows on every run with the exact `@SESSION_NAME <new> | <why>` that asks the owner, and the owner's y renames the session, keeping the old name as an alias that still receives messages and is never given to another session; while it has unmerged work a y waits for the merge
+
+- feat(names): a session's name is checked against its recorded roles and area, and a footer line asks the chat to propose `<area>-<role>` to the owner; a privilege (worker, advisor) is never read as a role, an unknown role or area is kept as written, and the owner's n quiets it until the roles or the area change
+
+- feat(names): one function cleans and checks a session name, and a `+` joins its parts (`ui+backend-developer`) instead of turning into `-`; a name with nothing usable or over 64 characters is refused with the reason
+
 - refactor(engine): an install, an update, a push after a keep and the menu work from a harness folder or an install without `harness.py`; one that has it goes on as before
+
 - fix(run): a run in a repository with no commit yet is no longer told that its checkout moved, and every run asks git for the branch once less
 
 - fix(output): with the experimental context mode on, a run's small results are shown whole ahead of a long footer, whose last rules come with the next run; a new chat's first run used to show none of its own results
+
 - feat(desk): a request from a chat that cannot open a desk tab (inside Antigravity's sandbox, or when the window does not start) waits in the desk queue, marked unseen, instead of being dropped; the chat is told that nobody has seen it yet and why, and the tab that later shows it warns of its age
 
 - feat(team): `@TEAM propose` asks for each member's first reads (or a reason for none), so no worker starts with nothing read; a closed worker of another leader is no longer offered as one that can be reopened
 
 - fix(antigravity): a project on a mapped network drive (SSHFS) is found when the host runs the chat under the drive's network path, and the app's sandbox gets an Allow rule for the state folder under that path too
+
 - fix(harness): Docker Desktop is started through the user's own desktop shell, since a start from a chat's run crashed it; a pull that renames the memory folder no longer aborts over changed token counts; the install shows its steps instead of compiler warnings
+
 - docs(readme): the web page, teams, roles as privilege and role, and the desk tab's several waiting requests; the project folder is `.terminal-only`, and commands name `llm_harness`
+
 - feat(team): an answer on the page, in the desk tab or the leader's new `@TEAM withdraw <id>` closes a proposal everywhere and cancels its other waiting desk approvals
+
 - feat(team): an open team proposal is marked outdated, with the reason, when a reused chat is gone or busy or its files are held by another session; it takes no approval until its leader proposes it again
+
 - feat(page): every open team proposal can be reached, newest first, with "N open: next", and an answer names the proposal it answers
+
 - feat(engine): `@HANDSHAKE <session>` prints an unclaimed session's first script again, with the reads kept for it; for a claimed session it names the chat that holds it
+
 - feat(engine): a `@PREFETCH` also takes `@SESSIONS`, `@HISTORY`, `@NOTE_LIST`, `@CONTRACTS`, `@VERDICTS`, `@GIT_COMPARE` and `@HELP`; a line that is not read-only is left out alone and named, instead of dropping the whole block
+
 - fix(swarm): `@RETURN <leader> | <result>` from a worker frees its files and sends the result to its leader, once its changes are committed
+
 - fix(page): saves from the page work in a project on an SSHFS drive
+
 - fix(engine): the note about a run that takes long says which step it waits in, or that a question waits for the user; the timing line never shows a negative phase
+
 - docs(roles): the git holder, one session of a git project that merges, pushes, tags and writes the changelog (docs/specs/team-and-roles.md 1d, not built yet)
+
 - fix(engine): a project on an SSHFS or other network drive no longer holds every prompt back with "Access is denied (making the folder .git\llm_harness)": a folder that is already there counts as made, whatever the drive answers
+
 - feat(page): each session card shows its desk channels as rows, with the answers right there and a confirmation for Stop and every choice other than the default; one console per card, which a prompt borrows and gives back; a "waiting for you: show next" button
+
 - feat(page): the Projects page no longer lists approvals; its count leads to the session card that asks
+
 - feat(page): a team proposal leaves the page once it is answered, withdrawn or empty; the member form opens with the member's own role, reused chat and prefetch, and saves only read-only prefetch lines
+
 - fix(page): the Consoles button keeps each console on or off across reloads
+
 - feat(engine): `@MORE <message id>` prints a message whole again, and a message that a cut kept from the chat stays undelivered and prints in full on the next run
+
 - fix(engine): `@MORE` gives a run's own cut results first; an older prompt's unread ones are named with the run that prints them again
+
 - feat(swarm): a leader reads its own open workers' worktrees as `<worker>::/path`, read-only, without attaching them; two running workers of one leader can message each other; the leader's DELEGATED follows each worker's real scope
+
 - fix(swarm): a worker hands its files back to its own leader with `@RETURN` in auto-shell
+
 - fix(engine): a refused `@RUN` names the git command it matched and ends the script as failed, so a commit after it does not land
+
 - docs(rules): the git gate names `@GIT_COMPARE` and `@GIT_CONFLICTS`, the pace rule says when to send `@DUTY`, and the page advisor's prototype shows look and motion while its flows go in docs/specs/
+
 - fix(engine): a save Windows refuses for a moment is tried again for up to a second, then written straight to its file, instead of holding the prompt back at once; one that still fails names the file or folder
+
 - fix(desk): a waiting prompt's title names what its script does (merges a branch, hands files over, sends a message, or the directive itself) and says "reads only" only when nothing else is in it
+
 - docs(rules): a leader runs the whole approved team at full pace and never pauses a worker to save usage; the knowledge library also takes a cause that fell steeply even once
+
 - feat(storage): a project's memory folder `.llm_harness` becomes `.terminal-only` on its first run with this version, once: `.gitignore`, `.gitattributes` and `info/exclude` gain a line for the new name beside each old one, and a tracked folder is moved in one commit of its own. A folder the harness did not make is never touched. A move git refused, or that a killed run left half committed, is finished by a later run; a rename Windows refuses changes nothing and is tried again. An old folder that comes back holding only run state is merged into the new one and kept as a backup in the harness home; one with anything else in it is refused with a message
+
 - perf(trust): keeping a review with c or p goes on with the running sandbox (its `/tmp` and builds stay) when it still fits the same chat, image and mounts; a keep of only docs, notes or Markdown rebuilds nothing, and each keep prints the seconds of its steps
+
 - fix(trust): a trusted `@RUN` never runs in, or restarts, a sandbox whose read-only folders no longer fit, such as one started before the memory folder's move: a fresh sandbox takes its place
+
 - fix(desk): a commit of only docs or project memory opens no review of its own; it is part of the next one, or `@DESK --recommend` opens it
+
 - feat(page): a single line that is cut off scrolls by itself after a short pause instead of on hover; it stays still under reduced motion, while the tab is hidden, or while its text is selected
+
 - fix(notes): a malformed line in `notes.md` is reported by name instead of stopping every run
+
 - fix(output): a run that outlives the hold time cuts its rules footer to the host's limit; the rules left out lead the next run
+
 - feat(sessions): `@UNCLAIM` hands a whole team to another computer through git: each session's file also carries its role and what it owes, skills, tags, files, first reads and leader; a leader's hand-over takes its stopped workers and its approved team along. Files are held again only once a chat claims the session there, and the team arrives as a proposal the user approves once; its leader can open the workers again under their own names. A worker may now `@UNCLAIM` itself in auto-shell
+
 - feat(desk): requests that touch different things can be answered and run side by side, up to three at once: a reinstall no longer holds back a merge or a trust request. The harness decides it from what each one touches (folder, branch, installer); a script that can touch anything still runs alone. `e` stops the only run, or the only one on screen
+
 - feat(desk): every run tells the chat what its desk tab holds: what runs and since when it is silent, what waits for the user, and what is queued behind what
+
 - feat(desk): the prompt stays at the bottom of the desk tab while you scroll what is above it; `s` shows the next waiting prompt and goes round, so a skipped one always comes back; a prompt that arrives meanwhile only changes the count. The mouse scrollback moved from `s` to `b`
+
 - fix(messages): a message to a swarm worker or another folder no longer holds the sender's later scripts in auto-shell; an answer settles it, '@WAIT_MSG drop <id>' stops waiting without taking the message back, and the footer names whom it waits on
+
 - fix(sessions): the commits named since a handoff leave out the harness's own memory commits, and such a commit names the folder it adds instead of "()"
+
 - fix(kb): an entry added with '@KB add' is found at once
+
 - fix(menu): on Windows the arrow keys move the pointer again instead of jumping to the option that starts with H or P; the desk tab reads its keys the same way now, so Down can no longer arrive there as `p`
+
 - fix(menu): "Start a new chat" prints its text again instead of stopping with `KeyError: GOAL`
+
 - fix(cli): options only the engine knows (`--merge`, `--context-export`, `--context-import`, `--swarm-watch` and others) work again without `--engine` in front
+
 - fix(desk): a review whose files the chat is editing again shows as queued, with the file named, until the chat commits, instead of taking a `p` that is then refused
+
 - feat(desk): a swarm worker's window and the all-workers window use the desk tab's own screen: coloured code and diffs, pinned lines with scrolling that stays in place, views, outputs on or off, selection and copy; they stay read-only
+
 - fix(desk): a merge whose branch still waits for its `--trust review` is queued behind that review and takes no `y` until it is answered, in the desk tab and on the page
+
 - refactor(rust): the code only the native runner used is gone, the `harness-fs` crate among it, and with it an unused sandbox runner that gave the network to any command that merely began with a dependency install; the sandbox chats use gives it only to an install that is the whole command
+
 - feat(desk): a request queued behind a running one already shows, greyed out, the keys it will ask for and what each does, in the desk tab and on the page
+
 - refactor(cli): one runner: a script piped into `llm_harness` without `--engine` and the menu's "Paste a script" run on the engine that chats use; the separate native runner, `--native` and `--parse-check` are gone
+
 - feat(scopes): a chat whose uncommitted changes block another chat's edit or commit is told, and the blocked chat hears when the file is free
+
 - fix(page): the web page and the menu show and save a git worktree's own messages, contracts and settings, and a project without git keeps its state in its memory folder; one pair of functions in harness-core names both state folders
+
 - fix(git): `@GIT_MERGE` says when there was nothing to merge, and names the review that still holds the branch's work; it waits while the user's c or p on that branch runs
+
 - fix(rules): one action is confirmed once, in one place: a chat sends what the user already agreed to without `@CONFIRM`, and does not ask in words what a prompt will ask anyway; a script whose `@CONFIRM` has nothing before it to judge says so
 
 - fix(trust): c and p in `--trust review` give trust back right after the merge and the push; the install then runs on its own, from a copy of exactly the kept commit, so nothing edited meanwhile gets in, and two installs never run at once; a worker's script waits while its leader's work is being reviewed instead of reporting itself blocked
+
 - fix(install): keeping work that changed only Rust code or the web page installs it; before, nothing was installed and nothing said so
 
 - feat(groups): `@GROUP` lets chats that share a topic, also in other worktrees, form a group: `tell` all, `ask` one question and get one answer (from the member that holds the files named, else the representative; the others get a copy that wakes nobody), or `poll` everyone; only the user pins the representative, adds or removes another chat, or deletes a group, in the desk tab or on the web page
+
 - fix(desk): a chat's script sent while `--trust review` keeps its work waits for the review to end, however long, instead of asking the user; one that only reads does not wait; a request behind a running command says QUEUED and notifies only once the user can answer it
 
 - fix(install): an install no longer stops running harness commands, other chats' scripts, waits and worker watchers included; the running program is moved aside instead
+
 - feat(edit): `@TEXT_REPLACE` takes exact text of several lines, whose first and last may be part of a line
+
 - fix(help): `@HELP TEAM` and `@HELP DESK` print their syntax instead of "no directive named"
 
 - fix(swarm): a worker opens only when the user approved it by name, with no files beyond the approved ones (before, only the number of members was checked, and nothing without an approved team); a leader grows or changes an approved team with a review of just the added or changed members, and the approved team stays valid meanwhile
 
 - feat(sessions): `@PREFETCH <session> | <why>` passes read-only lines to a session that already runs, with a `@MESSAGE` or `@DELEGATE` or alone; they run once, when it acknowledges or answers that message, say who holds each file and whether the holder has newer changes, leave out lines it still has unchanged, and move no claim
+
 - feat(roles): `--session-role <session> "<your own words>"` and Set role on a card accept a role the harness does not define; it changes the role's name only, never the privileges
+
 - feat(desk): a card's state shows the result and acceptance its chat reported, marked as not confirmed by the owner; Set role suggests the roles the engine defines instead of the roles other cards already hold
+
 - fix(sessions): a session that holds files is told when another session releases files next to or inside its own; the release notice named no files, so it was always filtered out
 
 - feat(roles): a role says what it delivers and when it ends, apart from the worker, advisor and leader privileges; `@DUTY` reports it as waiting, delivered, handed over or ended, a result the user must accept needs their words, and a role that was handed over takes no new files until the user gives the session a role again; new roles ui-advisor, po and developer
+
 - feat(context): `@MORE runs` lists a chat's finished runs and `@MORE S-<n>` prints what one printed, in parts when it is long, so a run the host moved to the background is read instead of run again
 
 - fix(desk): session tree: card positions set by hand are kept per project across closing the page, restarts and a new port; My layout and Earlier bring them back after a preset; the clicked card stays in front
+
 - feat(desk): session tree: team preview cards take normal tree slots, show NEW or REUSE and draw a labelled reuse arrow; session cards show app, auto-shell or manual, machine, knowledge tags, job and skills
+
 - feat(desk): the page's right sidebar can be resized by dragging its left edge; the width is kept, and a double-click resets it
+
 - fix(desk): saving an edited team proposal on the page keeps the engine's member and proposal fields
+
 - feat(storage): a project whose memory folder is named .terminal-only is recognised by the menu, the hooks and guards, the OpenCode plugin and the setup scripts; .llm_harness keeps working
+
 - fix(desk): the Rust hooks no longer take every folder under your home folder for one Terminal-Only project because of the harness's own ~/.llm_harness
+
 - fix(setup): setup chooses the folder for tokens.json again after it pulls, so a pull that brings the memory folder's new name never writes it back under the old one
 
 - fix(team): approving or rejecting a team wakes the chat that proposed it wherever the user answers, also when that chat works in a worktree, and its next run says which proposal was answered, once; the line that says why a background `@WAIT_MSG inbox` ended is printed at last
@@ -137,16 +235,23 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 - feat(team): a worker opened for an approved member gets the reads the user approved in its first script, also when the leader writes no `@PREFETCH` block; reads the leader adds are named in the output, and the member's role and skills stay on the session's record (`job`, `skills`)
 
 - feat(team): before a proposal the harness evaluates the sessions of every checkout and the closed workers, one line per chat (app, auto-shell or manual, machine, wakeable, free, last aim), and refuses a `new` member whose files a free chat already worked on unless its line gives `| why: <reason>`; a member line may also carry `| skills:` and `| prefetch:`
+
 - fix(core): the folder move (still off) changes nothing when a git file cannot be read or written, never touches the installed harness in the home folder, and follows ignore lines with a BOM, `**/` or `*`
+
 - feat(rules): a request that arrives while a chat is working joins its `Todo:` note and is taken in order afterwards, instead of pulling the chat off its current step; only stop, a correction, "now" or "first", a danger to data or a question answerable at once act immediately
+
 - feat(swarm): `@SPLIT <name> | <aim> | <paths> | <brief> | reopen` brings a closed worker back in the chat and folder it had, moved up to the leader's commit; it refuses, and never opens an empty new chat, when that chat's history is gone or its branch or folder still holds work
+
 - fix(msg): messages follow a chat into its worktree also after its host continued it under a new id, once the old one has been quiet for half an hour
+
 - refactor(core): one function names a project's memory folder and tells ours from another tool's by files only the harness writes; the move to `.terminal-only` is written and tested but switched off until every part asks it
 
 - fix(desk): a desk tab that restarts while an install is still swapping the program keeps trying for a minute instead of dying after a second, and its log names the reason a start failed
 
 - fix(web): the page shown is the one built into the installed program, not the project folder's own `ui.html`, so a page opened on an older checkout no longer shows old labels; `LLM_HARNESS_LIVE_UI=1` reads the project's file while working on the page
+
 - feat(web): the aim of a team member and of a new session is edited in a box of several lines that scrolls
+
 - docs(team): a leader evaluates existing sessions for reuse by default (app, machine, wakeable, free, relevant); requirements in docs/specs/team-and-roles.md
 
 - fix(desk): a review shows the chat's recommendation from its first showing: the harness's own commit of the changelog, trees or backlog no longer hides it, a trusted `@GIT_MERGE` must carry one as a commit does, a waiting review is drawn again when the recommendation changes, and one without any says so
@@ -154,16 +259,21 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 - fix(team): `@TEAM propose` takes one line per member (name, role, host, aim, files) and saves them where the web page reads them, also from a worktree, so the user can read, edit and approve a chat's team there; `@TEAM approve` shows the members in the desk tab and refuses when they changed after they were shown; the proposing chat then opens its workers itself
 
 - perf(footer): contracts, the sandbox's limits, a campaign's legend, handed-out files, unfinished work and waiting messages print in full once per prompt, and again when they change or after a compaction, else as one short line; only the newest full text counts as shown, and nothing a waiting run printed does
+
 - fix(search): `@GREP text | /file` searches that file, instead of the whole project for the text with the bar in it
 
 - fix(desk): a trusted chat's `@GIT_MERGE` opens the `--trust review` by itself, as its commits do, and `@DESK --recommend` opens one when none waits instead of only saying the review shows it
 
 - feat(messages): messages follow a chat into its git worktree: the same host chat under the same session name in another checkout gets that checkout's messages (queued ones move along once, and coming back ends it), replies go back to the sender's folder and end its wait, `@MSG_REDIRECT <folder | off>` sets and clears it by hand in auto-shell and manual chat alike, and a redirect to a folder that is gone says so and keeps the message
+
 - feat(hooks): once `bin/llm_harness(.exe)` is installed and the engine switch says rust, chats are told to pipe scripts into `& '<path>' --engine` instead of `python harness.py`; the python call stays accepted, and the guards take exactly these two forms
+
 - fix(engine): `llm_harness --engine` starts the engine exactly as `llm_harness_engine` does; it crashed with `KeyError: THIS SESSION`
 
 - fix(privacy): chats obey the "Carry sessions" setting: `redact` leaves the brief, link and computer name out of the committed `.llm_harness/sessions` files and `off` writes none; before, only the unused native runner read it and chats always wrote everything
+
 - fix(web): a team proposal made by a chat with `@TEAM` shows on the page, and saving one there keeps the others, since both now use one record
+
 - fix(web): a project created on the page keeps its goal in `.llm_harness/goal.md`, where chats read it, instead of `.terminal-only/goal.txt`
 
 - feat(prefetch): a worker that takes files opens only when the leader's script carries its `@PREFETCH` block (an empty one says there is nothing to read), and a split or unclaimed session with files and no block says so

@@ -12,7 +12,8 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import tty_answer as T  # noqa: E402
 
 ENV = {k: v for k, v in os.environ.items() if not k.startswith(("LLM_HARNESS_", "CLAUDE_CODE", "CODEX_", "OPENCODE")) or k in ("LLM_HARNESS_SELF", "LLM_HARNESS_BIN", "LLM_HARNESS_HOME")}
-ENV.update(LLM_SKIP_DOCKER="1", LLM_HARNESS_FETCH="0")
+# Comment: LLM_HARNESS_ROLE stands in for a recorded role, which the role gate asks of every session that changes something (PM-292); role_gate_test checks the gate itself
+ENV.update(LLM_HARNESS_ROLE="developer", LLM_SKIP_DOCKER="1", LLM_HARNESS_FETCH="0")
 RESULTS = []
 
 

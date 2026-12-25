@@ -392,6 +392,8 @@ pub fn new_turn_cli() {
         return;
     }
     let hid = host_session_id();
+    // Comment (order): @SAID's note (r3/said.rs) comes first, before a repeated event continues, so every message of the user's is noted; it is silent
+    crate::engine::r3::said::note_from_env();
     let _ = crate::storage::make_dirs(gv(&HARNESS_DIR));
     let mut continued = false;
     let t = {

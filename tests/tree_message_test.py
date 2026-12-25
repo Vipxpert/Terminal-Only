@@ -1,4 +1,4 @@
-# /llm_harness.swarm-readme-intro-integrate/tests/tree_message_test.py
+# /llm_harness/tests/tree_message_test.py
 """In auto-shell @MESSAGE travels the session tree: a split session to its parent, a parent to its split, an advisor and the sessions whose files it advises; a message to any other session is not sent. '@WAIT_MSG inbox' ends as soon as a message to the session is waiting, and that run's footer delivers it."""
 import os, re, subprocess, sys, tempfile, threading, time
 from harness_source import is_rust
@@ -42,7 +42,8 @@ def main():
     check("a session messages one it split off", "[NOT SENT]" not in out, out[:2000])
     out = run("ui-dev", AGENT, "@MESSAGE api-dev | hello")
     check("a message off the tree is not sent", "[NOT SENT] message to 'api-dev': in auto-shell @MESSAGE goes along the session tree" in out, out[:2000])
-    sent = run("ui-dev", BASE, "@MESSAGE api-dev | which route first?")
+    # Comment (constraint): a manual chat's @MESSAGE waits for the reply inside the run by default; '| wait none' lets the run end, and the reply below still answers the message by its number
+    sent = run("ui-dev", BASE, "@MESSAGE api-dev | which route first? | wait none")
     mid = re.search(r"\[(M-\d+)\]", sent)
     out = run("api-dev", AGENT, "@MESSAGE ui-dev | re %s the login route" % (mid.group(1) if mid else "M-0"))
     if is_rust(HARNESS):

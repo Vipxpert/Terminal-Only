@@ -61,13 +61,16 @@ def main():
     o3 = run(*new("app5.py", "import demolib"))
     check("it is said once per rules window, for changes and reads alike", not kb_lines(o1) and not kb_lines(o2) and not kb_lines(o3), kb_lines(o1) + kb_lines(o2) + kb_lines(o3))
     r2 = run("@L1_REFRESH second refresh | High", "@LIST_DIR /")
-    check("a full print brings back held knowledge whose technology a file touched since the last one", "knowledge held from earlier for what the files worked on use: demo-one" in restore(r2), restore(r2))
+    # Comment (decision): cli-redesign (PM-422, the owner): a refresh gives back the exact text that would get lost, so held knowledge comes back in full on a refresh; naming or counting stays right only on an ordinary run
+    check("a full print brings back held knowledge whose technology a file touched since the last one, in full", "KB demo-one (demo): tags: demo, high-confidence | symptom: s | trap: t | fix: f" in r2, r2[-2500:])
     o = run("@PROBE /app.py | Lines | all")
     k = kb_lines(o)
     check("a read is enough to bring it back in the next rules window", len(k) == 1 and "[KB HELD] /app.py uses demo" in k[0], o)
     run("@L1_REFRESH third refresh | High", "@LIST_DIR /")
     r4 = run("@L1_REFRESH fourth refresh | High", "@LIST_DIR /")
-    check("with no file of its technology touched, held knowledge is only counted", "demo-one" not in restore(r4) and "1 more entry held from earlier" in restore(r4), restore(r4))
+    check("a refresh gives held knowledge back in full even when no file of its technology was touched", "KB demo-one (demo): tags: demo, high-confidence | symptom: s | trap: t | fix: f" in r4, r4[-2500:])
+    o = run("@LIST_DIR /")
+    check("an ordinary run after it stays short: the entry is not repeated", "symptom: s | trap: t" not in o, o[-1500:])
     print("test workspace: " + ws)
     sys.exit(0 if all(RESULTS) else 1)
 

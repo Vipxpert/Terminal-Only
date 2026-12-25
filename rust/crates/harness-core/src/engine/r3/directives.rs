@@ -1,4 +1,4 @@
-// /port-r2/rust/crates/harness-core/src/engine/r3/directives.rs
+// /llm_harness/rust/crates/harness-core/src/engine/r3/directives.rs
 // harness.py 14232-14471: @AGENT_ALLOW, @INSPECT, @ATTACH and @PEER, each changed only on the user's answer at the terminal.
 
 use super::stubs::*;
@@ -29,8 +29,7 @@ fn said_yes(ans: &str) -> bool {
 }
 
 fn clean_name(s: &str) -> String {
-    static RX: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"[^A-Za-z0-9_.-]+").unwrap());
-    RX.replace_all(s, "-").trim_matches('-').to_string()
+    crate::engine::r2::names::clean_session_name(s)
 }
 
 fn doc_of(path: &str, key: &str) -> Value {

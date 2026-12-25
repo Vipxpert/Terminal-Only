@@ -265,6 +265,18 @@ pub fn format_hook_json(agent: &str, decision: &HookDecision) -> Value {
     }
 }
 
+/// Notes this chat's transcript for @SAID from a prompt hook's input; silent, and nothing for a host whose transcript field is not confirmed.
+pub fn note_prompt_from_payload(agent: &str, v: &Value, sid: &str) {
+    // Comment (constraint): Claude Code puts a UserPromptSubmit hook's output into the chat, so this prints nothing and swallows every failure; only Claude Code's transcript_path is confirmed (leader PM-327), so no other host's field is guessed
+    if agent != "claude-code" {
+        return;
+    }
+    if let Some(t) = v["transcript_path"].as_str() {
+        let at = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+        let _ = harness_core::engine::r3::said::note_prompt(sid, t, at);
+    }
+}
+
 /// Evaluate `--hook-turn <agent>`: implements the silent-by-default Antigravity PreInvocation
 /// policy (silent on `continues` and bound Turn 2+ unless fresh, `HOST TRIM`, or desk run occurred).
 pub fn evaluate_new_turn_hook(
@@ -642,6 +654,25 @@ mod tests {
         let saved: Value = serde_json::from_str(&fs::read_to_string(&turn_path).unwrap()).unwrap();
         assert_eq!(saved["hosts"]["root-conv-123"]["ended_at"], json!(1798000123.5));
         let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn the_prompt_hook_notes_claude_codes_transcript_and_no_other_hosts() {
+        let root = std::env::temp_dir().join(format!("hook-said-{}", std::process::id()));
+        let prev = std::env::var("LLM_HARNESS_HOME").ok();
+        std::env::set_var("LLM_HARNESS_HOME", &root);
+        let v = json!({"session_id": "s-1", "transcript_path": "/p/s-1.jsonl", "prompt": "hi", "hook_event_name": "UserPromptSubmit"});
+        note_prompt_from_payload("codex", &v, "s-1");
+        assert!(!root.join("said").join("s-1.json").exists(), "no other host's field is guessed");
+        note_prompt_from_payload("claude-code", &v, "s-1");
+        let rec: Value = serde_json::from_str(&std::fs::read_to_string(root.join("said").join("s-1.json")).unwrap()).unwrap();
+        assert_eq!(rec["transcript"], "/p/s-1.jsonl");
+        assert!(!rec.to_string().contains("hi\""), "the prompt's text is never kept: {rec}");
+        let _ = std::fs::remove_dir_all(&root);
+        match prev {
+            Some(p) => std::env::set_var("LLM_HARNESS_HOME", p),
+            None => std::env::remove_var("LLM_HARNESS_HOME"),
+        }
     }
 
     #[test]

@@ -534,6 +534,8 @@ fn main() -> ExitCode {
         if !harness_desk::hooks::is_terminal_only_project(&cwd_path) {
             return ExitCode::SUCCESS;
         }
+        // Comment (order): noted before any early return below (a turn that continues returns early), so every message of the user's is noted
+        harness_desk::hooks::note_prompt_from_payload(agent, &v, sid);
         let cwd = cwd_path.display().to_string();
         let mut bound_session: Option<String> = None;
         let computed_turn: String;
@@ -767,6 +769,8 @@ fn main() -> ExitCode {
             }
         }
         let hid = env::var("LLM_HARNESS_HOST_SESSION").unwrap_or_else(|_| "local".to_string());
+        // Comment (order): noted before a repeated event returns early, so every message of the user's is noted
+        harness_core::engine::r3::said::note_from_env();
         let turn_path = harness_core::storage::own_state_dir(&ws).join("agent_turn.json");
         let mut data: serde_json::Value = fs::read_to_string(&turn_path)
             .ok()

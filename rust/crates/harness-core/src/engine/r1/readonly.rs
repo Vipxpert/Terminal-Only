@@ -79,7 +79,7 @@ pub fn run_list(arg: &str, recursive: bool) {
     let dp = safe_rel(&arg, true);
     let label = if recursive { "RECURSIVE" } else { "NON-RECURSIVE" };
     let Some(dp) = dp.filter(|d| Path::new(d).is_dir()) else {
-        print(&format!("\n=== DIR LISTING ({}): /{} (NOT FOUND) ===", label, arg.trim().trim_start_matches('/')));
+        print(&format!("\n=== DIR LISTING ({}): /{} ({}){} ===", label, arg.trim().trim_start_matches('/'), crate::engine::r1::probe::not_found_label(arg.trim().trim_start_matches('/')), crate::engine::r1::probe::worker_hint_here(&arg)));
         return;
     };
     let shown_dp = if dp == "." { "" } else { dp.as_str() };

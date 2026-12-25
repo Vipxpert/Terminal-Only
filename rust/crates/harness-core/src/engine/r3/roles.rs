@@ -357,7 +357,7 @@ pub fn role_rule(rec: &Value, roles: &[(String, String, String)], reg: Option<&V
         let body = if !lens_body.is_empty() { lens_body } else { join_role_bodies(&rs, can_read, can_write, &defs) };
         return format!("you hold [{rlabel}] ({wdesc}; {adesc}{rdesc}; changing it is the user's): {}", if body.is_empty() { "role not defined in workflow_commands.txt".to_string() } else { body });
     }
-    format!("default role set [{rlabel}] ({wdesc}; {adesc}): one session wears both worker and advisor on its project by default (no split needed); narrow with @ROLE <worker|advisor|leader|leader+advisor|ba|architect|qa|pm> only when friction calls for it (@ROLE list describes them)")
+    format!("default role set [{rlabel}] ({wdesc}; {adesc}): one session wears both worker and advisor on its project by default (no split needed); these are privileges, what you may do, and no role: the role, what you owe, is picked with @ROLE (below)")
 }
 
 // Comment (decision): hybrid leader+worker or leader+advisor roles inherit reads/writes from their companion role, so drop leader's standalone "orchestration-only role (no file reads or writes): " lead-in to avoid contradicting the header permissions.

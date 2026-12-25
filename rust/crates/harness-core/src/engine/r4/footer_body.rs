@@ -81,6 +81,81 @@ fn rand_u64() -> u64 {
 
 const SYNTAX_LINE: &str = "[L1-Syntax] @PROBE /file | Scope | symbol [| +N]  |  @PROBE /file | Lines | a-b (or | Lines | line | +N, or | Lines | all)  |  @PROBE /file | Refs | symbol  |  @PROBE /tree | Tree | node | depth  |  @XREF symbol | callers  |  @GREP text or /regex/ | in glob[,glob]  |  @SCOPE <aim> | /path, /path  |  @FILE /path, then @HUNK <symbol or TOP> | <label> with lines === OLD ===, the whole old lines, === NEW ===, the new lines, === END ===  |  @NEW_FILE /path, its lines, @END_NEW_FILE  |  @GIT_COMMIT type(scope): subject, one /path per line, @END_GIT_COMMIT  |  other commands come with the case or rule that calls for them; every command: @HELP COMMANDS";
 
+/// Whether this run's footer is a refresh (@L1_REFRESH, or the first run after a host compaction), set once at its start: every footer line that would say 'unchanged' or 'listed earlier' prints its text in full instead (PM-356).
+pub static REFRESHING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// True for @L1_REFRESH and for the first run after a host compaction; the answer is kept for the whole run, since the full rules print clears the hook's mark.
+pub fn refresh_now() -> bool {
+    if REFRESHING.load(Ordering::Relaxed) {
+        return true;
+    }
+    let now = *L1_REFRESH.lock().unwrap() || (cur().is_some() && truthy(my_rec().get("compacted_reason").unwrap_or(&Value::Null)));
+    if now {
+        REFRESHING.store(true, Ordering::Relaxed);
+    }
+    now
+}
+
+/// PM-407: a refresh prints the rules and the footer whole again, so what an earlier output held back of them (STANDING RULES / FOOTER, CONTINUED) is dropped from the spool and the refresh starts from the beginning; a held-back syntax card or workflow stays.
+pub fn spool_drop_footer_parts() {
+    let path = crate::engine::r2::output::spool_path();
+    let mut data = crate::engine::common::load_json(std::path::Path::new(&path), json!({}));
+    let text = data.get("text").and_then(Value::as_str).unwrap_or("").to_string();
+    if text.is_empty() {
+        return;
+    }
+    let (mut kept, mut keep) = (String::new(), true);
+    for ln in text.split_inclusive('\n') {
+        if ln.starts_with("=== STANDING RULES, CONTINUED") || ln.starts_with("=== FOOTER, CONTINUED") {
+            keep = false;
+        } else if ln.starts_with("=== SYNTAX CARD") || ln.starts_with("=== WORKFLOW AND RULES") {
+            keep = true;
+        }
+        if keep {
+            kept.push_str(ln);
+        }
+    }
+    if kept != text {
+        data["text"] = json!(kept);
+        let _ = crate::engine::common::save_json(std::path::Path::new(&path), &data);
+    }
+}
+
+#[cfg(test)]
+mod spool_drop_tests {
+    use super::*;
+
+    #[test]
+    fn a_refresh_drops_held_back_rules_and_footer_lines_and_keeps_a_held_back_card() {
+        let _g = crate::engine::suite_ports::SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+        let home = std::env::temp_dir().join(format!("spool_drop_home_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&home);
+        crate::storage::make_dirs(&home).unwrap();
+        let old_home = std::env::var("LLM_HARNESS_HOME").ok();
+        #[allow(unused_unsafe)]
+        unsafe {
+            std::env::set_var("LLM_HARNESS_HOME", &home);
+            std::env::remove_var("CLAUDE_CODE_SESSION_ID");
+        }
+        let path = crate::engine::r2::output::spool_path();
+        crate::storage::make_dirs(std::path::Path::new(&path).parent().unwrap()).unwrap();
+        let held = "=== SYNTAX CARD x ===\ncard line\n=== STANDING RULES, CONTINUED (the end of the L1 CONTRACT above) ===\n[L1-R9] late rule\n=== FOOTER, CONTINUED (the end of the footer above) ===\n=== UNFINISHED WORK: none ===\n";
+        let _ = crate::engine::common::save_json(std::path::Path::new(&path), &json!({"text": held, "more": "kept results\n"}));
+        spool_drop_footer_parts();
+        let after = crate::engine::common::load_json(std::path::Path::new(&path), json!({}));
+        #[allow(unused_unsafe)]
+        unsafe {
+            match &old_home {
+                Some(h) => std::env::set_var("LLM_HARNESS_HOME", h),
+                None => std::env::remove_var("LLM_HARNESS_HOME"),
+            }
+        }
+        let _ = std::fs::remove_dir_all(&home);
+        assert_eq!(after["text"], json!("=== SYNTAX CARD x ===\ncard line\n"), "the second refresh starts from the beginning");
+        assert_eq!(after["more"], json!("kept results\n"), "cut results still wait for @MORE");
+    }
+}
+
 /// Every run ends with the next free number, the pinned goal and the standing rules that apply to this workspace's mode.
 pub fn print_footer_body(state: Option<&Value>) {
     let mut repeat = false;
@@ -104,7 +179,9 @@ pub fn print_footer_body(state: Option<&Value>) {
         }
         // Comment (decision): a host compaction hook marks the session in the middle of a prompt, after its first run already briefed the rules; without this the next run said the rules were unchanged and the summary had dropped them
         let hooked = me.is_some() && truthy(my_rec().get("compacted_reason").unwrap_or(&Value::Null));
-        repeat = footer_repeat() && !hooked;
+        // Comment (decision): PM-356 (owner, 2026-12-24): 'the purpose of a refresh is to give back the exact text that would get lost'; an @L1_REFRESH later in a prompt counted as a repeat and printed no goal, so the flag is taken once here, before the full print clears the hook's mark
+        let refresh = hooked || refresh_now();
+        repeat = footer_repeat() && !refresh;
         if !repeat {
             print_goal(st);
             ctx("goal", "", "shown", "");
@@ -206,6 +283,11 @@ pub fn print_footer_body(state: Option<&Value>) {
         print("=== goal, notes and standing rules: unchanged since this prompt's first run, so not repeated (@L1_REFRESH prints them again) ===");
         ctx("rule", &format!("(all {})", rules.len()), "held back", "unchanged since this prompt's first run");
     }
+    if !repeat {
+        for l in super::saidfoot::not_taken_up() {
+            print(&format!("=== {l} ==="));
+        }
+    }
     if !rules.is_empty() && !quiet_turn {
         print_rules(state, &rules, &briefs, &brief_conds, &Value::Bool(l1_refresh), &mode);
     }
@@ -291,6 +373,20 @@ fn print_rules(state: Option<&Value>, rules: &[(String, String)], briefs: &HashM
             print(&format!("  [L1 PERIODIC REFRESH] {} clean turns elapsed since last full L1 \u{2014} scheduled safety reminder (certainty: Scheduled, not a compaction detection)", cur_turns + 1));
         }
     }
+    // Comment (decision): PM-340: the owner feared their words got lost in a compaction, so its first run gives back what they said since this branch last went into its base
+    if compact_active && (refresh || (!hook_reason.is_empty() && !hook_reason.starts_with("L1-PROOF") && !hook_reason.starts_with("NEW CHAT"))) {
+        let s = super::saidfoot::since_after_compaction();
+        if !s.trim().is_empty() {
+            print(s.trim_end());
+        }
+    }
+    // Comment (decision): PM-410 R1: session_l1_anchor above popped the hook's compacted_reason, so a refresh_now asked later in this print no longer saw the compaction and [L1-Restore] only named the knowledge; the latch is set here, where both ways are known. PM-395: what is given back comes before the standing rules (about 30 KB), so a cut never pushes it into a later run
+    let restore_first = compact_active && (refresh || (!hook_reason.is_empty() && !hook_reason.starts_with("L1-PROOF")));
+    if restore_first {
+        REFRESHING.store(true, Ordering::Relaxed);
+        spool_drop_footer_parts();
+        let _ = restore_line("");
+    }
     let (mut hidden, mut compact_hidden) = (0usize, 0usize);
     let ptokens: HashMap<String, String> = if px && compact_skip.is_empty() { rules.iter().map(|(t, _)| (t.clone(), format!("{:04x}", rand_u64() & 0xffff))).collect() } else { HashMap::new() };
     let tok = |t: &str| ptokens.get(t).map_or(String::new(), |k| format!(" {{{}}}", k));
@@ -341,7 +437,9 @@ fn print_rules(state: Option<&Value>, rules: &[(String, String)], briefs: &HashM
     } else {
         let (new_anchor, _, _) = session_l1_anchor(state, true, false, false).unwrap_or_else(|e| panic!("{}", e));
         core_positions_save(rules, brief_conds, &now_shown_full, Some(&new_anchor));
-        restore_line(&new_anchor);
+        if !restore_first {
+            let _ = restore_line(&new_anchor);
+        }
         let full_reason = if !hook_reason.is_empty() {
             (if hook_reason.starts_with("L1-PROOF") { "proof check" } else if hook_reason.starts_with("NEW CHAT") { "new host chat" } else { "host --compacted" }).to_string()
         } else if refresh {

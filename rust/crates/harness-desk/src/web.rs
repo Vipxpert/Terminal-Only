@@ -73,6 +73,14 @@ pub struct UiSession {
     pub job_hint: String,
     /// What the role owes and how far it is (working, waiting, delivered, handed, ended); None when the record has none.
     pub duty: Option<UiDuty>,
+    /// Every role it holds, the first being the headline and the colour (docs/specs/team-and-roles.md 1); an older record's job and duty read as a list of one, and job and duty above stay the first entry's.
+    pub jobs: Vec<UiJob>,
+    /// Its area in free words, empty when the record has none.
+    pub area: String,
+    /// Its older names, each leading to it (a hand-over to an old name still finds this card).
+    pub aliases: Vec<String>,
+    /// A new name it asks for, waiting for the owner's yes or no; None when it asks for none.
+    pub rename: Option<UiRename>,
     /// The folder it works in when that is another checkout of this repository; empty for this one.
     pub checkout: String,
     pub contract_ids: Vec<String>,
@@ -170,8 +178,9 @@ pub struct TeamMember {
     pub extra: serde_json::Map<String, serde_json::Value>,
 }
 
+// Comment (decision): leader PM-312: a member's role is a role, never a privilege, so one saved without a role is a developer, the role 'worker' stands for
 fn default_team_role() -> String {
-    "worker".to_string()
+    "developer".to_string()
 }
 
 fn default_team_host() -> String {
@@ -252,6 +261,8 @@ pub struct UiState {
     pub team_proposal: Option<TeamProposal>,
     /// Every open proposal, newest first: id, leader, note, member count, and why it is outdated (null while it can be approved).
     pub team_open: Vec<serde_json::Value>,
+    /// The session that holds the project's git duty (docs/specs/team-and-roles.md 1d), from the shared state's 'git_holder'; None when it has none.
+    pub git_holder: Option<UiGitHolder>,
     /// The project's groups as the engine keeps them, each member with its checkout's folder name.
     pub groups: Vec<serde_json::Value>,
     /// The card positions the user set by hand on this machine.
@@ -1060,6 +1071,29 @@ fn load_merged_trust(workspace: &Path) -> UiTrust {
     UiTrust { active, commits }
 }
 
+/// Who holds the project's git duty, since when and by what.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct UiGitHolder {
+    pub session: String,
+    pub since: String,
+    pub by: String,
+}
+
+/// The shared state's 'git_holder', or None when it is missing or names no session.
+// Comment (decision): leader PM-277: the engine records the holder beside the page, so a field it has not written yet reads as empty, never guessed
+fn read_git_holder(workspace: &Path) -> Option<UiGitHolder> {
+    let v: serde_json::Value = serde_json::from_str(&fs::read_to_string(shared_state_dir(workspace).join("state.json")).ok()?).ok()?;
+    let g = v.get("git_holder")?.as_object()?;
+    let t = |k: &str| match g.get(k) {
+        Some(serde_json::Value::String(s)) => s.trim().to_string(),
+        Some(serde_json::Value::Null) | None => String::new(),
+        Some(o) => o.to_string(),
+    };
+    let session = t("session");
+    (!session.is_empty()).then(|| UiGitHolder { session, since: t("since"), by: t("by") })
+}
+
 fn load_ui_settings(workspace: &Path) -> UiSettings {
     let proj_path = mem_dir(workspace).join("git.json");
     let loc_path = shared_state_dir(workspace).join("state.json");
@@ -1143,6 +1177,49 @@ fn status_rank(st: &str) -> u8 {
 }
 
 /// The height the page's card for this session takes, by how many flag rows it shows.
+/// A session's request for a new name, as the engine records it (msg-redirect PM-327: rename {to, why, at}, approved once the owner said yes while it was busy).
+#[derive(Debug, Clone, Default, Serialize, PartialEq)]
+pub struct UiRename {
+    pub to: String,
+    pub why: String,
+    pub at: String,
+    /// The owner said yes while the session was busy: it takes the name once it is idle.
+    pub approved: bool,
+    /// The engine's one rename question (names::rename_question), as the terminal and the desk tab ask it.
+    pub question: String,
+}
+
+fn read_rename(v: Option<&serde_json::Value>) -> Option<UiRename> {
+    let v = v?;
+    let s = |k: &str| v.get(k).map(|x| x.as_str().map(str::to_string).unwrap_or_else(|| if x.is_null() { String::new() } else { x.to_string() })).unwrap_or_default().trim().to_string();
+    let to = s("to");
+    (!to.is_empty()).then(|| UiRename { to, why: s("why"), at: s("at"), approved: v.get("approved").and_then(|x| x.as_bool()).unwrap_or(false), question: s("question") })
+}
+
+/// The engine's words for the owner's answer to a rename: '--session-name <session> yes' or 'no', nothing else.
+fn rename_answer_words(sess: &str, answer: &str) -> Result<Vec<String>, String> {
+    let (sess, answer) = (sess.trim(), answer.trim());
+    if !valid_id(sess) {
+        return Err("a valid session is required".into());
+    }
+    if answer != "yes" && answer != "no" {
+        return Err("the answer to a rename is yes or no".into());
+    }
+    Ok(vec!["--session-name".into(), sess.into(), answer.into()])
+}
+
+/// Answers a session's rename request from its card, through the engine's own command.
+// Comment (decision): msg-redirect PM-327: the engine owns the rename (it applies a yes only once the session is idle), so the page never writes the record itself
+pub fn answer_session_rename(workspace: &Path, sess: &str, answer: &str) -> Result<String, String> {
+    let words = rename_answer_words(sess, answer)?;
+    let refs: Vec<&str> = words.iter().map(|w| w.as_str()).collect();
+    let out = run_engine_command(&session_home(workspace, sess.trim()), &refs)?;
+    if let Some(l) = out.lines().find(|l| l.contains("NOT CHANGED") || l.contains("REFUSED")) {
+        return Err(l.trim().to_string());
+    }
+    Ok(out.lines().map(str::trim).find(|l| !l.is_empty()).unwrap_or("answered").to_string())
+}
+
 fn est_card_h(s: &UiSession) -> i32 {
     // Comment (invariant): count every chip the page's nodeFlagsHtml draws (the app chip always, machine and tags when shown), about two to a row, or the layout puts cards on top of each other.
     let mut flags = 1i32;
@@ -1166,7 +1243,10 @@ fn est_card_h(s: &UiSession) -> i32 {
     }
     // Comment (invariant): every card now leads with its role line, plus a second line when it owes something or was handed over; the page draws both above the name.
     let owes = s.duty.as_ref().is_some_and(|d| !d.owes.is_empty() || (d.state == "handed" && !d.to.is_empty()));
-    160 + if owes { 16 } else { 0 } + 26 * ((flags + 1) / 2).min(3)
+    // Comment (invariant): the page adds a 'next:' line while a role waits with a due step, and one row of chips for the roles after the headline
+    let due = s.jobs.iter().any(|j| j.duty.state == "waiting" && !j.duty.due.is_empty()) || s.duty.as_ref().is_some_and(|d| d.state == "waiting" && !d.due.is_empty());
+    let no_role = s.job.is_empty() && !s.jobs.iter().any(|j| !j.role.is_empty());
+    160 + if owes { 16 } else { 0 } + if due || no_role { 20 } else { 0 } + if s.jobs.len() > 1 { 20 } else { 0 } + if s.rename.is_some() { 20 } else { 0 } + 26 * ((flags + 1) / 2).min(3)
 }
 
 /// Lays the pending proposal's preview cards out with the real sessions (a reuse preview under the card it reuses, a new one under the leader), so they take tree slots instead of a row of their own; the real sessions keep only their new positions.
@@ -1193,7 +1273,7 @@ fn layout_with_team_preview(sessions: &mut Vec<UiSession>, tp: &TeamProposal) ->
             last_active_ms: 0,
             machine: String::new(),
             host: m.host.clone(),
-            chat_link: String::new(), kind: String::new(), tags: Vec::new(), job: String::new(), skills: Vec::new(), job_hint: String::new(), duty: None,
+            chat_link: String::new(), kind: String::new(), tags: Vec::new(), job: String::new(), skills: Vec::new(), job_hint: String::new(), duty: None, jobs: Vec::new(), area: String::new(), aliases: Vec::new(), rename: None,
             checkout: String::new(),
             contract_ids: Vec::new(),
             unread_in: 0,
@@ -1221,7 +1301,30 @@ pub struct UiDuty {
     pub accepted: String,
     /// What the chat says it delivered; its own report, never the owner's confirmation.
     pub result: String,
+    /// The next step the role owes; the card makes it stand out while the role waits for the owner.
+    pub due: String,
     pub at: String,
+}
+
+/// One role a session holds and its duty, as an entry of the record's 'jobs' keeps them.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct UiJob {
+    pub role: String,
+    #[serde(flatten)]
+    pub duty: UiDuty,
+}
+
+/// A record's roles, the headline first: its 'jobs' list, or else an older record's 'job' and 'duty' as a list of one; none when it has neither.
+fn read_jobs(list: Option<&serde_json::Value>, job: &str, duty: Option<&UiDuty>) -> Vec<UiJob> {
+    if let Some(l) = list.and_then(|x| x.as_array()).filter(|l| !l.is_empty()) {
+        return l.iter().filter(|e| e.is_object()).map(|e| UiJob { role: e.get("role").and_then(|x| x.as_str()).unwrap_or("").trim().to_string(), duty: read_duty(Some(e)).unwrap_or_default() }).collect();
+    }
+    match duty {
+        Some(d) => vec![UiJob { role: job.to_string(), duty: d.clone() }],
+        None if !job.is_empty() => vec![UiJob { role: job.to_string(), duty: UiDuty::default() }],
+        None => Vec::new(),
+    }
 }
 
 /// One role the Set role box suggests: a duty or a lens as workflow_commands.txt defines it.
@@ -1263,7 +1366,7 @@ fn read_duty(v: Option<&serde_json::Value>) -> Option<UiDuty> {
         Some(serde_json::Value::Null) | None => String::new(),
         Some(o) => o.to_string(),
     };
-    Some(UiDuty { owes: t("owes"), state: t("state"), to: t("to"), why: t("why"), accepted: t("accepted"), result: t("result"), at })
+    Some(UiDuty { owes: t("owes"), state: t("state"), to: t("to"), why: t("why"), accepted: t("accepted"), result: t("result"), due: t("due"), at })
 }
 
 /// The words of the engine's own --session-role command that sets a session's role.
@@ -1281,7 +1384,37 @@ fn session_job_words(sess: &str, job: &str) -> Result<Vec<String>, String> {
 /// Sets a session's role from its card.
 // Comment (decision): the owner's change goes through the engine's --session-role command, which checks it, never through a write to the session record here (owner, 2026-12-22).
 pub fn set_session_job(workspace: &Path, sess: &str, job: &str) -> Result<String, String> {
-    let words = session_job_words(sess, job)?;
+    change_session_job(workspace, sess, "set", job, "")
+}
+
+/// The engine's --session-role words for one change: set the headline role, add one ('+role') or take one away ('-role').
+fn session_job_op_words(sess: &str, op: &str, job: &str) -> Result<Vec<String>, String> {
+    let mut w = session_job_words(sess, job)?;
+    if job.trim().starts_with('+') {
+        return Err("a role of 1 to 60 characters is required".into());
+    }
+    match op {
+        "" | "set" => {}
+        "add" => w[2] = format!("+{}", w[2]),
+        "remove" => w[2] = format!("-{}", w[2]),
+        _ => return Err(format!("unknown role change '{op}': set, add, remove or change")),
+    }
+    Ok(w)
+}
+
+/// Sets, adds, takes away or changes one of a session's roles from its card.
+// Comment (decision): leader PM-290: the engine's '--session-role <session> +<role>' adds and '-<role>' takes away; changing one of several is taking it away and adding the new one, from one dialog, and both are checked before either runs
+pub fn change_session_job(workspace: &Path, sess: &str, op: &str, job: &str, from: &str) -> Result<String, String> {
+    if op == "change" {
+        let (gone, added) = (session_job_op_words(sess, "remove", from)?, session_job_op_words(sess, "add", job)?);
+        let a = run_session_role(workspace, sess, gone)?;
+        let b = run_session_role(workspace, sess, added)?;
+        return Ok(format!("{a}; {b}"));
+    }
+    run_session_role(workspace, sess, session_job_op_words(sess, op, job)?)
+}
+
+fn run_session_role(workspace: &Path, sess: &str, words: Vec<String>) -> Result<String, String> {
     let refs: Vec<&str> = words.iter().map(|w| w.as_str()).collect();
     let out = run_engine_command(&session_home(workspace, sess.trim()), &refs)?;
     if let Some(l) = out.lines().find(|l| l.contains("NOT CHANGED")) {
@@ -1612,7 +1745,7 @@ fn load_merged_sessions(
                 last_active_ms: 0,
                 machine: String::new(),
                 host: String::new(),
-                chat_link: String::new(), kind: String::new(), tags: Vec::new(), job: String::new(), skills: Vec::new(), job_hint: String::new(), duty: None,
+                chat_link: String::new(), kind: String::new(), tags: Vec::new(), job: String::new(), skills: Vec::new(), job_hint: String::new(), duty: None, jobs: Vec::new(), area: String::new(), aliases: Vec::new(), rename: None,
                 checkout: String::new(),
                 contract_ids: Vec::new(),
                 unread_in: 0,
@@ -1738,7 +1871,20 @@ fn load_merged_sessions(
                 };
                 let job = obj.get("job").and_then(|x| x.as_str()).unwrap_or("").trim().to_string();
                 let job_hint = obj.get("job_hint").and_then(|x| x.as_str()).unwrap_or("").trim().to_string();
+                let rename = read_rename(obj.get("rename"));
                 let duty = read_duty(obj.get("duty"));
+                let jobs = read_jobs(obj.get("jobs"), &job, duty.as_ref());
+                // Comment (decision): leader PM-277: the engine is built beside the page, so a record with 'jobs' gives job and duty from its first entry, and every older reader of job and duty keeps working
+                let (job, duty) = match jobs.first().filter(|_| obj.get("jobs").and_then(|x| x.as_array()).is_some_and(|l| !l.is_empty())) {
+                    Some(f) => (f.role.clone(), Some(f.duty.clone())),
+                    None => (job, duty),
+                };
+                let area = obj.get("area").and_then(|x| x.as_str()).unwrap_or("").trim().to_string();
+                let aliases: Vec<String> = obj
+                    .get("aliases")
+                    .and_then(|x| x.as_array())
+                    .map(|a| a.iter().filter_map(|t| t.as_str()).map(|t| t.trim().to_string()).filter(|t| !t.is_empty()).collect())
+                    .unwrap_or_default();
                 let skills: Vec<String> = obj
                     .get("skills")
                     .and_then(|x| x.as_array())
@@ -1799,7 +1945,7 @@ fn load_merged_sessions(
                             last_active_ms,
                             machine,
                             host,
-                            chat_link, kind: String::new(), tags: Vec::new(), job: String::new(), skills: Vec::new(), job_hint: String::new(), duty: None,
+                            chat_link, kind: String::new(), tags: Vec::new(), job: String::new(), skills: Vec::new(), job_hint: String::new(), duty: None, jobs: Vec::new(), area: String::new(), aliases: Vec::new(), rename: None,
                             checkout: String::new(),
                             contract_ids: Vec::new(),
                             unread_in: 0,
@@ -1816,6 +1962,10 @@ fn load_merged_sessions(
                     s.skills = skills;
                     s.job_hint = job_hint;
                     s.duty = duty;
+                    s.jobs = jobs;
+                    s.area = area;
+                    s.aliases = aliases;
+                    s.rename = rename;
                 }
             }
         }
@@ -1910,7 +2060,7 @@ fn load_merged_sessions(
                         last_active_ms: updated_ms,
                         machine,
                         host: String::new(),
-                        chat_link, kind: String::new(), tags: Vec::new(), job: String::new(), skills: Vec::new(), job_hint: String::new(), duty: None,
+                        chat_link, kind: String::new(), tags: Vec::new(), job: String::new(), skills: Vec::new(), job_hint: String::new(), duty: None, jobs: Vec::new(), area: String::new(), aliases: Vec::new(), rename: None,
                         checkout: String::new(),
                         contract_ids: Vec::new(),
                         unread_in: 0,
@@ -2109,6 +2259,7 @@ fn build_ui_state_with_flag(workspace: &Path, is_current: bool) -> UiState {
         settings,
         team_proposal,
         team_open,
+        git_holder: read_git_holder(workspace),
         groups: load_groups(workspace),
         page_layout,
         page_restored,
@@ -2257,6 +2408,29 @@ fn team_record_with(path: &Path, prop: &TeamProposal) -> Result<String, String> 
 }
 
 /// Save or update `.git/llm_harness/team.json` under `shared_state::with_state_lock`.
+/// The member form's refusal of a privilege given as a role, by the engine's own rule; None when every role passes.
+fn member_role_refused(members: &[TeamMember]) -> Option<String> {
+    members.iter().find_map(|m| harness_core::engine::r2::team::privilege_as_role(&m.role).map(|why| format!("member '{}': {why}", m.name)))
+}
+
+/// The privilege an approved member's session gets: its role when the harness knows it as a privilege or lens (leader, qa, ba), else worker, the privilege a developer or any role in the owner's own words delivers with.
+// Comment (decision): leader PM-312: a member's role is its job's words (the engine's member_facts puts it on `job`), so it is never handed to the privilege resolver as it stands
+fn member_privilege(role: &str) -> String {
+    if resolve_role_or_lens(role.trim()).is_ok() { role.trim().to_string() } else { "worker".to_string() }
+}
+
+/// Puts an approved member's role (and skills) on its session record as the engine's own approve does, so the session passes the role gate.
+// Comment (constraint): the page's SessionRegistry has no field for the job, so the record is changed as raw JSON after the registry's own writes; leader PM-320: without it a member approved on the page has no role and cannot work
+fn record_member_job(workspace: &Path, sess: &str, m: &TeamMember) {
+    let path = sessions_store_path(&session_home(workspace, sess));
+    let Some(mut reg) = fs::read_to_string(&path).ok().and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok()) else { return };
+    let Some(rec) = reg.get_mut(sess).filter(|r| r.is_object()) else { return };
+    harness_core::engine::r2::team::member_facts(&serde_json::to_value(m).unwrap_or_default(), rec);
+    if let Ok(text) = serde_json::to_string_pretty(&reg) {
+        let _ = fs::write(&path, text);
+    }
+}
+
 pub fn save_team_proposal(workspace: &Path, mut prop: TeamProposal) -> Result<TeamProposal, String> {
     let path = team_proposal_path(workspace);
     let dir = path.parent().unwrap_or(workspace);
@@ -2265,6 +2439,9 @@ pub fn save_team_proposal(workspace: &Path, mut prop: TeamProposal) -> Result<Te
     }
     if prop.status.trim().is_empty() {
         prop.status = "pending".to_string();
+    }
+    if let Some(why) = member_role_refused(&prop.members) {
+        return Err(format!("{why}; nothing was saved"));
     }
     // Comment (invariant): a save writes only an open proposal: one answered elsewhere stays answered, and a new one from the page (created_at 0) takes a free id rather than write over it
     let rec: serde_json::Value = fs::read_to_string(&path).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default();
@@ -2494,6 +2671,10 @@ fn approve_open(workspace: &Path, id: Option<&str>, spawn_workers: bool) -> Resu
     if let Ok(Some(why)) = team_outdated(workspace, &prop.id) {
         return Err(format!("team proposal '{}' is outdated: {why}. Its leader proposes it again", prop.id));
     }
+    // Comment (invariant): leader PM-312: a proposal saved before the rule may still give a privilege as a member's role, and the role gate would hold such a member back, so it is refused here as on save
+    if let Some(why) = member_role_refused(&prop.members) {
+        return Err(format!("team proposal '{}' is not approved: {why}. Its leader proposes it again", prop.id));
+    }
     if prop.status != "pending" {
         return Err(format!("team proposal is already {}", prop.status));
     }
@@ -2536,7 +2717,8 @@ fn approve_open(workspace: &Path, id: Option<&str>, spawn_workers: bool) -> Resu
                 m.role, m.host, m.aim, files_txt
             );
             let _ = send_merged_message(workspace, &leader, target, &body)?;
-            let _ = set_session_role(workspace, target, &m.role);
+            let _ = set_session_role(workspace, target, &member_privilege(&m.role));
+            record_member_job(workspace, target, m);
             actions.push(format!("reused {target} ({})", m.role));
         } else {
             let brief = format!(
@@ -2556,7 +2738,7 @@ fn approve_open(workspace: &Path, id: Option<&str>, spawn_workers: bool) -> Resu
                 } else {
                     m.aim.clone()
                 },
-                role: m.role.clone(),
+                role: member_privilege(&m.role),
                 parent: prop.leader.trim().to_string(),
                 brief: brief.clone(),
             };
@@ -2569,11 +2751,12 @@ fn approve_open(workspace: &Path, id: Option<&str>, spawn_workers: bool) -> Resu
                     created
                 }
                 Err(_) => {
-                    let _ = set_session_role(workspace, &m.name, &m.role);
+                    let _ = set_session_role(workspace, &m.name, &member_privilege(&m.role));
                     actions.push(format!("updated {} ({})", m.name, m.role));
                     m.name.clone()
                 }
             };
+            record_member_job(workspace, &session_name, m);
             if spawn_workers && workspace.join(".git").exists() {
                 let branch = format!("swarm/{leader}/{session_name}");
                 match harness_git::worktree::create_trust_worktree(workspace, &branch) {
@@ -2819,6 +3002,79 @@ mod spa_source_tests {
     }
 
     #[test]
+    fn a_card_leads_with_its_first_role_and_shows_the_due_step_only_while_it_waits() {
+        assert!(EMBEDDED_SPA.contains("jobs:s.jobs||[]") && EMBEDDED_SPA.contains("aliases:s.aliases||[]"), "the page keeps every role and the older names");
+        let head = spa_fn("roleHeadHtml");
+        assert!(head.contains("dueHtml(n)") && head.contains("moreRolesHtml(n)"), "{head}");
+        assert!(spa_fn("dueHtml").contains("j.state==='waiting'&&j.due"), "the due step stands out only while a role waits");
+        assert!(spa_fn("moreRolesHtml").contains("slice(1)"), "roles after the headline are small chips");
+        assert!(EMBEDDED_SPA.contains("JSON.stringify(n.jobs)+'/'+n.area"), "a change to any role redraws the card");
+    }
+
+    #[test]
+    fn the_filters_go_role_then_state_then_privilege_and_match_any_role() {
+        assert!(EMBEDDED_SPA.contains("jobAndDutyFilters(kids,grp,dd)+grp('role','Privilege'"), "privilege comes after role and state");
+        let f = spa_fn("jobAndDutyFilters");
+        assert!(f.find("grp('job','Role'").unwrap() < f.find("grp('duty','State'").unwrap(), "role first, then state");
+        let m = spa_fn("matchNode");
+        assert!(m.contains("jobRoles(n).some") && m.contains("waitsForMe(n)") && m.contains("jobStates(n).indexOf(s)"), "{m}");
+        assert!(f.contains("jobRoles(n)") && f.contains("jobStates(n)") && f.contains("filter(waitsForMe)") && f.contains("data-act=\"tf-me\""), "counts cover every role and 'waiting for me' is one click");
+        assert!(spa_fn("waitsForMe").contains("indexOf('waiting')") && spa_fn("jobStates").contains("n.jobs.map"));
+    }
+
+    #[test]
+    fn every_role_handed_over_draws_its_line_to_the_session_that_took_it_even_by_an_older_name() {
+        let h = spa_fn("handOvers");
+        assert!(h.contains("n.jobs.length?n.jobs") && h.contains("j.state==='handed'") && h.contains("n.aliases"), "{h}");
+        assert!(h.contains("if(!at[a])at[a]=n.id"), "a card's own name wins over another card's older name");
+        let draw = spa_fn("drawEdgesAndBubbles");
+        assert!(draw.contains("handOvers(ns).forEach") && draw.contains("h.role+' handed over'"), "the line names the role that finished");
+        assert!(!draw.contains("du.state!=='handed'"), "no second, headline-only path");
+    }
+
+    #[test]
+    fn the_git_holders_card_has_a_small_badge_found_also_by_an_older_name() {
+        let b = spa_fn("gitBadge");
+        assert!(b.contains("STATE.git_holder") && b.contains("n.aliases") && b.contains("git-badge"), "{b}");
+        assert!(EMBEDDED_SPA.contains("+cBadge+gitBadge(n)+"), "the badge sits beside the name on the card");
+        assert!(EMBEDDED_SPA.contains("JSON.stringify((STATE&&STATE.git_holder)||null)"), "a move of the duty redraws the cards");
+    }
+
+    #[test]
+    fn the_member_form_offers_roles_never_a_privilege_and_keeps_the_members_own_role_and_chat() {
+        let spa = EMBEDDED_SPA;
+        assert!(spa.contains("listWith(['developer','leader','ui-advisor','architect','ba','qa','pm'],m.role)"), "roles only, with the member's own among them");
+        assert!(!spa.contains("listWith(['worker'") && !spa.contains("value||'worker'"), "worker is never offered or saved as a role");
+        assert!(spa.contains("(as proposed)</option>"), "the member's own reuse chat stays selected when it is not among the idle ones");
+    }
+
+    #[test]
+    fn a_rename_request_asks_the_owner_on_the_card_and_answers_through_the_engine() {
+        let f = spa_fn("renameHtml");
+        assert!(f.contains("asks to be renamed") && f.contains("data-act=\"sess-rename\"") && f.contains("data-ans=\"'+a+'\"") && f.contains("b('yes','Yes')+b('no','No')") && f.contains("once it is idle"), "{f}");
+        assert!(EMBEDDED_SPA.contains("+noRoleHtml(n)+renameHtml(n)+dueHtml(n)"), "the question shows on the card");
+        assert!(EMBEDDED_SPA.contains("act==='sess-rename'){apiCall('POST','/api/sessions/rename',{session:el.getAttribute('data-sess'),answer:el.getAttribute('data-ans')})"), "the answer goes to the engine's command");
+        assert!(EMBEDDED_SPA.contains("rename:s.rename||null") && EMBEDDED_SPA.contains("JSON.stringify(n.rename||null)"), "a new request redraws the card");
+    }
+
+    #[test]
+    fn a_card_with_no_role_says_it_cannot_work_offers_its_suggestion_and_is_one_filter_click_away() {
+        let n = spa_fn("noRoleHtml");
+        assert!(n.contains("no role: it cannot work until it has one") && n.contains("n-due") && n.contains("data-act=\"sess-job-hint\"") && n.contains("n.job_hint"), "{n}");
+        assert!(EMBEDDED_SPA.contains("act==='sess-job-hint'){apiCall('POST','/api/sessions/job'"), "the suggestion is set through the engine's own command, like Set role");
+        assert!(spa_fn("jobAndDutyFilters").contains("data-act=\"tf-norole\"") && EMBEDDED_SPA.contains("act==='tf-norole'"), "one click finds them");
+    }
+
+    #[test]
+    fn the_owner_sets_adds_changes_or_takes_away_a_role_on_the_card() {
+        assert!(EMBEDDED_SPA.contains("data-act=\"sess-job-add\"") && EMBEDDED_SPA.contains("+jobRowsHtml(n,dis)+"), "Add sits beside Set role, and every role has its row");
+        let rows = spa_fn("jobRowsHtml");
+        assert!(rows.contains("data-act=\"sess-job-change\"") && rows.contains("data-act=\"sess-job-remove\""), "{rows}");
+        let ch = spa_fn("roleChange");
+        assert!(ch.contains("'/api/sessions/job'") && ch.contains("op:op") && ch.contains("from:op==='change'?from:''"), "{ch}");
+    }
+
+    #[test]
     fn no_card_or_row_has_a_colour_strip_on_a_side() {
         // Comment (invariant): owner N055: no colour strip on a side of any card or row, anywhere; a 1px hairline between panes is no strip
         for side in ["border-left:", "border-right:"] {
@@ -2894,7 +3150,7 @@ mod spa_source_tests {
 
     #[test]
     fn the_member_form_opens_with_the_members_own_role_chat_and_prefetch() {
-        assert!(EMBEDDED_SPA.contains("listWith(['worker','advisor','worker+advisor','leader+advisor','ba','architect','qa','pm'],m.role)"));
+        assert!(EMBEDDED_SPA.contains("listWith(['developer','leader','ui-advisor','architect','ba','qa','pm'],m.role)"));
         assert!(spa_fn("listWith").contains("own&&l.indexOf(own)<0?[own].concat(l):l"));
         assert!(EMBEDDED_SPA.contains("' (as proposed)</option>'"), "a reuse chat that is not idle now still shows as the member's own");
         assert!(EMBEDDED_SPA.contains("id=\"tmPrefetch\"") && EMBEDDED_SPA.contains("prefetch:(document.getElementById('tmPrefetch').value||'')"));
@@ -2949,6 +3205,12 @@ struct ApproveDeskRequest {
 struct SetRoleRequest {
     session: String,
     role: String,
+    /// For a role: set (the default), add, remove or change.
+    #[serde(default)]
+    op: String,
+    /// The role a change replaces.
+    #[serde(default)]
+    from: String,
 }
 
 #[derive(Debug, Deserialize)]
@@ -5106,6 +5368,20 @@ pub fn handle_connection_with_mode(
                         Err(e) => send_json(&mut stream, "400 Bad Request", serde_json::json!({"ok": false, "error": e})),
                     }
                 }
+                ("POST", "/api/sessions/rename") => {
+                    let body = match read_json_body(&mut reader, content_len) {
+                        Ok(b) => b,
+                        Err((st, msg)) => {
+                            send_http(&mut stream, st, "application/json", msg);
+                            return;
+                        }
+                    };
+                    let req: serde_json::Value = serde_json::from_slice(&body).unwrap_or_default();
+                    match answer_session_rename(workspace, req["session"].as_str().unwrap_or(""), req["answer"].as_str().unwrap_or("")) {
+                        Ok(m) => send_json(&mut stream, "200 OK", serde_json::json!({"ok": true, "message": m})),
+                        Err(e) => send_json(&mut stream, "400 Bad Request", serde_json::json!({"ok": false, "error": e})),
+                    }
+                }
                 ("POST", "/api/sessions/job") => {
                     let body = match read_json_body(&mut reader, content_len) {
                         Ok(b) => b,
@@ -5118,7 +5394,7 @@ pub fn handle_connection_with_mode(
                         send_json(&mut stream, "400 Bad Request", serde_json::json!({"ok": false, "error": "invalid json"}));
                         return;
                     };
-                    match set_session_job(workspace, &req.session, &req.role) {
+                    match change_session_job(workspace, &req.session, &req.op, &req.role, &req.from) {
                         Ok(m) => send_json(&mut stream, "200 OK", serde_json::json!({"ok": true, "message": m})),
                         Err(e) => send_json(&mut stream, "400 Bad Request", serde_json::json!({"ok": false, "error": e})),
                     }
@@ -5460,7 +5736,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("harness-layout-{nanos}"));
         fs::create_dir_all(dir.join(".git/llm_harness")).unwrap();
         fs::write(dir.join(".git/llm_harness/sessions.json"), r#"{"s1":{"aim":"A","last_active":1797650000.0}}"#).unwrap();
-        let fresh = TeamMember { name: "fresh".into(), role: "worker".into(), aim: "x".into(), files: vec![], host: "claude-code".into(), mode: "new".into(), reuse_session: None, extra: Default::default() };
+        let fresh = TeamMember { name: "fresh".into(), role: "developer".into(), aim: "x".into(), files: vec![], host: "claude-code".into(), mode: "new".into(), reuse_session: None, extra: Default::default() };
         let prop = TeamProposal { id: "t".into(), leader: "s1".into(), note: String::new(), status: "pending".into(), created_at: 0, members: vec![fresh], extra: Default::default() };
         save_team_proposal(&dir, prop).unwrap();
         let spots = |pairs: &[(&str, i32, i32)]| pairs.iter().map(|(k, x, y)| (k.to_string(), UiPoint { x: *x, y: *y })).collect::<BTreeMap<_, _>>();
@@ -5498,6 +5774,108 @@ mod tests {
         fs::create_dir_all(old_only.join(".llm_harness")).unwrap();
         fs::write(old_only.join(".llm_harness/notes.md"), "<!-- llm_harness_notes_next_id: 2 -->\n - [N001] x\n").unwrap();
         assert_eq!(build_ui_state(&old_only).project_dir, ".llm_harness");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_card_reads_every_role_with_the_first_as_headline_and_an_older_record_as_one() {
+        let nanos = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
+        let dir = std::env::temp_dir().join(format!("harness-card-jobs-{nanos}"));
+        fs::create_dir_all(dir.join(".git/llm_harness")).unwrap();
+        let recs = r#"{
+            "two":{"aim":"A","role":"worker","area":"ui","aliases":["page-dev"],"job":"old words","jobs":[{"role":"developer","owes":"the roles page","state":"waiting","due":"look at the filters","at":"x"},{"role":"qa","state":"working"}],"last_active":1797650000.0},
+            "old":{"aim":"B","role":"worker","job":"ui-advisor","duty":{"owes":"design","state":"handed","to":"page-dev"},"last_active":1797640000.0},
+            "bare":{"aim":"C","role":"worker","last_active":1797630000.0}
+        }"#;
+        fs::write(dir.join(".git/llm_harness/sessions.json"), recs).unwrap();
+        let st = build_ui_state(&dir);
+        let get = |n: &str| st.sessions.iter().find(|s| s.name == n).unwrap().clone();
+        let (two, old, bare) = (get("two"), get("old"), get("bare"));
+        assert_eq!(two.jobs.iter().map(|j| j.role.as_str()).collect::<Vec<_>>(), vec!["developer", "qa"]);
+        assert_eq!((two.job.as_str(), two.duty.clone().unwrap().due.as_str()), ("developer", "look at the filters"), "the first entry is the headline, over an older job field");
+        assert_eq!((two.area.as_str(), two.aliases.clone()), ("ui", vec!["page-dev".to_string()]));
+        assert!(old.jobs.len() == 1 && old.jobs[0].role == "ui-advisor" && old.jobs[0].duty.to == "page-dev", "an older record's job and duty read as a list of one");
+        assert!(bare.jobs.is_empty() && bare.area.is_empty() && bare.aliases.is_empty() && bare.duty.is_none(), "a missing field reads as empty");
+        assert!(est_card_h(&two) > est_card_h(&old), "the due line and the further roles take room");
+        assert!(est_card_h(&bare) > est_card_h(&old) - 16, "a card with no role has its line that says so");
+        let wire = serde_json::to_value(&two.jobs[0]).unwrap();
+        assert_eq!((wire["role"].as_str(), wire["due"].as_str(), wire["state"].as_str()), (Some("developer"), Some("look at the filters"), Some("waiting")), "a role reaches the page flat");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_page_reads_the_git_holder_from_the_shared_state_and_none_when_it_is_missing() {
+        let nanos = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
+        let dir = std::env::temp_dir().join(format!("harness-git-holder-{nanos}"));
+        fs::create_dir_all(dir.join(".git/llm_harness")).unwrap();
+        fs::write(dir.join(".git/llm_harness/sessions.json"), r#"{"a":{"aim":"A","role":"worker","last_active":1797650000.0}}"#).unwrap();
+        assert_eq!(build_ui_state(&dir).git_holder, None, "no state file: no holder");
+        let state = shared_state_dir(&dir).join("state.json");
+        fs::write(&state, r#"{"git_holder":{"session":"a","since":1797650000.5,"by":"the first session"}}"#).unwrap();
+        assert_eq!(build_ui_state(&dir).git_holder, Some(UiGitHolder { session: "a".into(), since: "1797650000.5".into(), by: "the first session".into() }));
+        fs::write(&state, r#"{"git_holder":{"session":" "}}"#).unwrap();
+        assert_eq!(build_ui_state(&dir).git_holder, None, "a holder with no session is none");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_member_form_refuses_a_privilege_given_as_a_role() {
+        let m = |role: &str| serde_json::from_value::<TeamMember>(serde_json::json!({"name": "w2", "role": role})).unwrap();
+        let e = member_role_refused(&[m("developer"), m("worker")]).unwrap();
+        assert!(e.contains("w2") && e.contains("developer"), "{e}");
+        let nanos = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
+        let dir = std::env::temp_dir().join(format!("harness-old-prop-{nanos}"));
+        fs::create_dir_all(dir.join(".git/llm_harness")).unwrap();
+        let prop: TeamProposal = serde_json::from_value(serde_json::json!({"id": "", "leader": "lead", "status": "", "members": [{"name": "w1", "mode": "new", "role": "developer", "host": "claude-code", "aim": "a", "files": []}], "created_at": 0})).unwrap();
+        assert!(save_team_proposal(&dir, TeamProposal { members: vec![m("worker")], ..prop.clone() }).unwrap_err().ends_with("; nothing was saved"));
+        save_team_proposal(&dir, prop).unwrap();
+        let path = team_proposal_path(&dir);
+        fs::write(&path, fs::read_to_string(&path).unwrap().replace("\"developer\"", "\"worker\"")).unwrap();
+        let err = approve_team_proposal(&dir).unwrap_err();
+        assert!(err.contains("is not approved") && err.contains("developer for worker"), "a proposal saved before the rule is refused at approve: {err}");
+        let _ = fs::remove_dir_all(&dir);
+        assert!(member_role_refused(&[m("advisor")]).is_some());
+        assert_eq!(member_role_refused(&[m("leader"), m("page developer"), m("qa")]), None, "leader and the owner's own words pass");
+        assert_eq!((member_privilege("developer"), member_privilege("page developer"), member_privilege("leader"), member_privilege("qa")), ("worker".into(), "worker".into(), "leader".into(), "qa".into()), "a role's words never reach the privilege resolver as a privilege");
+    }
+
+    #[test]
+    fn a_role_is_added_taken_away_or_changed_only_through_the_engines_own_command() {
+        assert_eq!(session_job_op_words(" adv ", "add", "qa").unwrap(), vec!["--session-role", "adv", "+qa"]);
+        assert_eq!(session_job_op_words("adv", "remove", "qa").unwrap(), vec!["--session-role", "adv", "-qa"]);
+        assert_eq!(session_job_op_words("adv", "set", "qa").unwrap(), session_job_words("adv", "qa").unwrap());
+        assert!(session_job_op_words("adv", "bogus", "qa").is_err() && session_job_op_words("adv", "add", "+qa").is_err() && session_job_op_words("adv", "add", "-qa").is_err());
+        let nanos = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
+        let dir = std::env::temp_dir().join(format!("harness-role-change-{nanos}"));
+        fs::create_dir_all(dir.join(".git/llm_harness")).unwrap();
+        fs::write(dir.join(".git/llm_harness/sessions.json"), r#"{"adv":{"aim":"A","role":"worker","job":"developer"}}"#).unwrap();
+        let before = fs::read_to_string(dir.join(".git/llm_harness/sessions.json")).unwrap();
+        assert!(change_session_job(&dir, "adv", "change", "qa", " ").is_err(), "a change names the role it replaces, and nothing runs without it");
+        assert_eq!(fs::read_to_string(dir.join(".git/llm_harness/sessions.json")).unwrap(), before, "the page never writes the record");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_card_reads_a_rename_request_and_answers_it_only_yes_or_no_through_the_engine() {
+        let nanos = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
+        let dir = std::env::temp_dir().join(format!("harness-card-rename-{nanos}"));
+        fs::create_dir_all(dir.join(".git/llm_harness")).unwrap();
+        let recs = r#"{
+            "w1":{"aim":"A","role":"worker","job":"developer","rename":{"to":"page-dev","why":"it builds the page","at":1797650000.5,"question":"Rename session w1 to page-dev?"},"last_active":1797650000.0},
+            "w2":{"aim":"B","role":"worker","job":"developer","rename":{"to":"api-dev","why":"","approved":true},"last_active":1797640000.0},
+            "w3":{"aim":"C","role":"worker","job":"developer","rename":{"to":" "},"last_active":1797630000.0}
+        }"#;
+        fs::write(dir.join(".git/llm_harness/sessions.json"), recs).unwrap();
+        let st = build_ui_state(&dir);
+        let get = |n: &str| st.sessions.iter().find(|s| s.name == n).unwrap().clone();
+        assert_eq!(get("w1").rename, Some(UiRename { to: "page-dev".into(), why: "it builds the page".into(), at: "1797650000.5".into(), question: "Rename session w1 to page-dev?".into(), approved: false }));
+        assert!(include_str!("ui.html").contains("(r.question?esc(r.question):'asks to be renamed '"), "the page prints the engine's own question, the old words only for an older record");
+        assert!(get("w2").rename.unwrap().approved);
+        assert_eq!(get("w3").rename, None, "a request with no name is none");
+        assert!(est_card_h(&get("w1")) > est_card_h(&get("w3")), "the question has its line");
+        assert_eq!(rename_answer_words(" w1 ", "yes").unwrap(), vec!["--session-name", "w1", "yes"]);
+        assert!(rename_answer_words("w1", "maybe").is_err() && rename_answer_words("w1", "YES --grant").is_err() && rename_answer_words("", "no").is_err());
+        assert!(answer_session_rename(&dir, "w1", "later").is_err(), "a wrong answer never reaches the engine");
         let _ = fs::remove_dir_all(&dir);
     }
 
@@ -5663,7 +6041,7 @@ mod tests {
         assert!(before.team_positions.is_empty());
         let member = |name: &str, mode: &str, reuse: Option<&str>| TeamMember {
             name: name.to_string(),
-            role: "worker".to_string(),
+            role: "developer".to_string(),
             aim: "Part".to_string(),
             files: vec!["src/a.rs".to_string()],
             host: "claude-code".to_string(),
@@ -5742,7 +6120,7 @@ mod tests {
             members: vec![
                 TeamMember {
                     name: "port-r3".to_string(),
-                    role: "worker".to_string(),
+                    role: "developer".to_string(),
                     aim: "Port clipboard & desk".to_string(),
                     files: vec!["rust/crates/harness-desk/src/terminal.rs".to_string()],
                     host: "claude-code".to_string(),
@@ -5769,6 +6147,8 @@ mod tests {
 
         let st1 = build_ui_state(&dir);
         assert!(st1.sessions.iter().any(|s| s.name == "port-r3" && s.unclaimed));
+        let raw: serde_json::Value = serde_json::from_str(&fs::read_to_string(sessions_store_path(&session_home(&dir, "port-r3"))).unwrap()).unwrap();
+        assert_eq!(harness_core::engine::r3::duty::gate_job(&raw["port-r3"]), "developer", "a member approved on the page has its role as its job and passes the role gate: {}", raw["port-r3"]);
         assert!(st1
             .messages
             .iter()
@@ -6065,7 +6445,7 @@ mod tests {
         fs::write(git.join("commondir"), main.join(".git").display().to_string()).unwrap();
         fs::write(wt.join(".git"), format!("gitdir: {}\n", git.display())).unwrap();
         fs::write(main.join(".git/llm_harness/sessions.json"), r#"{"lead":{"aim":"Lead","roles":["leader"],"last_active":1797650000.0}}"#).unwrap();
-        let m = serde_json::json!({"name": "w1", "mode": "new", "role": "worker", "host": "claude-code", "aim": "Port it", "paths": ["a/**"]});
+        let m = serde_json::json!({"name": "w1", "mode": "new", "role": "developer", "host": "claude-code", "aim": "Port it", "paths": ["a/**"]});
         let rec = serde_json::json!({"proposals": {"t": {"id": "t", "leader": "lead", "request": "r", "mode": "team", "status": "proposed", "leader_opens": true, "members": [m], "created_at": 1.5, "updated_at": 1.5}}});
         fs::write(main.join(".git/llm_harness/team.json"), rec.to_string()).unwrap();
         assert_eq!(load_team_proposal(&wt).expect("seen from the worktree").members[0].aim, "Port it");
@@ -6467,7 +6847,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("web_team_shared_{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(dir.join(".git").join("llm_harness")).unwrap();
-        let chat = |id: &str, status: &str, at: f64| serde_json::json!({"id": id, "leader": "lead", "request": "split the port", "mode": "team", "reason": "two areas", "status": status, "members": [{"name": "w1", "mode": "new", "role": "worker", "host": "codex", "aim": "a", "paths": ["src/a.rs"]}], "reusable_chats": [], "created_at": at});
+        let chat = |id: &str, status: &str, at: f64| serde_json::json!({"id": id, "leader": "lead", "request": "split the port", "mode": "team", "reason": "two areas", "status": status, "members": [{"name": "w1", "mode": "new", "role": "developer", "host": "codex", "aim": "a", "paths": ["src/a.rs"]}], "reusable_chats": [], "created_at": at});
         fs::write(team_proposal_path(&dir), serde_json::json!({"proposals": {"t1": chat("t1", "proposed", 5.5), "t2": chat("t2", "approved", 9.5)}}).to_string()).unwrap();
 
         let mut p = load_team_proposal(&dir).expect("the open proposal");
