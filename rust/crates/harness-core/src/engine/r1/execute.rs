@@ -364,7 +364,7 @@ pub fn execute_ops(ops: &mut [Value]) -> (Vec<Value>, Map<String, Value>) {
                 if text.is_some() && op.get("init").map_or(false, truthy) {
                     set(op, "ALREADY APPLIED", Some("ledger exists: update it with @FILE hunks scoped by its # Stage anchors".into()));
                 } else if text.is_some() && !overwrite {
-                    set(op, "MISMATCH", Some("file exists: use @FILE hunks (or '@COPY_FROM ... | replace')".into()));
+                    set(op, "MISMATCH", Some("file exists: use @FILE hunks (or '@NEW_FILE /<dst> from <src> | replace')".into()));
                 } else {
                     let body = sv(op, "replace").to_string();
                     let note = if text.is_some() && overwrite {

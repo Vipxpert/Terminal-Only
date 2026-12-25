@@ -549,7 +549,7 @@ fn script_run(mut p: Value, mut raw_txt: String, shell: String) -> Result<i32, S
         println!("  -> only the user can run these, at their own terminal: give them a ready-to-paste script with your @SESSION and @WORKSPACE lines and: {}", hand.join(" ; "));
         return footer(&state);
     }
-    let edits = ["@FILE", "@NEW_FILE", "@COPY_FROM", "@DELETE_FILE", "@RENAME", "@TEXT_REPLACE"];
+    let edits = ["@FILE", "@NEW_FILE", "@DELETE_FILE", "@RENAME", "@TEXT_REPLACE"];
     if agent_mode() && !truthy(&trusted) && (seen(&p).iter().any(|d| edits.contains(&d.as_str())) || arr(&p, "ops").iter().any(|op| vget(op, "type").as_str() == Some("tree_sync"))) {
         println!("  [REFUSED] auto-shell: code changes are applied only when you run this script yourself in your terminal; paste it there. Nothing was run.");
         // Comment (decision): a chat that lost trust to a new host id handed the user a script, which the user had to paste and fix, when the user only wanted to trust it again (2026-12-08); while the session holds trust under another host id the refusal leads with the --trust command, and every handed script carries the @WORKSPACE line

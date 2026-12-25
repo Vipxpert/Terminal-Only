@@ -256,12 +256,99 @@ fn slice_copy_text(text: &str, first: &str, stop: &str) -> Result<String, String
     Ok(lines[start..end].join("\n"))
 }
 
-/// @COPY_FROM <src> -> /<dst> [| replace] [| <first> | <stop>]: expands cross-workspace or same-workspace
-/// file/folder copies into per-file new_file ops so every destination file gets @SCOPE and @UNDO coverage.
+/// Resolve `@HUNK` `=== NEW FROM ===` (`<project>:/<path>[#<scope>] [| <first> | <stop>]`),
+/// `@NEW_FILE /<dst> from <project>:/<src> [| replace]` (files or folders), and same-workspace folder copies
+/// into standard per-file ops so every destination file gets @SCOPE and @UNDO coverage.
 pub fn expand_copy_from_ops(p: &mut Value) {
     let mut out = vec![];
     for op in ops_of(p) {
-        if op["type"] != "copy_from" || truthy(vget(&op, "malformed")) || truthy(vget(&op, "blocked")) {
+        if truthy(vget(&op, "malformed")) || truthy(vget(&op, "blocked")) {
+            out.push(op);
+            continue;
+        }
+        if op["type"] == "hunk" && truthy(vget(&op, "new_from")) {
+            let spec = vtext(vget(&op, "new_from"));
+            let mut parts: Vec<&str> = spec.split('|').map(str::trim).collect();
+            let head = parts.first().copied().unwrap_or("");
+            let first = parts.get(1).copied().unwrap_or("");
+            let stop = parts.get(2).copied().unwrap_or("");
+            let (raw_src, scope_opt) = match head.split_once('#') {
+                Some((f, s)) => (f.trim(), Some(s.trim())),
+                None => (head.trim(), None),
+            };
+            let (proj_opt, rel_src) = split_copy_source(raw_src);
+            if rel_src.is_empty() || rel_src.split('/').any(|seg| seg == "..") {
+                out.push(blocked(&op, format!("invalid NEW FROM source '{}'", spec)));
+                continue;
+            }
+            let src_root = match &proj_opt {
+                Some(proj) => match resolve_copy_source_root(proj) {
+                    Some(r) => r,
+                    None => {
+                        out.push(blocked(&op, format!("unknown NEW FROM project '{}' (not in @ATTACH, @PEER, or registered projects)", proj)));
+                        continue;
+                    }
+                },
+                None => abspath("."),
+            };
+            let src_abs = join(&[&src_root, &rel_src]);
+            if !isfile(&src_abs) {
+                out.push(blocked(&op, format!("NEW FROM source '{}' does not exist", raw_src)));
+                continue;
+            }
+            let Ok(bytes) = std::fs::read(&src_abs) else {
+                out.push(blocked(&op, format!("could not read NEW FROM source '{}'", raw_src)));
+                continue;
+            };
+            let (decoded, _) = crate::engine::r1::decode_bytes(&bytes);
+            let extracted = if let Some(sc) = scope_opt.filter(|s| !s.is_empty()) {
+                let flines: Vec<String> = decoded.split('\n').map(String::from).collect();
+                let (lo, hi, err) = crate::engine::r1::scope::resolve_code_scope(&flines, sc);
+                if let Some(e) = err {
+                    out.push(blocked(&op, format!("NEW FROM scope '{}' in '{}': {}", sc, raw_src, e)));
+                    continue;
+                }
+                flines[lo..hi.min(flines.len())].join("\n").trim_end_matches('\n').to_string()
+            } else {
+                match slice_copy_text(&decoded, first, stop) {
+                    Ok(b) => b.trim_end_matches('\n').to_string(),
+                    Err(e) => {
+                        out.push(blocked(&op, e));
+                        continue;
+                    }
+                }
+            };
+            let mut next = op.clone();
+            next["replace"] = json!(extracted);
+            if let Some(obj) = next.as_object_mut() {
+                obj.remove("new_from");
+            }
+            out.push(next);
+            continue;
+        }
+        // Same-workspace `@NEW_FILE /dst from /src_folder` (non-replace) when source is an existing directory
+        let op = if op["type"] == "new_file" && truthy(vget(&op, "copy_from")) {
+            let cf = vtext(vget(&op, "copy_from"));
+            let rel_cf = norm(&cf);
+            let src_abs = join(&[&abspath("."), &rel_cf]);
+            if !rel_cf.is_empty() && isdir(&src_abs) && !isfile(&src_abs) {
+                json!({
+                    "type": "copy_from",
+                    "src": cf,
+                    "file": vtext(vget(&op, "file")),
+                    "replace": false,
+                    "copy_first": vget(&op, "copy_first").clone(),
+                    "copy_stop": vget(&op, "copy_stop").clone(),
+                    "scope": "TOP",
+                    "label": vtext(vget(&op, "label"))
+                })
+            } else {
+                op
+            }
+        } else {
+            op
+        };
+        if op["type"] != "copy_from" {
             out.push(op);
             continue;
         }
@@ -416,6 +503,14 @@ mod copy_from_tests {
         assert_eq!(ops2.len(), 1);
         assert_eq!(ops2[0]["replace"], json!("START\nmid"));
         assert_eq!(ops2[0]["overwrite"], json!(false));
+
+        std::fs::write(ws.join("src_dir/mod.rs"), "pub fn alpha() -> i32 {\n    1\n}\n\npub fn beta() -> i32 {\n    42\n}\n").unwrap();
+        let mut p3 = json!({"ops": [{"type": "hunk", "file": "/dst.rs", "scope": "beta", "label": "snap", "find": "old", "replace": "", "new_from": "/src_dir/mod.rs#beta", "line_edits": false}]});
+        expand_copy_from_ops(&mut p3);
+        let ops3 = ops_of(&p3);
+        assert_eq!(ops3.len(), 1);
+        assert!(ops3[0].get("new_from").is_none());
+        assert_eq!(ops3[0]["replace"], json!("pub fn beta() -> i32 {\n    42\n}"));
 
         std::env::set_current_dir(prev).unwrap();
         let _ = std::fs::remove_dir_all(&base);

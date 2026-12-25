@@ -11,7 +11,7 @@ use serde_json::{json, Map, Value};
 use std::sync::LazyLock;
 
 pub const DIRECTIVES: &str = concat!(
-    "@SCRIPT @WORKSPACE @GOAL @FILE @HUNK @NEW_FILE @COPY_FROM @DELETE_FILE @RENAME @RUN @RUN_ALWAYS @RUN_BLOCK ",
+    "@SCRIPT @WORKSPACE @GOAL @FILE @HUNK @NEW_FILE @DELETE_FILE @RENAME @RUN @RUN_ALWAYS @RUN_BLOCK ",
     "@PROBE @XREF @FIND @GREP @LIST_DIR @LIST_RECURSIVE @INIT_DEBUG @TREE @UNDO @GIT_INIT @GIT_STATUS @GIT_COMPARE @GIT_CONFLICTS @GIT_COMMIT @GIT_FOLD @GIT_BRANCH @GIT_WORKTREE @GIT_TAG @GIT_PUSH @GIT_PULL @GIT_MERGE @GIT_PICK @GIT_ACCOUNT @GIT_REMOTE @STEWARD @TAKEOVER @RELEASE @CHAT_LINK @WORK_MODE @KB @PLAYBOOK @SESSIONS @HISTORY @L1_REFRESH @HANDSHAKE @CONTEXT @MORE @UNSEND @MSG_REDIRECT @SIDE ",
     "@NOTE_ADD @NOTE_EDIT @NOTE_REMOVE @NOTE_PIN @NOTE_BRIEF @NOTE_LIST @RULE_EXPAND @RULE_DISCARD @RULE_GO @DESK @RULES @HELP @SESSION @SCOPE @SCOPE_END @SESSION_END ",
     "@PEER @ATTACH @INSPECT @AGENT_ALLOW @MESSAGE @MSG_ACK @WAIT_MSG @PING @SCOPE_REQUEST @DELEGATE @SPLIT @TEAM @GROUP @BORROW @RECLAIM @UNCLAIM @ROLE @DUTY @CONTRACT @CONTRACT_CLOSE @CONTRACTS @ASK_USER @MILESTONE @RETURN @BRAKE @BRAKE_ACK @REPEATABLE @TEXT_REPLACE @VERDICT @VERDICTS @CAMPAIGN @CAMPAIGN_END @PART @REDO @PREFETCH @CONFIRM"
@@ -103,8 +103,11 @@ pub fn parse_payload(txt: &str) -> Map<String, Value> {
     let lines: Vec<String> = txt.split('\n').map(String::from).collect();
     let n = lines.len();
     let (mut i, mut cur_file, mut stray): (usize, Option<String>, Vec<usize>) = (0, None, Vec::new());
-    let new_or_line: Vec<&str> = NEW_MS.iter().chain(LINE_MS.iter()).cloned().collect();
-    let all_markers: Vec<&str> = OLD_MS.iter().chain(NEW_MS.iter()).chain(LINE_MS.iter()).cloned().collect();
+    const NEW_FROM_M: &str = "=== NEW FROM ===";
+    let mut new_or_line: Vec<&str> = NEW_MS.iter().chain(LINE_MS.iter()).cloned().collect();
+    new_or_line.push(NEW_FROM_M);
+    let mut all_markers: Vec<&str> = OLD_MS.iter().chain(NEW_MS.iter()).chain(LINE_MS.iter()).cloned().collect();
+    all_markers.push(NEW_FROM_M);
     while i < n {
         let ln = &lines[i];
         let Some(m) = DIRECTIVE_RE.captures(ln) else {
@@ -368,53 +371,40 @@ pub fn parse_payload(txt: &str) -> Map<String, Value> {
                 }
             }
             "FILE" => cur_file = Some(arg.clone()),
-            "COPY_FROM" => {
-                // Comment (decision): owner 2026-12-25: verbatim cross-workspace or same-workspace file/folder copy with optional '| replace' snap-and-replace so migrating modules/crates costs zero re-emitted tokens
-                let mut parts: Vec<&str> = arg.split('|').map(str::trim).collect();
-                let main_part = parts.first().copied().unwrap_or("");
+            "NEW_FILE" if NEW_FROM.is_match(&arg) => {
+                // Comment (decision): owner 2026-12-25: extend existing @NEW_FILE ... from (zero new directive) to accept cross-workspace <project>:/<src>, folders, '| replace' snap-and-replace, and optional '| <first> | <stop>' slicing
+                let c = NEW_FROM.captures(&arg).unwrap();
+                let (dst, src) = (c[1].to_string(), c[2].to_string());
+                let rng = c.get(3).map_or("", |x| x.as_str());
                 let mut replace = false;
                 let mut slice_parts: Vec<&str> = Vec::new();
-                for tail in parts.drain(1..) {
+                for tail in rng.split('|').map(str::trim) {
                     if tail.eq_ignore_ascii_case("replace") || tail.eq_ignore_ascii_case("--replace") {
                         replace = true;
                     } else if !tail.is_empty() {
                         slice_parts.push(tail);
                     }
                 }
-                if let Some((src, dst)) = main_part.split_once("->") {
-                    let (src, dst) = (src.trim(), dst.trim());
-                    if src.is_empty() || dst.is_empty() {
-                        bad(&mut p, "copy_from", Some(dst), "Copy from", "expected '@COPY_FROM <source> -> /<dst> [| replace] [| <first> | <stop>]'", i);
-                    } else {
-                        let first = slice_parts.first().copied().unwrap_or("");
-                        let stop = slice_parts.get(1).copied().unwrap_or("");
-                        let opt = |s: &str| if s.is_empty() { Value::Null } else { json!(s) };
-                        let label = format!("Copy {} -> {}{}", src, dst, if replace { " (replace)" } else { "" });
-                        push(&mut p, "ops", json!({
-                            "type": "copy_from",
-                            "src": src,
-                            "file": dst,
-                            "replace": replace,
-                            "copy_first": opt(first),
-                            "copy_stop": opt(stop),
-                            "scope": "TOP",
-                            "label": label
-                        }));
-                    }
-                } else {
-                    bad(&mut p, "copy_from", None, "Copy from", "expected '->' between source and destination: '@COPY_FROM <source> -> /<dst> [| replace]'", i);
-                }
-            }
-            "NEW_FILE" if NEW_FROM.is_match(&arg) => {
-                // Comment (decision): a copy is one line with no body, so a variant of a page costs one line plus hunks instead of the whole page sent again; '| <first> | <stop>' copies one stretch of lines, so a long section moves to another file without being retyped
-                let c = NEW_FROM.captures(&arg).unwrap();
-                let (dst, src) = (c[1].to_string(), c[2].to_string());
-                let rng = c.get(3).map_or("", |x| x.as_str());
-                let (first, stop) = rng.split_once('|').unwrap_or((rng, ""));
-                let (first, stop) = (first.trim(), stop.trim());
-                let label = format!("Copy of {}{}", src, if first.is_empty() { String::new() } else { format!(" from '{}'", first) });
+                let first = slice_parts.first().copied().unwrap_or("");
+                let stop = slice_parts.get(1).copied().unwrap_or("");
                 let opt = |s: &str| if s.is_empty() { Value::Null } else { json!(s) };
-                push(&mut p, "ops", json!({"type": "new_file", "file": dst, "scope": "TOP", "label": label, "copy_from": src, "copy_first": opt(first), "copy_stop": opt(stop)}));
+                let has_proj = src.contains("::") || src.split_once(':').map_or(false, |(a, _)| a.len() > 1 && !a.contains('/') && !a.contains('\\'));
+                if has_proj || replace {
+                    let label = format!("Copy {} -> {}{}", src, dst, if replace { " (replace)" } else { "" });
+                    push(&mut p, "ops", json!({
+                        "type": "copy_from",
+                        "src": src,
+                        "file": dst,
+                        "replace": replace,
+                        "copy_first": opt(first),
+                        "copy_stop": opt(stop),
+                        "scope": "TOP",
+                        "label": label
+                    }));
+                } else {
+                    let label = format!("Copy of {}{}", src, if first.is_empty() { String::new() } else { format!(" from '{}'", first) });
+                    push(&mut p, "ops", json!({"type": "new_file", "file": dst, "scope": "TOP", "label": label, "copy_from": src, "copy_first": opt(first), "copy_stop": opt(stop)}));
+                }
             }
             "NEW_FILE" => {
                 let mut j = i + 1;
@@ -475,6 +465,15 @@ pub fn parse_payload(txt: &str) -> Map<String, Value> {
                         i = e;
                     } else if cf.as_deref().map_or(true, str::is_empty) {
                         bad(&mut p, "hunk", None, &label, "@HUNK before any @FILE", i);
+                        i = e;
+                    } else if lines[k].trim_end() == NEW_FROM_M {
+                        let find_s = old.join("\n").trim_matches('\n').to_string();
+                        let src_ref = new.join("\n").trim().to_string();
+                        if src_ref.is_empty() || src_ref.contains('\n') {
+                            bad(&mut p, "hunk", cf.as_deref(), &label, "=== NEW FROM === expects one reference line: '<project>:/<path>[#<scope>] [| <first> | <stop>]'", i);
+                        } else {
+                            push(&mut p, "ops", json!({"type": "hunk", "file": cf, "scope": scope, "label": label, "find": find_s, "replace": "", "new_from": src_ref, "line_edits": false}));
+                        }
                         i = e;
                     } else {
                         let find_s = old.join("\n").trim_matches('\n').to_string();
