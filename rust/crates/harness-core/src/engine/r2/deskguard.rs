@@ -294,6 +294,32 @@ pub fn desk_no_tab_cause(session: &str) -> String {
     format!("{why}; desk folder {}", desk_dir())
 }
 
+/// Session names of any live desk tabs currently open in this workspace other than `exclude_session`.
+fn live_desk_tab_sessions(exclude_session: &str) -> Vec<String> {
+    let d = desk_dir();
+    let Ok(rd) = std::fs::read_dir(&d) else { return Vec::new() };
+    let mine = basename(&desk_tab_path(exclude_session)).to_string();
+    let mut out = Vec::new();
+    for e in rd.flatten() {
+        let n = e.file_name().to_string_lossy().into_owned();
+        if !n.starts_with("_tab_") || !n.ends_with(".json") || n == mine {
+            continue;
+        }
+        let r = load_json(Path::new(&join(&[&d, &n])), json!({}));
+        if desk_tab_alive(if truthy(&r) { &r } else { &Value::Null }) {
+            let s = vget(&r, "session")
+                .as_str()
+                .map(String::from)
+                .unwrap_or_else(|| n.trim_start_matches("_tab_").trim_end_matches(".json").to_string());
+            if !s.is_empty() && s != exclude_session && !out.contains(&s) {
+                out.push(s);
+            }
+        }
+    }
+    out.sort();
+    out
+}
+
 /// A request queued while no desk tab could show it: tell the chat plainly that it waits unseen and what the user opens once. -> True when the item is such a one.
 pub fn desk_waits_unseen(item: &Value, session: &str, ws: &str, what: &str) -> bool {
     if vget(item, "unseen").as_bool() != Some(true) {
@@ -301,6 +327,10 @@ pub fn desk_waits_unseen(item: &Value, session: &str, ws: &str, what: &str) -> b
     }
     let shell = if cfg!(windows) { "powershell" } else { "sh" };
     print(&format!("  [DESK] NOT SEEN YET: {what} waits in this project's desk queue, but no desk tab is open to show it ({}). Nothing ran and nobody has seen it. The user opens the desk once, in a terminal outside any sandbox: {} --workspace '{}' --desk {} ; it shows there for y or n, and its output (or the cancel) reaches you in a later harness run's footer.", desk_no_tab_cause(session), harness_call(shell), ws, session));
+    let other_live = live_desk_tab_sessions(session);
+    if !other_live.is_empty() {
+        print(&format!("  [DESK HINT] a live desk tab is already open in this workspace for session(s): {}. If you renamed @SESSION by mistake, take this item back (@DESK --take-back) and resend under that session name instead of asking the user to open another tab.", other_live.join(", ")));
+    }
     print("  -> for the AI: tell the user in plain words that it waits unseen, and give them that one command to open the desk; never call it sent, never send it again and never hand them a script for it (@DESK --take-back takes it back).");
     true
 }

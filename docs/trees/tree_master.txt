@@ -1210,7 +1210,7 @@
                             ├── _foot_goal_missing() (L507-L509)
                             └── tests() (L512-L538)
                                 └── ops_bits() (L516-L537)
-                        └── review.rs
+                        ├── review.rs
                             ├── tail300() (L15-L19)
                             ├── sha7() (L21-L23)
                             ├── checkpoint_start() (L26-L62)
@@ -1240,6 +1240,14 @@
                             └── tests() (L427-L436)
                                 ├── review_bits() (L431-L435)
                                 └── a_sandbox_kept_for_trust_that_did_not_come_back_is_stopped() (L494-L535)
+                        └── trustcli.rs
+                            ├── args_after() (L13-L26)
+                            ├── cleanup_empty_checkpoint() (L29-L62)
+                            ├── trust_cli() (L65-L221)
+                            ├── rules_cli() (L224-L313)
+                            ├── agent_allow_cli() (L316-L372)
+                            └── tests() (L375-L383)
+                                └── trustcli_bits() (L379-L382)
                     ├── /r2
                         ├── deskact.rs
                             ├── desk_exit_log() (L23-L29)
@@ -1889,6 +1897,7 @@
                             ├── desk_needs_console() (L263-L268)
                             ├── desk_tab_opens() (L276-L282)
                             ├── desk_no_tab_cause() (L285-L295)
+                            ├── live_desk_tab_sessions() (L298-L321)
                             ├── desk_waits_unseen() (L298-L306)
                             ├── desk_age_warning() (L310-L314)
                             ├── desk_put() (L317-L348)

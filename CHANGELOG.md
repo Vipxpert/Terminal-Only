@@ -4,6 +4,7 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- fix(trust,desk): switch back to `base` and delete empty, clean checkpoint branches on `--trust off`, and print a `[DESK HINT]` in `desk_waits_unseen` listing any already-open live desk tabs in the workspace when a chat queues under a different `@SESSION` name
 - feat(scope): add anchor-relative line offsets (`Anchor +N`, `Anchor -N`, `Anchor +N..+M`, `Anchor +N..<+M`) and cross-layer anchor-to-anchor ranges (`AnchorA .. AnchorB` inclusive, `AnchorA ..< AnchorB` exclusive, with optional endpoint offsets) in `r1/scope.rs::resolve_code_scope()`, automatically shared by `@SCOPE`, `@HUNK`, and `@PROBE | Scope`; update `README.md` with recent `main` features and the 7-crate workspace layout.
 
 - feat(guard): extend `r2/guard.rs` and `r1/footer_more.rs::main_drift_file_owners()` to block edits on non-`main` branches to files modified by newer commits on `main`/`origin/main` (or `master`/`origin/master`), safely skipping active merge/rebase/cherry-pick states, shared merge-driver files, `.llm_harness/`/`.terminal-only/` memory, and branch-only files, with explicit override via `--allow-parked <ref>`.
