@@ -489,6 +489,27 @@ fn script_run(mut p: Value, mut raw_txt: String, shell: String) -> Result<i32, S
     for pk in arr(&p, "picks") {
         git_pick_directive(&mut p, &pk);
     }
+    // Comment (invariant): expand @REDO before role_hold, desk_cmds/COMMIT_RECOMMEND, WORK MODE, tree-prune, desk_send, and untrusted-edit guards so a @REDO targeting a @GIT_COMMIT + @DESK --recommend, edit, tree_sync, or desk_ops script sees its expanded directives and cannot bypass guards
+    name_session(&p);
+    if Regex::new(r"(?m)^@REDO\s+\d+\s*$").unwrap().is_match(&raw_txt) {
+        let (txt, redo_err) = expand_redo(&raw_txt);
+        if let Some(e) = redo_err {
+            println!("  [REFUSED] {e}. Nothing was run.");
+            return footer(&state);
+        }
+        let prev_session = opt_str(&p, "session");
+        raw_txt = txt;
+        p = Value::Object(parse_payload(&raw_txt));
+        if !t(&p, "session") {
+            if let Some(s) = prev_session {
+                p["session"] = json!(s);
+            }
+        }
+        mark_wait_only(&p);
+        resolve_auto_tree_ops_with(&mut p, &|s| crate::engine::r1::tree::tree_find_sync_target(s));
+        name_session(&p);
+        println!("  [REDO] runs the saved text of an earlier script, with its corrections");
+    }
     // Comment (decision): PM-335 (rename-qa, 2026-12-24): the desk path ran before the role gate, so the owner was asked to approve the work of a session with no role; before a role is picked only the owner's answer about the role itself reaches the desk
     let role_hold = agent_mode() && crate::engine::r3::duty::desk_role_hold(&p);
     if role_hold {
@@ -520,27 +541,6 @@ fn script_run(mut p: Value, mut raw_txt: String, shell: String) -> Result<i32, S
         if !busy {
             return footer(&state);
         }
-    }
-    // Comment (invariant): expand @REDO before WORK MODE, tree-prune, desk_send, and untrusted-edit guards so a @REDO targeting an edit, tree_sync, or desk_ops script cannot bypass them
-    name_session(&p);
-    if Regex::new(r"(?m)^@REDO\s+\d+\s*$").unwrap().is_match(&raw_txt) {
-        let (txt, redo_err) = expand_redo(&raw_txt);
-        if let Some(e) = redo_err {
-            println!("  [REFUSED] {e}. Nothing was run.");
-            return footer(&state);
-        }
-        let prev_session = opt_str(&p, "session");
-        raw_txt = txt;
-        p = Value::Object(parse_payload(&raw_txt));
-        if !t(&p, "session") {
-            if let Some(s) = prev_session {
-                p["session"] = json!(s);
-            }
-        }
-        mark_wait_only(&p);
-        resolve_auto_tree_ops_with(&mut p, &|s| crate::engine::r1::tree::tree_find_sync_target(s));
-        name_session(&p);
-        println!("  [REDO] runs the saved text of an earlier script, with its corrections");
     }
     // Comment (decision): owner 2026-12-14: a project with no work mode chosen blocks the harness, not only shows a footer line, for a chat run by hand as much as for one that runs its own scripts; reads, searches and @RUN still work, so the chat can ask the user and send @WORK_MODE
     let solo_has_on = solo_state().get("on").is_some();
@@ -658,7 +658,10 @@ fn script_number(mut p: Value, raw_txt: String, shell: String, mut state: Value,
             println!("  [REFUSED] a @SIDE script may only read, search and @RUN; file changes, notes, goal, git and undo belong to the numbered scripts of the chat that drives this project. Nothing was run.");
             return footer(&state);
         }
-        let prior = if no_replay { Value::Null } else { load_json(Path::new(&side_run_path(&raw_txt)), Value::Null) };
+        let prior = if no_replay { Value::Null } else {
+            let pr = load_json(Path::new(&side_run_path(&raw_txt)), Value::Null);
+            if prior_was_refused(&pr) { Value::Null } else { pr }
+        };
         if truthy(&prior) {
             println!("  [REPLAY] this @SIDE script {REPLAY_AI}");
             print_replay_output(&prior, &session);
@@ -668,7 +671,8 @@ fn script_number(mut p: Value, raw_txt: String, shell: String, mut state: Value,
     } else if vget(&p, "num").is_null() {
         // Comment (decision): owner 2026-12-15: a chat re-sent a status check and got the saved output of the first one, so it read an old git status as now and told the user to press y on a script that had already run; replay guards against a duplicated human paste, and a host chat's read-only script is no paste, so it runs fresh
         let fresh_read = agent_mode() && read_only(&p);
-        let mut prior = if no_replay || fresh_read { None } else { find_run_by_key(&payload_key(&raw_txt)) };
+        // Comment (decision): a script the harness refused with nothing applied must run again when resent word for word after the user lifts the cause, instead of replaying the stale refusal
+        let mut prior = if no_replay || fresh_read { None } else { find_run_by_key(&payload_key(&raw_txt)).filter(|pr| !prior_was_refused(pr)) };
         let choice = match &prior { Some(pr) => repaste_choice(&py_str(vget(pr, "id")), sess_opt), None => "R".into() };
         if let Some(pr) = prior.as_ref().filter(|_| choice == "U") {
             if let Some(c) = Regex::new(r"-(\d+)$").unwrap().captures(&py_str(vget(pr, "id"))) {
@@ -1518,9 +1522,37 @@ fn sys_exit(code: i32) -> Result<i32, String> {
     Ok(code)
 }
 
+/// True when a saved run ended in a refusal with no applied edits or git mutations, so resending it word for word runs fresh.
+pub(crate) fn prior_was_refused(pr: &Value) -> bool {
+    let out = vtext(vget(pr, "output"));
+    if out.is_empty() {
+        return false;
+    }
+    let refused = ["[REFUSED]", "[SCOPE_REFUSED]", "[COMMIT REFUSED]", "[PULL REFUSED]", "[PUSH REJECTED]"]
+        .iter()
+        .any(|tag| out.contains(tag));
+    if !refused {
+        return false;
+    }
+    let applied = ["[COMMITTED]", "[OK]", "[CREATED]", "[DELETED]", "[RENAMED]", "[PUSHED]", "[MERGED]"]
+        .iter()
+        .any(|tag| out.contains(tag));
+    !applied
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn prior_was_refused_skips_replay_for_pure_refusals_only() {
+        assert!(prior_was_refused(&json!({"output": "  [REFUSED] ROLE NOT PICKED. Nothing was run."})));
+        assert!(prior_was_refused(&json!({"output": "  [SCOPE_REFUSED] another session holds /a.rs"})));
+        assert!(prior_was_refused(&json!({"output": "  [COMMIT REFUSED] missing recommendation"})));
+        assert!(!prior_was_refused(&json!({"output": "  [OK] /a.rs | edit\n  [COMMIT REFUSED] missing recommendation"})));
+        assert!(!prior_was_refused(&json!({"output": "  [COMMITTED] abc1234 feat: ok"})));
+        assert!(!prior_was_refused(&json!({"output": ""})));
+    }
 
     #[test]
     fn a_confirmation_with_nothing_to_read_is_told_so() {
