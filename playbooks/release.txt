@@ -3,7 +3,7 @@
 A release, in order. This is what one leader does, written down so any git holder does the same. Each step's result goes in Talk before the next starts.
 1. Merged: every session's work is merged into the base branch or named as left out. @SESSIONS and the full UNFINISHED WORK list (which the holder sees) name what is not committed, not merged or still waiting; ask a session by @MESSAGE, never take its files over.
 2. Tested as a whole: the merged result runs the project's checks before it reaches the base branch (@GIT_MERGE runs them on a trial merge; run the whole suite once).
-3. Changelog: @GIT_RELEASE_LINES prints the release lines since the last tag, by session. Write CHANGELOG.md from them: every line is used or named as left out. A line marked UNKNOWN has no note: read its change, ask the session that made it, and write unknown where the answer stays open; never guess.
+3. Changelog: review the release lines since the last tag (from git Release-Note trailers). Write CHANGELOG.md from them: every line is used or named as left out. A commit with no Release-Note has no note: read its change, ask the session that made it, and write unknown where the answer stays open; never guess.
 4. Readme: compare the readme with each line marked readme and change only its release parts.
 5. Push: the owner approves, the holder pushes the base branch with @GIT_PUSH, and checks that the remote has it (@GIT_STATUS shows nothing ahead).
 6. Tag: the owner approves the tag, the holder creates it with @GIT_TAG and pushes it with @GIT_PUSH tag <name>, then checks it on the remote.

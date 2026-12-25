@@ -294,6 +294,10 @@ pub fn desk_send(p: &mut Value, raw_txt: &str) -> bool {
     if session.is_empty() || !desk_available() {
         return false;
     }
+    // Comment (decision): an untrusted chat's own edits come here by themselves, one script after another, and the script is its own explanation; what a chat asks for with @DESK, or a trusted one sends here at all, is a question and says its answer
+    if (truthy(vget(p, "desk")) || crate::engine::r1::stubs::trusted()) && desk_unrecommended(p, "this script", false) {
+        return true;
+    }
     // Comment (order): the footer of this run shows the desk's result only to this session, so the session is named before the run ends here
     name_session(p);
     let ws = cwd();
@@ -319,6 +323,8 @@ pub fn desk_send(p: &mut Value, raw_txt: &str) -> bool {
             i
         }
     };
+    let mut item = item;
+    keep_recommendation(&mut item, p);
     if !opened && vget(&item, "unseen").as_bool() != Some(true) {
         item["unseen"] = json!(true);
         let _ = save_json(Path::new(&desk_item_path(&item)), &item);

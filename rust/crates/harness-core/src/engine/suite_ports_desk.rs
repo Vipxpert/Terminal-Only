@@ -409,7 +409,7 @@ fn desk_dedupe() {
 
     {
         let _tt = EnvGuard::set("LLM_HARNESS_DESK_TEST_TAB", "1");
-        let mut p = Value::Object(parse_payload("@SESSION dd | dedupe\n@DESK --rules\n"));
+        let mut p = Value::Object(parse_payload("@SESSION dd | dedupe\n@DESK --rules\n@DESK --recommend y | only prints the rules\n"));
         push_capture();
         assert!(desk_send_cmd(&mut p, "--rules"));
         assert!(desk_send_cmd(&mut p, "--rules"));
@@ -750,12 +750,19 @@ fn desk_run_cmd_suite() {
     assert_eq!(p["desk_cmds"], json!(["--trust review"]));
 
     push_capture();
+    let unsaid = desk_run_cmd(&mut p, "ssh pi@10.0.0.5 sudo systemctl restart app");
+    let out = pop_capture();
+    assert!(!unsaid && out.contains("[DESK REFUSED]") && out.contains("--recommend <y|n>") && desk_pending("dr").is_empty(), "a command with no recommended answer never reaches the user: {out}");
+    p["desk_cmds"] = json!(["--trust review", "--recommend y | the service needs the restart"]);
+
+    push_capture();
     let sent = desk_run_cmd(&mut p, "ssh pi@10.0.0.5 sudo systemctl restart app");
     let _ = desk_run_cmd(&mut p, "ssh pi@10.0.0.5 sudo systemctl restart app");
     let out = pop_capture();
     let items = desk_pending("dr");
     assert!(sent && items.len() == 1 && items[0]["script"].as_str().unwrap_or("").contains("ssh pi@10.0.0.5 sudo systemctl restart app"), "it waits once in the desk tab: {items:?}");
     assert!(items[0]["console"] == json!(true) && !desk_runs_in_view(&items[0]), "on y it takes the tab's console");
+    assert_eq!(items[0]["recommend"], json!({"key": "y", "why": "the service needs the restart"}), "the queued command keeps the chat's answer for the tab to show");
     assert!(out.contains("already waits in the desk tab"), "a resend waits on the same one: {out}");
     assert!(desk_runs_in_view(&json!({"script": "@RUN_BLOCK\nx\n@END_RUN_BLOCK"})), "an ordinary script still runs in the view");
     assert!(
@@ -840,7 +847,7 @@ fn desk_no_tab_waits_unseen() {
     TEST_NO_TAB.with(|c| c.set(true));
 
     let cmd = "ssh pi@10.0.0.5 uptime";
-    let mut p = Value::Object(parse_payload(&format!("@SESSION nt | sandboxed chat\n@DESK --run {cmd}\n")));
+    let mut p = Value::Object(parse_payload(&format!("@SESSION nt | sandboxed chat\n@DESK --run {cmd}\n@DESK --recommend y | only reads the uptime\n")));
     push_capture();
     let sent = desk_run_cmd(&mut p, cmd);
     let again = desk_run_cmd(&mut p, cmd);
@@ -863,7 +870,7 @@ fn desk_no_tab_waits_unseen() {
 
     std::fs::create_dir_all(desk_dir()).unwrap();
     save_json(Path::new(&desk_tab_path("ns")), &json!({"pid": std::process::id(), "beat": now(), "code": "older"})).unwrap();
-    let mut ps = Value::Object(parse_payload(&format!("@SESSION ns | stale tab\n@DESK --run {cmd}\n")));
+    let mut ps = Value::Object(parse_payload(&format!("@SESSION ns | stale tab\n@DESK --run {cmd}\n@DESK --recommend y | only reads the uptime\n")));
     push_capture();
     let stale = desk_run_cmd(&mut ps, cmd);
     let out_stale = pop_capture();

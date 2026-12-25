@@ -13,7 +13,7 @@ use std::sync::Mutex;
 
 fn split_arg(arg: &str) -> (Vec<String>, String) {
     let parts: Vec<String> = arg.split('|').map(|x| x.trim().to_string()).collect();
-    let to = regex::Regex::new(r"[^A-Za-z0-9_.-]+").unwrap().replace_all(&parts[0], "-").trim_matches('-').to_string();
+    let to = super::names::clean_session_name(&parts[0]);
     (parts, to)
 }
 

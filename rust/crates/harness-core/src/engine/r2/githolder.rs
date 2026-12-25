@@ -411,7 +411,7 @@ pub fn release_count_line(lines: &[ReleaseLine]) -> Option<String> {
         return None;
     }
     let unknown = lines.iter().filter(|l| l.note.is_none()).count();
-    Some(format!("  release lines since the last tag: {}{} (@GIT_RELEASE_LINES prints them by session)", lines.len(), if unknown > 0 { format!(", {unknown} with no note") } else { String::new() }))
+    Some(format!("  release lines since the last tag: {}{}", lines.len(), if unknown > 0 { format!(", {unknown} with no note") } else { String::new() }))
 }
 
 /// A shared git action that is the holder's alone in a project with a holder.
@@ -659,7 +659,7 @@ mod tests {
         let mut v2 = v.clone();
         mark_changelog(&mut v2, &[v[0].sha.clone()]);
         assert!(v2[0].note.as_deref().unwrap().contains("CHANGELOG.md"));
-        assert!(release_count_line(&v2).unwrap().ends_with("by session)"));
+        assert_eq!(release_count_line(&v2).as_deref(), Some("  release lines since the last tag: 2"));
     }
 
     #[test]

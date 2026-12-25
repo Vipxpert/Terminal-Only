@@ -601,14 +601,6 @@ pub fn repo_op_merge(op: &Value, here: &str) -> bool {
         print("  [MERGE ABORTED] restored pre-merge state");
         return true;
     }
-    if arg != "--continue" {
-        let into = run_git(&["rev-parse", "--abbrev-ref", "HEAD"]).1;
-        let why = crate::engine::r2::githolder::guard_here(&crate::engine::r2::githolder::Shared::Merge(into.trim().to_string()));
-        if !why.is_empty() {
-            print(&format!("  [MERGE REFUSED] {why}. Nothing changed."));
-            return false;
-        }
-    }
     // Comment (invariant): a merge opens the review as a commit does, so it too carries the chat's recommendation, saved before the review opens
     if super::stubs::trusted() && super::stubs::agent_mode() && super::stubs::COMMIT_RECOMMEND.lock().unwrap().is_none() {
         print("  [MERGE REFUSED] a trusted chat's merge opens a --trust review, so the same script says which answer fits: add the line '@DESK --recommend <k|c|p|d> | <why>' (k keep, c keep and go on trusting, p keep and push, d discard) and send the merge again. Nothing changed.");
@@ -653,6 +645,13 @@ pub fn repo_op_merge(op: &Value, here: &str) -> bool {
     let why = repo_guard("merging", true, true);
     if !why.is_empty() {
         print(&format!("  [MERGE REFUSED] {}. Nothing changed.", why));
+        return false;
+    }
+    // Comment (order): check held files (repo_guard) before git-holder so a chat holding files in this checkout is reported first
+    let into = run_git(&["rev-parse", "--abbrev-ref", "HEAD"]).1;
+    let gh_why = crate::engine::r2::githolder::guard_here(&crate::engine::r2::githolder::Shared::Merge(into.trim().to_string()));
+    if !gh_why.is_empty() {
+        print(&format!("  [MERGE REFUSED] {gh_why}. Nothing changed."));
         return false;
     }
     crate::engine::r3::review::merge_wait(&reference);

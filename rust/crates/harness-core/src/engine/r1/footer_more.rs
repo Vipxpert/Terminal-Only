@@ -170,6 +170,8 @@ pub(crate) fn local_unmerged_branch_files_in(repo: &str, allowed: &HashSet<Strin
             .unwrap_or_default()
     };
     let head = git(&["rev-parse", "--abbrev-ref", "HEAD"]).trim().to_string();
+    // Comment (invariant): mid-merge, commits reachable from MERGE_HEAD (including shared ancestors on sibling branches) are already being merged here, so exclude them when computing each parked branch's exclusive files
+    let merge_head = git(&["rev-parse", "-q", "--verify", "MERGE_HEAD"]).trim().to_string();
     let listing = git(&["for-each-ref", "--sort=-committerdate", "--format=%(refname:short)", "refs/heads"]);
     let mut out = Vec::new();
     for line in py_splitlines(&listing).iter().take(20) {
@@ -183,11 +185,20 @@ pub(crate) fn local_unmerged_branch_files_in(repo: &str, allowed: &HashSet<Strin
         {
             continue;
         }
-        let cnt = git(&["rev-list", "--count", &format!("HEAD..{b}")]).trim().parse::<u64>().unwrap_or(0);
+        let cnt = if merge_head.is_empty() {
+            git(&["rev-list", "--count", &format!("HEAD..{b}")]).trim().parse::<u64>().unwrap_or(0)
+        } else {
+            git(&["rev-list", "--count", b, "--not", "HEAD", "MERGE_HEAD"]).trim().parse::<u64>().unwrap_or(0)
+        };
         if cnt == 0 {
             continue;
         }
-        let diff_out = git(&["diff", "--name-only", &format!("HEAD...{b}")]);
+        let diff_out = if merge_head.is_empty() {
+            git(&["diff", "--name-only", &format!("HEAD...{b}")])
+        } else {
+            git(&["log", "--format=", "--name-only", b, "--not", "HEAD", "MERGE_HEAD"])
+        };
+        let mut seen = HashSet::new();
         let files: Vec<String> = py_splitlines(&diff_out)
             .into_iter()
             .map(|f| f.trim().trim_start_matches('/').replace('\\', "/"))
@@ -195,6 +206,7 @@ pub(crate) fn local_unmerged_branch_files_in(repo: &str, allowed: &HashSet<Strin
                 !f.is_empty()
                     && !f.starts_with(".llm_harness/")
                     && !f.starts_with(".terminal-only/")
+                    && seen.insert(f.clone())
             })
             .collect();
         if !files.is_empty() {

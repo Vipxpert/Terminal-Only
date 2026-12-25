@@ -441,10 +441,14 @@ pub fn desk_run_cmd(p: &mut Value, cmd: &str) -> bool {
         print(&format!("  [REFUSED] @DESK --run {cmd}: no desk tab here (it needs Windows); nothing was sent."));
         return false;
     }
+    if super::deskreview::desk_unrecommended(p, &format!("'@DESK --run {cmd}'"), false) {
+        return false;
+    }
     name_session(p);
     let ws = cwd();
     let aim = session_aim(&session);
-    let Some(item) = desk_put(&session, &format!("@SESSION {session} | {aim}\n@RUN_BLOCK\n{cmd}\n@END_RUN_BLOCK\n"), &ws, Some(&json!({"console": true}))) else {
+    let rec = super::deskreview::script_recommendation(p).map(|(k, why)| json!({"key": k, "why": why}));
+    let Some(item) = desk_put(&session, &format!("@SESSION {session} | {aim}\n@RUN_BLOCK\n{cmd}\n@END_RUN_BLOCK\n"), &ws, Some(&json!({"console": true, "recommend": rec}))) else {
         print(&format!("  [REFUSED] @DESK --run {cmd}: the desk tab of chat {session} is open but runs an older harness and could not take it, so nothing was sent."));
         return false;
     };

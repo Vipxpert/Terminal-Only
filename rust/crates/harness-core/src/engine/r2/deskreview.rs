@@ -336,6 +336,56 @@ pub fn desk_recommend(p: &Value, args: &str) -> bool {
     true
 }
 
+static ASK_RECOMMEND_RE: LazyLock<Regex> = LazyLock::new(|| re(r"(?s)^\s*--recommend\s+([ynkcpdYNKCPD])\s*\|\s*(\S.*)$"));
+/// Set once this script's review recommendation is saved ahead of its own line, so that line does not save it again.
+static RECOMMENDED_AHEAD: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// The answer this script recommends for what it asks the user: (key, why) of its '@DESK --recommend' line, or None when it has none or gives no reason.
+pub fn script_recommendation(p: &Value) -> Option<(String, String)> {
+    strs(vget(p, "desk_cmds")).iter().find_map(|a| ASK_RECOMMEND_RE.captures(a).map(|m| (m[1].to_lowercase(), m[2].trim().to_string())))
+}
+
+/// The script's recommendation whose key answers this kind of request: k, c, p or d for a review, y or n for anything else; one script may hold a request of each kind, each with its own line.
+pub fn fitting_recommendation(p: &Value, review: bool) -> Option<(String, String)> {
+    strs(vget(p, "desk_cmds")).iter().filter_map(|a| ASK_RECOMMEND_RE.captures(a).map(|m| (m[1].to_lowercase(), m[2].trim().to_string()))).find(|(k, _)| REVIEW_RECOMMEND_KEYS.contains(&k.as_str()) == review)
+}
+
+/// Refuse a request to the user that does not say which key the chat recommends and why; nothing is queued then. -> True when it was refused.
+// Comment (decision): owner 2026-12-24: a --trust review sent with '@DESK --trust review' and a pull sent with '@DESK' both reached the tab with no recommendation, since only a commit or a merge asked for one; every way into the desk tab now goes through this one check
+pub fn desk_unrecommended(p: &Value, what: &str, review: bool) -> bool {
+    if fitting_recommendation(p, review).is_some() {
+        return false;
+    }
+    if review {
+        let all = load_json(Path::new(&trust_path()), json!({}));
+        let cp = vget(vget(&all, &trust_key()), "checkpoint").clone();
+        // Comment (decision): a recommendation saved earlier counts only when this script gives none; a wrong key in the script itself is a mistake to correct, never covered up by the saved one
+        if !truthy(&cp) || (script_recommendation(p).is_none() && review_recommendation(&trust_key(), &py_str(vget(&cp, "branch"))).is_some()) {
+            return false;
+        }
+    }
+    let (keys, means) = if review { ("k|c|p|d", "k keep, c keep and go on trusting, p keep and push, d discard") } else { ("y|n", "y run it, n leave it") };
+    print(&format!("  [DESK REFUSED] {what} would ask the user without saying which key you recommend, so nothing was sent and they saw nothing: add the line '@DESK --recommend <{keys}> | <why>' ({means}) to the same script and send it again"));
+    true
+}
+
+/// Save this script's recommendation for the review it asks for, before the review opens, whatever the order of its lines.
+pub fn recommend_ahead(p: &Value) {
+    if let Some((k, why)) = fitting_recommendation(p, true) {
+        if !RECOMMENDED_AHEAD.swap(true, std::sync::atomic::Ordering::SeqCst) {
+            desk_recommend(p, &format!("--recommend {k} | {why}"));
+        }
+    }
+}
+
+/// Keep the recommended answer on a queued request, so the tab shows it beside the keys.
+pub fn keep_recommendation(item: &mut Value, p: &Value) {
+    if let Some((k, why)) = fitting_recommendation(p, false) {
+        item["recommend"] = json!({"key": k, "why": why});
+        let _ = save_json(Path::new(&desk_item_path(item)), item);
+    }
+}
+
 /// True for a queued --trust review, whose choices the desk tab takes as single keys.
 pub fn desk_is_review(item: &Value) -> bool {
     let a = strs(vget(item, "argv"));
@@ -389,7 +439,12 @@ pub fn desk_review_hint(item: &Value) -> String {
 
 /// The keys that answer a request and what each does: the bottom bar shows them for the one waiting, a queued one shows them greyed out.
 pub fn desk_keys_hint(item: &Value) -> String {
-    format!("{} | n cancels it", if desk_is_review(item) { desk_review_hint(item) } else { "y runs it as you".to_string() })
+    if desk_is_review(item) {
+        return format!("{} | n cancels it", desk_review_hint(item));
+    }
+    let rec = vget(item, "recommend");
+    let said = if truthy(rec) { format!(" | THE CHAT RECOMMENDS {}: {}", py_str(vget(rec, "key")), py_str(vget(rec, "why")).chars().take(120).collect::<String>()) } else { String::new() };
+    format!("y runs it as you | n cancels it{said}")
 }
 
 static CHOOSE_RE: LazyLock<Regex> = LazyLock::new(|| re(r"(?m)to choose: (.*)$"));
@@ -526,6 +581,10 @@ pub fn desk_send_cmd(p: &mut Value, args: &str) -> bool {
         Err(e) => (vec![], e),
     };
     if argv.first().map(|a| a == "--recommend").unwrap_or(false) {
+        // Comment (order): y or n goes with this script's own request, which reads it from the script (fitting_recommendation), so there is nothing to do here
+        if parse_recommend(args).is_none() && ASK_RECOMMEND_RE.is_match(args) || RECOMMENDED_AHEAD.load(std::sync::atomic::Ordering::SeqCst) {
+            return true;
+        }
         return desk_recommend(p, args);
     }
     let shell = if cfg!(windows) { "powershell" } else { "sh" };
@@ -537,6 +596,14 @@ pub fn desk_send_cmd(p: &mut Value, args: &str) -> bool {
     if session.is_empty() || !desk_available() {
         print(&format!("  [REFUSED] @DESK {}: no desk tab here (it needs Windows): hand the user the ready command {} --workspace '{}' {}", args, harness_call(shell), cwd(), args));
         return false;
+    }
+    let review = argv.len() >= 2 && argv[0] == "--trust" && argv[1] == "review";
+    // Comment (decision): the work mode is a choice only the user can make, so the chat's @WORK_MODE line asks it without recommending
+    if argv[0] != "--work-mode" && desk_unrecommended(p, &format!("'@DESK {args}'"), review) {
+        return false;
+    }
+    if review {
+        recommend_ahead(p);
     }
     name_session(p);
     let ws = cwd();
@@ -556,6 +623,10 @@ pub fn desk_send_cmd(p: &mut Value, args: &str) -> bool {
         }
         None => desk_cmd_item(&session, &ws, &json!(argv), args),
     };
+    let mut item = item;
+    if !review {
+        keep_recommendation(&mut item, p);
+    }
     if !opened && vget(&item, "unseen").as_bool() != Some(true) {
         item["unseen"] = json!(true);
         let _ = save_json(Path::new(&desk_item_path(&item)), &item);
@@ -593,6 +664,22 @@ mod tests {
         assert_eq!(desk_review_choices(t), vec![("k".into(), "keep it".into()), ("d".into(), "discard it (back to main; the work stays)".into()), ("r <n>".into(), "roll back".into())]);
         assert_eq!(parse_recommend(" --recommend K | fine "), Some(("k".into(), "fine".into())));
         assert_eq!(parse_recommend("--recommend z"), None);
+        let says = |c: &str| script_recommendation(&json!({"desk_cmds": ["--trust review", c]}));
+        assert_eq!(says("--recommend Y | brings in 3 commits"), Some(("y".into(), "brings in 3 commits".into())));
+        assert_eq!(says("--recommend c | tested"), Some(("c".into(), "tested".into())));
+        assert_eq!(says("--recommend y"), None, "a key with no reason is no recommendation");
+        assert_eq!(says("--recommend y | "), None);
+        assert_eq!(script_recommendation(&json!({})), None);
+        assert!(desk_unrecommended(&json!({}), "this script", false), "no recommendation: refused");
+        assert!(desk_unrecommended(&json!({"desk_cmds": ["--recommend c | x"]}), "this script", false), "a review key does not answer a y or n question");
+        assert!(!desk_unrecommended(&json!({"desk_cmds": ["--recommend n | x"]}), "this script", false));
+        assert!(!desk_unrecommended(&json!({"desk_cmds": ["--recommend c | x"]}), "the review", true));
+        let both = json!({"desk_cmds": ["--rules", "--recommend y | a", "--trust review", "--recommend c | b"]});
+        assert_eq!(fitting_recommendation(&both, false), Some(("y".into(), "a".into())), "each request reads the line that fits it");
+        assert_eq!(fitting_recommendation(&both, true), Some(("c".into(), "b".into())));
+        assert_eq!(fitting_recommendation(&json!({"desk_cmds": ["--recommend y | x"]}), true), None, "a y or n key does not answer a review");
+        assert_eq!(desk_keys_hint(&json!({"script": "@GIT_PULL", "recommend": {"key": "y", "why": "3 commits"}})), "y runs it as you | n cancels it | THE CHAT RECOMMENDS y: 3 commits");
+        assert_eq!(desk_keys_hint(&json!({"script": "@GIT_PULL"})), "y runs it as you | n cancels it");
         assert_eq!(desk_not_applied(&["  [MISMATCH] /a | Scope: x".into()]), Some("mismatch".into()));
         assert!(desk_is_review(&json!({"argv": ["--trust", "review", "x"]})));
         let item = json!({"script": "@SESSION a | do it\n@FILE /x.rs\n@FILE /x.rs\n@RUN cargo test\n@GIT_COMMIT f\n"});

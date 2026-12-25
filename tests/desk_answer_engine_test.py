@@ -27,7 +27,7 @@ for d in (proj, home, inst, alone):
 open(os.path.join(inst, "harness.py"), "w").write("# the engine only takes the folder of this name\n")
 open(os.path.join(inst, "workflow_commands.txt"), "w").write("- **L1 Rule - `[L1-Alpha]`:** `one rule`\n")
 ENV = {k: v for k, v in os.environ.items() if not k.startswith(("LLM_HARNESS", "CLAUDE", "CODEX"))}
-ENV.update(HOME=home, LLM_HARNESS_HOME=home, LLM_SKIP_DOCKER="1", LLM_HARNESS_FETCH="0", LLM_HARNESS_SELF=os.path.join(inst, "harness.py"), TERM="xterm")
+ENV.update(LLM_HARNESS_ROLE="developer", HOME=home, LLM_HARNESS_HOME=home, LLM_SKIP_DOCKER="1", LLM_HARNESS_FETCH="0", LLM_HARNESS_SELF=os.path.join(inst, "harness.py"), TERM="xterm")
 RESULTS = []
 
 

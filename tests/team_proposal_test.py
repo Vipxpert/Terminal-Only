@@ -67,11 +67,10 @@ with tempfile.TemporaryDirectory() as base:
     prop = json.load(open(record))["proposals"]["ren"] if os.path.exists(record) else {}
     ms = prop.get("members", [])
     check("a worktree's proposal lands in the main folder's record, open, with aims and files", prop.get("status") == "proposed" and [m["name"] for m in ms] == ["apps", "old-qa"] and ms[0]["aim"] == "rename the menu and page" and ms[0]["files"] == ["cli/**", "desk/**"], out)
-    check("the chat is told where the user sees it", "web page shows it" in out and "@TEAM approve ren" in out, out)
+    check("the chat is told where the user sees it", "web page's session tree" in out and "in the desk tab" in out, out)
 
-    out = chat("@TEAM approve ren", "@DESK --recommend y | the members are as proposed")
     q = queued(base)
-    check("the desk tab gets the members with the approval", len(q) == 1 and "new apps | developer | claude-code | rename the menu and page | cli/**, desk/**" in q[0] and "@END_TEAM" in q[0], out + str(q))
+    check("the desk tab gets the members with the approval", len(q) == 1 and "@TEAM approve ren" in q[0] and "new apps | developer | claude-code | rename the menu and page | cli/**, desk/**" in q[0] and "@END_TEAM" in q[0], out + str(q))
     check("nothing is approved before the y", json.load(open(record))["proposals"]["ren"]["status"] == "proposed")
 
     doc = json.load(open(record))

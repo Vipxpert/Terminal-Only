@@ -69,6 +69,7 @@ try:
     commit("feat: side")
     git("checkout", "-q", "main")
 
+    run("@LIST_DIR /")
     run("@SCOPE other work | a.txt", who="b")
     code, out = run("@GIT_MERGE side")
     check("a chat that holds files blocks a merge", "[MERGE REFUSED] other chats are active in this checkout (b)" in out, out)

@@ -528,8 +528,14 @@ fn script_run(mut p: Value, mut raw_txt: String, shell: String) -> Result<i32, S
             println!("  [REFUSED] {e}. Nothing was run.");
             return footer(&state);
         }
+        let prev_session = opt_str(&p, "session");
         raw_txt = txt;
         p = Value::Object(parse_payload(&raw_txt));
+        if !t(&p, "session") {
+            if let Some(s) = prev_session {
+                p["session"] = json!(s);
+            }
+        }
         mark_wait_only(&p);
         resolve_auto_tree_ops_with(&mut p, &|s| crate::engine::r1::tree::tree_find_sync_target(s));
         name_session(&p);
