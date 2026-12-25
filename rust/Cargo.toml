@@ -3,6 +3,7 @@
 resolver = "2"
 members = [
     "crates/layered-rules",
+    "crates/scoped-edit",
     "crates/harness-core",
     "crates/harness-tree",
     "crates/harness-rules",

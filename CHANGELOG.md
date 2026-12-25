@@ -4,6 +4,8 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- feat(edit): extract standalone, stateless `scoped-edit` crate (`rust/crates/scoped-edit`, zero harness dependencies -- only `regex` + `serde_json`, with `--stream` JSON stdio bridge for Python/Go/TS/C# snap-in) covering multi-language scope resolution, exact/fuzzy/whitespace-blind/elided hunk matching, `=== LINE EDITS ===`, `@TEXT_REPLACE`, `copy_range`, CPython-compatible `difflib` opcodes, and atomic writes; wire `harness-core` (`hunk.rs`, `r1/scope.rs`, `r1/matching.rs`, `r1/difflib.rs`) onto `scoped-edit` as single source of truth
+
 - feat(ui): color manual-chat terminal output automatically using the desk tab's shared `paint_line()` in `OutputTee` (cyan headers, green successes, red refusals/failures, yellow tips/warnings/next steps, dim metadata) when stdout is an interactive TTY (respecting `NO_COLOR` / `LLM_HARNESS_COLOR=0`), while keeping clipboard copies, replays, and piped/agent output 100% plain text
 - feat(run): auto-translate simple shell file-read (`cat`, `Get-Content`, `type`) and directory-list (`ls`, `dir`, `Get-ChildItem`) `@RUN` commands into native `@PROBE` / `@LIST_DIR` / `@LIST_RECURSIVE` with a `[TIP]` (and emit a non-blocking `[TIP]` on complex shell reads) so the AI's turn is never wasted
 - fix(rules,docs): ban using `@RUN`/`@RUN_BLOCK` as a file browser/reader in `[L1-Script]` (pointing sibling-repo reads to `@ATTACH` `name::/<path>` / `case/coordination`), hide the manual-chat `@CONFIRM` guide from auto-shell by moving it to `[L1-Harness] (chat)`, and record the audience-hiding principle ("hide instead of forbid") in `docs/specs/layered-writing.md`

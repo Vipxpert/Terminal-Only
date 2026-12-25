@@ -6,6 +6,7 @@ edition.workspace = true
 
 [dependencies]
 layered-rules = { path = "../layered-rules" }
+scoped-edit = { path = "../scoped-edit" }
 regex.workspace = true
 serde.workspace = true
 # Comment (decision): readme-intro PM-056: JSON objects keep insertion order, as Python dicts do, so saved state and printed JSON come out in the order harness.py wrote them
