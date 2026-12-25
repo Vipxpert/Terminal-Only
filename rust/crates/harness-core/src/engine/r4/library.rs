@@ -403,7 +403,7 @@ pub fn print_kb(words: &str) {
         shown += 1;
         read.push(py_str(&e["id"]));
     }
-    working_set_add("kb", &read);
+    let _ = working_set_add("kb", &read);
     if hits.len() > shown {
         print(&format!("  ({} more match: {}; narrow the words to see them)", hits.len() - shown, hits[shown..].iter().take(12).map(|e| py_str(&e["id"])).collect::<Vec<_>>().join(", ")));
     }

@@ -302,7 +302,7 @@ pub fn report_kb_format(changed: &[String], pre: &HashMap<String, PreImage>, rol
         ids.sort();
         ids.dedup();
         // Comment (decision): an entry this session wrote is knowledge it holds, like one it read with @KB; the owner (2026-12-08) wants both named again at the next full rules print, a refresh or a compaction, and dropped there unless reread
-        working_set_add("kb", &ids);
+        let _ = working_set_add("kb", &ids);
         let probs = if ids.is_empty() { Vec::new() } else { kb_format_problems(&new, Some(&ids), true) };
         if !probs.is_empty() {
             print(&format!("  [KB FORMAT] /{}: {} -> fix them in this file: the library keeps only the fields {}, each value on its line or continued on lines indented by two spaces", rel, probs.iter().take(6).cloned().collect::<Vec<_>>().join(" | "), KB_FIELDS.join(", ")));

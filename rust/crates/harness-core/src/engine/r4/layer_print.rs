@@ -316,7 +316,7 @@ pub fn layer_rule_go(op: &Value, key: &str, r: &Value, src_skill_id: &str) {
     if r.get("kind") == Some(&json!("case")) && !off && new.get("at") != Some(&r["layers"][0]["id"]) {
         let texts = layer_view(r, Some(&new)).0;
         if let Some(last) = texts.last() {
-            working_set_add("cases", &[if new["at"] == json!("open") { py_str(&r["id"]) } else { py_str(&new["at"]) }]);
+            let _ = working_set_add("cases", &[if new["at"] == json!("open") { py_str(&r["id"]) } else { py_str(&new["at"]) }]);
             print_named_syntax(&py_str(last), "");
         }
     }

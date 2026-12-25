@@ -221,7 +221,7 @@ fn note_op(op: &Value, rule_snap: Option<&super::layer_print::WaitingSnapshot>) 
             write_workspace_notes(&notes, next_id + 1, None)?;
             print(&format!("  [NOTE ADDED] {}", note_id));
             if own {
-                todo_aim_mark(&note_id);
+                let _ = todo_aim_mark(&note_id);
             }
         }
         "edit" => {
@@ -251,7 +251,7 @@ fn note_op(op: &Value, rule_snap: Option<&super::layer_print::WaitingSnapshot>) 
             write_workspace_notes(&notes, next_id, npath.as_deref())?;
             print(&format!("  [NOTE EDITED] {}", id));
             if own_now {
-                todo_aim_mark(&id);
+                let _ = todo_aim_mark(&id);
             }
         }
         "pin" => {

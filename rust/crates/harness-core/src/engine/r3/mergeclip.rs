@@ -68,7 +68,9 @@ pub fn merge_sessions(src: &str, dst: &str) -> Result<(), String> {
             }
         }
         if moved_notes > 0 {
-            write_workspace_notes(&notes, next_id, None);
+            if let Err(e) = write_workspace_notes(&notes, next_id, None) {
+                print(&format!("  [NOTE ERROR] {e}"));
+            }
         }
         let vdata = load_json(Path::new(&verdicts_path()), json!({}));
         if let Some(verdicts) = vdata.get("verdicts").and_then(|v| v.as_object()) {
