@@ -188,6 +188,12 @@ Terminal Only's primary runtime is a standalone, zero-Python **Rust workspace** 
   - Native `Stop` end-of-turn hook (`--hook-stop <agent>`) flips desk tabs immediately to `CHAT DONE: your turn`, and `--hook-turn` auto-opens the bound desk tab while queuing `@DESK` items safely when no tab is open yet.
   - Anti-drift & scope hygiene: `gemini.google.com` uses `[L1-Proof]` compaction mode in `knowledge/compactor.txt`; simple shell read/list `@RUN` commands auto-translate into `@PROBE`/`@LIST_DIR` with `[TIP]` (and parent-traversal reads point to `@ATTACH`); `@REDO <n>` (with CWD inference and `@DROP @FILE`/`@DROP @RUN`) stays hidden from `[L1-Script]` until a failure occurs; `@SPLIT` emits `[VERDICT TIP]` when no verdicts are stamped yet; `@PROBE` emits a non-blocking `[TIP]` when reading code outside the active `@SCOPE`; and manual-chat scripts adding >250 lines with same-script `@GIT_COMMIT` emit a `[WARN]`.
   - `@MORE <message id>` replays a full message, and swarm leaders can read open workers' worktrees read-only as `<worker>::/path` while running workers can message each other directly.
+- **Roles, git-holder & desk workflow**:
+  - Role-based sessions (`@SPLIT <name> as <role> | ...`, `@ROLE`, `@TEAM`), git-holder coordination (`@GIT_HOLDER`; repo-wide `UNPUSHED` reminders and full `UNFINISHED WORK` route to the git holder in multi-session checkouts), `@DESK --recommend <key> | <why>`, `case/returned`, and `@SAID`.
+- **HTML `@PROBE` folding, multi-session anti-nagging & Docker build volume**:
+  - `@PROBE` folds inline `data:*;base64,...` blobs (>128 chars) in any file and >2 KB minified lines in `.html`/`.htm`/`.svg` into compact placeholders while preserving exact line numbers.
+  - Multi-session anti-nagging: `writes.log` records post-`gofmt` SHAs and `"__deleted__"` tombstones, active-sibling overlaps downgrade to non-blocking `[SCOPE NOTE]`, latched `@DUTY waiting` unlocks Floor Yielding in `[L1-Harness]`, `N043` uses a two-beat behavioral diagnosis, `[L1-Sessions]` frames `| wait none` by workflow state, `@TREE sync` matches subfolder-rooted split trees, `[L1-Compact]` includes a manual-chat shell wrapper hint, and `paint_line()` highlights `already running`, `This script already ran`, `[SCOPE ALERT]`, `[REPLAY]`, `[WAIT_BROKEN]`, and `[*REFUSED]` in bold red.
+  - `rust/build.cmd` uses a per-checkout named Docker Cargo target volume (`llm-harness-target-<checkout-slug>`) instead of compiling inside the Windows bind mount.
 
 ## Why a chat-interface harness
 
