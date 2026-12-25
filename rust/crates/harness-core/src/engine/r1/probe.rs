@@ -143,6 +143,10 @@ pub fn run_probe(spec: &str) {
     if let Some(tip) = out_of_scope_probe_tip(&rel) {
         print(&tip);
     }
+    let ahead_warn = crate::engine::r3::passreads::direct_read_holder_note(&rel);
+    if !ahead_warn.is_empty() {
+        print(&ahead_warn);
+    }
     let range_src = if target.is_empty() { parts.get(1).cloned().unwrap_or_default() } else { target.clone() };
     let m = RANGE.captures(&range_src);
     let rel_spec = parts.get(3).map_or(String::new(), |s| s.trim().to_string());

@@ -418,16 +418,34 @@ pub fn file_holders() -> Vec<(String, Vec<String>)> {
     regs.iter().filter_map(Value::as_object).flatten().map(|(n, r)| (n.clone(), strs(vget(vget(r, "scope"), "paths")))).filter(|(_, p)| !p.is_empty()).collect()
 }
 
+/// File claims held by sessions other than the leader and the member itself that overlap proposed member scopes.
+pub fn held_conflicts(leader: &str, members: &[Value], holders: &[(String, Vec<String>)]) -> Vec<String> {
+    let mut why = Vec::new();
+    for m in members {
+        let name = vtext(vget(m, "name"));
+        let own = if vtext(vget(m, "mode")) != "reuse" { String::new() } else if vtext(vget(m, "reuse_session")).is_empty() { name.clone() } else { vtext(vget(m, "reuse_session")) };
+        let paths = strs(vget(m, "paths"));
+        // Comment (invariant): a member's own session (a worker already open under its name, as a grown team re-proposes it) holds its own files
+        for (s, held) in holders.iter().filter(|(s, _)| *s != leader && *s != own && *s != name) {
+            if let Some((f, _)) = super::scopes::scope_overlap(&paths, held).into_iter().next() {
+                why.push(format!("{f} of {name} is held by {s}"));
+            }
+        }
+    }
+    why
+}
+
 /// Why an open proposal can no longer be approved as it stands, or None: a reused member is gone or busy since it was proposed, or a session other than its leader and the member holds a member's files.
 // Comment (decision): owner N046 / leader PM-233: an outdated proposal takes no approval anywhere and is proposed again; whether its work is already on main stays the leader's call, so it is not checked here
 pub fn proposal_outdated(prop: &Value, candidates: &[Value], holders: &[(String, Vec<String>)]) -> Option<String> {
     let leader = vtext(vget(prop, "leader"));
     let then = vget(prop, "candidates").as_array().cloned().unwrap_or_default();
     let find = |list: &[Value], n: &str| list.iter().find(|c| vtext(&c["session"]) == n || strs(&c["also"]).iter().any(|a| a == n)).cloned();
+    let members = vget(prop, "members").as_array().cloned().unwrap_or_default();
     let mut why = Vec::new();
-    for m in vget(prop, "members").as_array().cloned().unwrap_or_default() {
-        let name = vtext(vget(&m, "name"));
-        let own = if vtext(vget(&m, "mode")) != "reuse" { String::new() } else if vtext(vget(&m, "reuse_session")).is_empty() { name.clone() } else { vtext(vget(&m, "reuse_session")) };
+    for m in &members {
+        let name = vtext(vget(m, "name"));
+        let own = if vtext(vget(m, "mode")) != "reuse" { String::new() } else if vtext(vget(m, "reuse_session")).is_empty() { name.clone() } else { vtext(vget(m, "reuse_session")) };
         // Comment (invariant): leader PM-244: a reused chat is judged only against the proposal's own snapshot of chats: one that was not in it then, or a proposal without one, blocks nothing, and only a change since the proposal counts (a chat proposed while active in the last half hour stays as proposed)
         if let Some(t) = find(&then, &own).filter(|_| !own.is_empty()) {
             match find(candidates, &own) {
@@ -440,14 +458,8 @@ pub fn proposal_outdated(prop: &Value, candidates: &[Value], holders: &[(String,
                 }
             }
         }
-        let paths = strs(vget(&m, "paths"));
-        // Comment (invariant): a member's own session (a worker already open under its name, as a grown team re-proposes it) holds its own files
-        for (s, held) in holders.iter().filter(|(s, _)| *s != leader && *s != own && *s != name) {
-            if let Some((f, _)) = super::scopes::scope_overlap(&paths, held).into_iter().next() {
-                why.push(format!("{f} of {name} is held by {s}"));
-            }
-        }
     }
+    why.extend(held_conflicts(&leader, &members, holders));
     if why.is_empty() { None } else { Some(why.join("; ")) }
 }
 
@@ -750,6 +762,12 @@ pub fn team_directive(p: &Value) -> Result<(), String> {
                 if !missed.is_empty() {
                     println!("  [TEAM REFUSED] a free chat already knows files of a new member. Propose it as reuse, or add '| why: <reason>' to the member's line. Nothing was saved.");
                     missed.iter().for_each(|l| println!("    - {l}"));
+                    continue;
+                }
+                let conflicts = held_conflicts(&me, &members, &file_holders());
+                if !conflicts.is_empty() {
+                    println!("  [TEAM REFUSED] another session already holds files proposed for a member (approval would refuse this as outdated). Release or reclaim those claims first, or narrow the member's files. Nothing was saved.");
+                    conflicts.iter().for_each(|l| println!("    - {l}"));
                     continue;
                 }
                 let _lock = crate::engine::state_lock("team_propose")?;
@@ -1105,6 +1123,9 @@ mod tests {
         let same = vec![c("old", recent.clone(), true)];
         let own_files = vec![("lead".to_string(), vec!["src/x.rs".to_string()]), ("old".to_string(), vec!["docs/a.md".to_string()])];
         assert_eq!(proposal_outdated(&prop, &same, &own_files), None, "as proposed, with files held only by its leader and by the member itself");
+        assert!(held_conflicts("lead", prop["members"].as_array().unwrap(), &own_files).is_empty());
+        let stale = vec![("old-sess".into(), vec!["src/x.rs".into()])];
+        assert_eq!(held_conflicts("lead", prop["members"].as_array().unwrap(), &stale), vec!["src/x.rs of w1 is held by old-sess"]);
         assert!(proposal_outdated(&prop, &[], &[]).unwrap().contains("old is gone"));
         assert!(proposal_outdated(&prop, &[c("old", Value::Null, false)], &[]).unwrap().contains("old can no longer be woken"));
         assert!(proposal_outdated(&prop, &[c("old", json!("it waits for another chat"), true)], &[]).unwrap().contains("old is busy now: it waits for another chat"));

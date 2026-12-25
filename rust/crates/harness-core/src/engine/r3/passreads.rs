@@ -332,6 +332,23 @@ pub fn run_taken(can_read: bool) {
     }
 }
 
+/// For a direct @PROBE read (outside passed reads), warn if another worktree's holder has uncommitted changes or unmerged commits on `rel`.
+pub fn direct_read_holder_note(rel: &str) -> String {
+    if SINCE.lock().unwrap().is_some() || g(&MODE) != "git" {
+        return String::new();
+    }
+    let siblings = sibling_checkouts();
+    if siblings.is_empty() {
+        return String::new();
+    }
+    let me = CURRENT_SESSION.lock().unwrap().clone().unwrap_or_default();
+    let reg = load_json(Path::new(&sessions_path()), json!({}));
+    let mut all = vec![Checkout { folder: here(), reg }];
+    all.extend(siblings.into_iter().map(|(folder, state)| Checkout { folder, reg: load_json(Path::new(&join(&[&state, "sessions.json"])), json!({})) }));
+    let note = holder_note(rel, &me, &all);
+    note.lines().filter(|l| l.contains("[HELD, OLDER COPY]")).collect::<Vec<_>>().join("\n")
+}
+
 /// Whether what this run prints reaches the chat whole, so its reads may count as had: a run in the user's desk tab hands on only parts of a long output.
 pub fn shown_whole() -> bool {
     env_or("LLM_HARNESS_COLOR") != "1"
