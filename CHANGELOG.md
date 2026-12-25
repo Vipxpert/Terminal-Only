@@ -4,6 +4,8 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- feat(archive): move legacy Python `harness.py` and `harness_launcher.py` into `archive/` (kept in-repo for reference) and update legacy launcher/install tests to resolve them from `archive/`.
+
 - fix(desk): clarify in `r2/deskopen.rs` that a queued `--trust review` is non-blocking so trusted chats continue to the next slice in the same turn instead of pausing after every commit.
 
 - test(archive-prep): port the remaining 4 Python-only desk monkeypatch suites (`antigravity_desk_launch`, `antigravity_desk_proxy`, `antigravity_trust_and_handoff`, `desk_review_fresh_and_backslash`) to `suite_ports_desk::antigravity_desk_and_review_fresh_suite` in Rust and remove the legacy `import harness` files so zero suites load the repository's `harness.py`.

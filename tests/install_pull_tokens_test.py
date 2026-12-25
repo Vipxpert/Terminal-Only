@@ -40,7 +40,8 @@ def main():
     git(seed, "init", "-q")
     git(seed, "checkout", "-q", "-b", "main")
     for name in ("harness.py", "workflow_commands.txt", "run.cmd", "run.sh"):
-        with open(os.path.join(ROOT, name), "rb") as f:
+        p = os.path.join(ROOT, name) if os.path.isfile(os.path.join(ROOT, name)) else os.path.join(ROOT, "archive", name)
+        with open(p, "rb") as f:
             data = f.read()
         with open(os.path.join(seed, name), "wb") as f:
             f.write(data.replace(b"\r\n", b"\n") if name.endswith(".sh") else data)

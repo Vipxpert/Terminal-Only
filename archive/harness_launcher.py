@@ -1,4 +1,4 @@
-# /llm_harness/harness_launcher.py
+# /llm_harness/archive/harness_launcher.py
 """llm_harness launcher. Setup installs this file as harness.py and the real harness (the repository's harness.py) beside it as harness_core.py. Python compiles the script it is asked to run on every run, about a third of a harness run for a file this size, while it loads an already compiled one in milliseconds; so this launcher keeps the compiled harness in __pycache__, keyed by a hash of the harness's bytes and Python's bytecode version (never the file's time or size, so every edit is seen), and runs it in this file's own globals, so the harness still sees itself as harness.py and every caller (the pasted command, a hook, an importer) works unchanged. Any trouble with the cache falls back to compiling, and a missing harness is said plainly."""
 import os, sys
 

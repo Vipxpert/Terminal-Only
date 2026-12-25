@@ -32,7 +32,8 @@ def main():
     src, home, fake = (os.path.join(base, n) for n in ("src", "home", "fakebin"))
     target = os.path.join(home, ".llm_harness")
     for name in ("harness.py", "harness_launcher.py", "workflow_commands.txt", "run.sh"):
-        put(os.path.join(src, name), get(os.path.join(ROOT, name)).replace(b"\r\n", b"\n"))
+        p = os.path.join(ROOT, name) if os.path.isfile(os.path.join(ROOT, name)) else os.path.join(ROOT, "archive", name)
+        put(os.path.join(src, name), get(p).replace(b"\r\n", b"\n"))
     put(os.path.join(src, "knowledge", "a.txt"), b"knowledge v1\n")
     os.makedirs(fake)
     for name, code in (("curl", 1), ("wget", 1), ("xclip", 0)):
