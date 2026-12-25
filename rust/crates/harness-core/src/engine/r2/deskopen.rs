@@ -97,7 +97,7 @@ pub fn desk_queue_review() -> Option<Value> {
         Some(i) => i,
         None => {
             let i = desk_cmd_item(&session, &ws, &json!(["--trust", "review"]), "--trust review");
-            print(&format!("  [DESK] a '--trust review' of this checkpoint now waits in the tab 'chat {session}'; it shows every commit made until the user answers it, so never send one yourself; the '@DESK --recommend' of this script shows under its keys"));
+            print(&format!("  [DESK] a '--trust review' of this checkpoint now waits in the tab 'chat {session}'; it shows every commit made until the user answers it, so never send one yourself and do NOT stop to wait for the review — keep going with the next slice in this same turn; the '@DESK --recommend' of this script shows under its keys"));
             i
         }
     };
