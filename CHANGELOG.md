@@ -4,6 +4,8 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- fix(pace,desk): label `--trust review` as `REVIEW READY (non-blocking, keep going)` in `r2/deskchannel.rs::desk_state_line()` so `DESK TAB NOW` stops telling trusted chats to pause and ask for a key after each commit, and make continuous unattended pace + trust-checkpoint reversible restructures the default in `[L1-Pace]` (`workflow_commands.txt`).
+
 - feat(archive): move legacy Python `harness.py` and `harness_launcher.py` into `archive/` (kept in-repo for reference) and update legacy launcher/install tests to resolve them from `archive/`.
 
 - fix(desk): clarify in `r2/deskopen.rs` that a queued `--trust review` is non-blocking so trusted chats continue to the next slice in the same turn instead of pausing after every commit.
