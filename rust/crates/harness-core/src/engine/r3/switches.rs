@@ -215,24 +215,192 @@ pub fn steward_cli() {
     println!("PROJECT STEWARDSHIP IS {} for {} on this machine: the backlog and review rule [L1-Steward] {}. The switch is kept outside the project, so other machines and other projects are not affected, and a script cannot change it.", if on { "ON" } else { "OFF" }, abspath("."), if on { "is printed in every footer" } else { "is not printed" });
 }
 
+pub const PACE_LEVELS: &[&str] = &["autonomous", "milestone", "step"];
+
+pub fn global_pace_path() -> String {
+    join(&[&home_dir(), "pace.json"])
+}
+
+pub fn pace_path() -> String {
+    join(&[&hdir(), "pace.json"])
+}
+
 pub fn step_path() -> String {
     join(&[&hdir(), "step.json"])
 }
 
-/// True when the user switched step mode on for this project on this machine (--step on).
-pub fn step_on() -> bool {
-    // Comment (decision): owner 2026-12-12: going on until only the user's decisions are left is the default and stopping after each request is the alternative, since having to ask "anything left?" after every piece was the friction
-    switch_on(step_path())
+fn read_pace_file(path: &str) -> Option<String> {
+    if path.is_empty() || !isfile(path) {
+        return None;
+    }
+    let v = load_json(Path::new(path), json!({}));
+    let lvl = v.get("level").and_then(|x| x.as_str()).unwrap_or("").trim().to_lowercase();
+    if PACE_LEVELS.contains(&lvl.as_str()) { Some(lvl) } else { None }
 }
 
-/// User-only command: harness.py --workspace <folder> --step [on | off].
+fn save_pace_file(path: &str, level: &str) {
+    if path.is_empty() {
+        return;
+    }
+    makedirs(&dirname(path));
+    let _ = save_json(Path::new(path), &json!({"level": level, "at": now()}));
+}
+
+/// Global default pace across all projects on this machine (`autonomous` by default).
+pub fn global_pace_level() -> String {
+    read_pace_file(&global_pace_path()).unwrap_or_else(|| "autonomous".into())
+}
+
+/// Explicit per-project pace override on this machine, or `Some("step")` when legacy `step.json` is on.
+pub fn project_pace_override() -> Option<String> {
+    if hdir().is_empty() {
+        return None;
+    }
+    if let Some(lvl) = read_pace_file(&pace_path()) {
+        return Some(lvl);
+    }
+    if switch_on(step_path()) {
+        return Some("step".into());
+    }
+    None
+}
+
+/// Effective pace level for this project: project override if set, else global default (`autonomous`).
+pub fn pace_level() -> String {
+    project_pace_override().unwrap_or_else(global_pace_level)
+}
+
+/// True when the effective pace for this project is `step`.
+pub fn step_on() -> bool {
+    // Comment (decision): owner 2026-12-12 & 2026-12-26: continuous autonomous pace is the default; step mode is the stop-after-each-request level
+    pace_level() == "step"
+}
+
+fn pace_desc(level: &str) -> &'static str {
+    match level {
+        "step" => "the AI stops after each request and names the next step",
+        "milestone" => "the AI goes on across slices within the current milestone, then stops once the milestone is verified and committed",
+        _ => "continuous unattended pace — the AI goes on through verifiable slices by itself, logs gaps, and stops only for your decisions",
+    }
+}
+
+/// User-only command: --pace [autonomous | milestone | step | default] [--global].
+pub fn pace_cli() {
+    let args: Vec<String> = crate::engine::r2::pyutil::sys_argv().into_iter().skip(1).collect();
+    let global = args.iter().any(|a| a == "--global");
+    let i = args.iter().position(|a| a == "--pace").unwrap_or(0);
+    let word = if args.len() > i + 1 && !args[i + 1].starts_with("--") {
+        args[i + 1].trim().to_lowercase()
+    } else {
+        String::new()
+    };
+    let valid = ["", "autonomous", "milestone", "step", "default"];
+    if !valid.contains(&word.as_str()) {
+        println!("usage: --workspace <project folder> --pace [autonomous | milestone | step | default] [--global]");
+        return;
+    }
+    if global {
+        if !word.is_empty() {
+            let lvl = if word == "default" { "autonomous" } else { word.as_str() };
+            save_pace_file(&global_pace_path(), lvl);
+        }
+        let g = global_pace_level();
+        println!("GLOBAL DEFAULT PACE IS {} on this machine (every project without its own override): {}.", g.to_uppercase(), pace_desc(&g));
+        return;
+    }
+    if !word.is_empty() {
+        if word == "default" {
+            let _ = std::fs::remove_file(pace_path());
+            let _ = std::fs::remove_file(step_path());
+        } else {
+            save_pace_file(&pace_path(), &word);
+            save_switch(&step_path(), word == "step");
+        }
+    }
+    let eff = pace_level();
+    let src = match project_pace_override() {
+        Some(_) => "project override".to_string(),
+        None => format!("inherits global default ({})", global_pace_level()),
+    };
+    println!(
+        "PACE IS {} for {} on this machine ({}): {}. Use --pace default to inherit the global default, or --pace <level> --global to change the global default.",
+        eff.to_uppercase(),
+        abspath("."),
+        src,
+        pace_desc(&eff)
+    );
+}
+
+/// User-only command: --workspace <folder> --step [on | off] (alias for --pace step / default).
 pub fn step_cli() {
-    let Some(word) = switch_word("--step", &["", "on", "off"], "usage: harness.py --workspace <project folder> --step [on | off]") else { return };
+    let Some(word) = switch_word("--step", &["", "on", "off"], "usage: --workspace <project folder> --step [on | off]") else { return };
     if !word.is_empty() {
         save_switch(&step_path(), word == "on");
+        if word == "on" {
+            save_pace_file(&pace_path(), "step");
+        } else {
+            let _ = std::fs::remove_file(pace_path());
+        }
     }
     let on = step_on();
-    println!("STEP MODE IS {} for {} on this machine: {}. The switch is kept outside the project, so other machines and other projects are not affected, and a script cannot change it.", if on { "ON" } else { "OFF" }, abspath("."), if on { "the AI stops after each request and names the next step" } else { "the AI goes on through the backlog by itself and stops only for your decisions" });
+    println!("STEP MODE IS {} for {} on this machine (effective pace: {}): {}. The switch is kept outside the project, so other machines and other projects are not affected, and a script cannot change it.", if on { "ON" } else { "OFF" }, abspath("."), pace_level(), if on { "the AI stops after each request and names the next step" } else { "the AI goes on through the backlog by itself and stops only for your decisions" });
+}
+
+#[cfg(test)]
+mod pace_tests {
+    use super::*;
+    use crate::engine::{gset, gv};
+
+    #[test]
+    fn pace_global_and_project_override() {
+        let base = std::env::temp_dir().join(format!("pace_test_{}", std::process::id()));
+        let home = base.join("home");
+        let h = base.join("proj_state");
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(&home).unwrap();
+        std::fs::create_dir_all(&h).unwrap();
+
+        let prev_home = std::env::var("LLM_HARNESS_HOME").ok();
+        let prev_hdir = gv(&HARNESS_DIR);
+        unsafe { std::env::set_var("LLM_HARNESS_HOME", &home); }
+        gset(&HARNESS_DIR, &h.to_string_lossy());
+
+        // 1. Default global pace is autonomous
+        assert_eq!(global_pace_level(), "autonomous");
+        assert_eq!(project_pace_override(), None);
+        assert_eq!(pace_level(), "autonomous");
+        assert!(!step_on());
+
+        // 2. Changing global default propagates to project without override
+        save_pace_file(&global_pace_path(), "milestone");
+        assert_eq!(global_pace_level(), "milestone");
+        assert_eq!(pace_level(), "milestone");
+
+        // 3. Per-project override wins over global default without mutating global
+        save_pace_file(&pace_path(), "step");
+        assert_eq!(project_pace_override().as_deref(), Some("step"));
+        assert_eq!(pace_level(), "step");
+        assert!(step_on());
+        assert_eq!(global_pace_level(), "milestone");
+
+        // 4. Clearing project override falls back to global default
+        let _ = std::fs::remove_file(pace_path());
+        assert_eq!(project_pace_override(), None);
+        assert_eq!(pace_level(), "milestone");
+
+        // 5. Legacy step.json (on: true) still maps to step
+        save_switch(&step_path(), true);
+        assert_eq!(project_pace_override().as_deref(), Some("step"));
+        assert_eq!(pace_level(), "step");
+        assert!(step_on());
+
+        gset(&HARNESS_DIR, &prev_hdir);
+        match prev_home {
+            Some(v) => unsafe { std::env::set_var("LLM_HARNESS_HOME", v); },
+            None => unsafe { std::env::remove_var("LLM_HARNESS_HOME"); },
+        }
+        let _ = std::fs::remove_dir_all(&base);
+    }
 }
 
 pub const SOLO_FETCH_EVERY: i64 = 1800;

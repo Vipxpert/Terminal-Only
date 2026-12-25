@@ -652,22 +652,46 @@ impl<'a, R: BufRead, W: Write, F: FnMut(&Path) -> Result<(), String>> Menu<'a, R
         ];
         let mut at = 0;
         while !self.quit {
-            let (mut on, mut surgery) = (Vec::new(), String::new());
+            let (mut on, mut surgery, mut proj_pace, mut glob_pace) = (Vec::new(), String::new(), None, String::new());
             self.with_engine(|| {
                 on = list.iter().map(|s| s.4()).collect();
                 surgery = swarmlife::session_surgery();
+                proj_pace = switches::project_pace_override();
+                glob_pace = switches::global_pace_level();
             });
             if on.is_empty() {
                 self.paged = true;
                 return;
             }
             let mut rows: Vec<Row> = list.iter().zip(&on).map(|(s, on)| Row::new(s.0, if *on { "on" } else { "off" }, format!("{} Enter changes it.", s.2))).collect();
+            let proj_lbl = match &proj_pace {
+                Some(p) => p.clone(),
+                None => format!("default ({glob_pace})"),
+            };
+            rows.push(Row::new("Pace (this project)", &proj_lbl, "Project pace override: default (inherits global), autonomous, milestone, or step. Enter cycles it."));
+            rows.push(Row::new("Pace (global default)", &glob_pace, "Global default pace across all projects on this machine: autonomous (default), milestone, or step. Enter cycles it."));
             rows.push(Row::new("Session surgery", &surgery, "For every project here. shadow only measures; on trims the session of a swarm worker that is woken again. Enter changes it."));
             let Some(i) = self.pick("Advanced switches", "", &rows, at) else { return };
             at = i;
-            match list.get(i) {
-                Some(s) => self.command(s.3, s.1, &[if on[i] { "off" } else { "on" }]),
-                None => self.command(swarmlife::session_surgery_cli, "--session-surgery", &[match surgery.as_str() { "off" => "shadow", "shadow" => "on", _ => "off" }]),
+            if let Some(s) = list.get(i) {
+                self.command(s.3, s.1, &[if on[i] { "off" } else { "on" }]);
+            } else if i == list.len() {
+                let next = match proj_pace.as_deref() {
+                    None => "autonomous",
+                    Some("autonomous") => "milestone",
+                    Some("milestone") => "step",
+                    _ => "default",
+                };
+                self.command(switches::pace_cli, "--pace", &[next]);
+            } else if i == list.len() + 1 {
+                let next = match glob_pace.as_str() {
+                    "autonomous" => "milestone",
+                    "milestone" => "step",
+                    _ => "autonomous",
+                };
+                self.command(switches::pace_cli, "--pace", &[next, "--global"]);
+            } else {
+                self.command(swarmlife::session_surgery_cli, "--session-surgery", &[match surgery.as_str() { "off" => "shadow", "shadow" => "on", _ => "off" }]);
             }
         }
     }

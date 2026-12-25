@@ -10,7 +10,7 @@ use serde_json::{json, Map, Value};
 use std::collections::BTreeSet;
 use std::sync::LazyLock;
 
-pub const LAYER_AUDIENCES: &[&str] = &["chat", "agent", "git", "nogit", "campaign", "steward", "step", "nostep", "worker", "advisor", "leader"];
+pub const LAYER_AUDIENCES: &[&str] = &["chat", "agent", "git", "nogit", "campaign", "steward", "step", "nostep", "pace-autonomous", "pace-milestone", "pace-step", "worker", "advisor", "leader"];
 pub const LAYER_GO: &[&str] = &["next", "back", "first", "discard"];
 pub const LAYER_ASPECTS: &[&str] = &["user-intent", "ui-design", "code-shape", "failure-pattern", "task-stage"];
 // Comment (workaround): Python's $ also matches before one final newline; the regex crate's does not, so \n? comes first

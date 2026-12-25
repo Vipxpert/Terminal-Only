@@ -230,7 +230,9 @@ pub fn print_footer_body(state: Option<&Value>) {
             match c.as_str() {
                 "campaign" => !active_campaigns().is_empty(),
                 "steward" => steward_on(),
-                "step" => step_on(),
+                "step" | "pace-step" => crate::engine::pace_level() == "step",
+                "pace-milestone" => crate::engine::pace_level() == "milestone",
+                "pace-autonomous" => crate::engine::pace_level() == "autonomous",
                 "nostep" => !step_on(),
                 "agent" => agent_audience(),
                 "chat" => !agent_audience() && me.is_some(),

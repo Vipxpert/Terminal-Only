@@ -4435,6 +4435,7 @@ fn run_engine_command(workspace: &Path, words: &[&str]) -> Result<String, String
 const ENGINE_SWITCHES: &[(&str, &str, &[&str])] = &[
     ("compact", "--compact", &["on", "off"]),
     ("auto", "--auto", &["on", "off"]),
+    ("pace", "--pace", &["autonomous", "milestone", "step", "default"]),
     ("step", "--step", &["on", "off"]),
     ("experimental_context", "--experimental-context", &["on", "off"]),
     ("session_surgery", "--session-surgery", &["off", "shadow", "on"]),

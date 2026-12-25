@@ -151,6 +151,7 @@ fn main_run() -> Result<i32, String> {
     if has(&argv, "--merge-memory") { return sys_exit(merge_memory_cli(&after("--merge-memory"))); }
     if has(&argv, "--check") { check_cli()?; return Ok(0); }
     if has(&argv, "--steward") { steward_cli(); return Ok(0); }
+    if has(&argv, "--pace") { pace_cli(); return Ok(0); }
     if has(&argv, "--step") { step_cli(); return Ok(0); }
     if has(&argv, "--work-mode") { solo_cli(); return Ok(0); }
     if has(&argv, "--session-role") { session_role_cli()?; return Ok(0); }

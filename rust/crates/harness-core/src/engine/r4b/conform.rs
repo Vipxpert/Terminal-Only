@@ -275,7 +275,7 @@ pub fn print_cli_help(shell: &str, unknown: &[String]) {
     ] {
         println!("  {call} {line}");
     }
-    println!("  also, each with --workspace: --grant, --revoke, --release, --unbrake, --merge, --link, --check, --peer, --inspect, --steward, --step, --session-role <session> <role>, --contract-close <id>, --auto, --compact, --confirm-verdict <path> [<session>]");
+    println!("  also, each with --workspace: --grant, --revoke, --release, --unbrake, --merge, --link, --check, --peer, --inspect, --steward, --pace, --step, --session-role <session> <role>, --contract-close <id>, --auto, --compact, --confirm-verdict <path> [<session>]");
 }
 
 /// True when started from Git Bash (MSYS) or another POSIX shell.
