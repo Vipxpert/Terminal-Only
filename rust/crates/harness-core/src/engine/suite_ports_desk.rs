@@ -1733,3 +1733,39 @@ fn desk_tui_suite() {
     let _ = std::fs::remove_dir_all(&ws);
     let _ = std::fs::remove_dir_all(&home);
 }
+
+#[test]
+fn antigravity_desk_and_review_fresh_suite() {
+    let _g = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+    let home = fresh_home("ag-desk");
+    let ws = fresh_dir("ag-desk-ws");
+    let prev_cwd = std::env::current_dir().unwrap();
+    crate::engine::r4::workspace::enter_workspace(Some(&ws.to_string_lossy()));
+    let ws_s = ws.to_string_lossy().into_owned();
+    let _ag = EnvGuard::set("LLM_HARNESS_AGENT", "antigravity");
+    let _hs = EnvGuard::set("LLM_HARNESS_HOST_SESSION", "ag-test-rs");
+    let _nr = EnvGuard::set("LLM_HARNESS_NO_REAL_TABS", "1");
+
+    // 1. desk_tab_alive trusts a fresh heartbeat in Antigravity even when pid is not visible in sandbox
+    let alive_rec = json!({"pid": 999_999_999, "beat": now() - 2.0});
+    assert!(desk_tab_alive(&alive_rec), "fresh heartbeat in Antigravity should be alive");
+    let stale_rec = json!({"pid": 999_999_999, "beat": now() - 600.0});
+    assert!(!desk_tab_alive(&stale_rec), "stale heartbeat with dead pid should not be alive");
+
+    // 2. git_head_stamp advances when a new commit lands so waiting --trust review refreshes
+    let git = |args: &[&str]| assert!(std::process::Command::new("git").args(["-C", &ws_s, "-c", "user.name=t", "-c", "user.email=t@example.invalid"]).args(args).output().unwrap().status.success(), "git {args:?}");
+    git(&["init", "-q", "-b", "main"]);
+    std::fs::write(ws.join("a.txt"), "1\n").unwrap();
+    git(&["add", "-A"]);
+    git(&["commit", "-qm", "c1"]);
+    let s1 = crate::engine::r2::deskreview::git_head_stamp(&ws_s);
+    assert!(!s1.is_empty() && s1.contains(':'), "expected valid git_head_stamp: {s1}");
+    std::fs::write(ws.join("a.txt"), "2\n").unwrap();
+    git(&["commit", "-qam", "c2"]);
+    let s2 = crate::engine::r2::deskreview::git_head_stamp(&ws_s);
+    assert_ne!(s1, s2, "git_head_stamp must advance on new commit");
+
+    let _ = std::env::set_current_dir(&prev_cwd);
+    let _ = std::fs::remove_dir_all(&ws);
+    let _ = std::fs::remove_dir_all(&home);
+}
