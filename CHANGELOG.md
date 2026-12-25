@@ -4,6 +4,8 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- fix(guard): extend `parked_file_owners()` (`r1/footer_more.rs`) with `local_unmerged_branch_files()` so edits touching files modified on local unmerged feature/swarm branches are refused even after the other session wrapped up and released its `@SCOPE` (overridable via `--allow-parked <branch>`)
+
 - feat(probe,perf): emit a non-blocking yellow `[TIP]` in `@PROBE` (`r1/probe.rs`) when probing a non-tree file outside the current session's claimed `@SCOPE` (allowing read-only referencing while flagging scope boundaries); fast-return `_foot_parked()` (`r1/footer_more.rs`) when no parked branches exist to skip unnecessary per-turn `parked_file_owners()` git scans
 
 - perf(sandbox): set `CARGO_TARGET_DIR=/tmp/cargo-target` in `SANDBOX_CACHE_ENV` (`r3/sandbox.rs`) so Cargo inside Docker sandboxes builds on the container's native Linux filesystem instead of across the slow Windows bind mount (`/work/rust/target`), preventing 300s `cargo test` timeouts and keeping host `rust/target` clean

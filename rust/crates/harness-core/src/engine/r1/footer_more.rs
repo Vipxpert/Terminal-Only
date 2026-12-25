@@ -155,10 +155,72 @@ pub fn parked_branch_files() -> Vec<(String, u64, Vec<String>)> {
     out
 }
 
-/// Map normalized file path -> `(parked_branch, commit_count)` for O(1) edit-guard lookups.
+/// Return `(branch, commit_count, changed_files)` for each local unmerged branch (excluding `HEAD`,
+/// `main`, `master`, `trust/*` checkpoints, and branches in `allowed`) that has commits not in `HEAD`.
+/// Catches wrapped-up branches whose `@SCOPE` was already released before merging.
+pub(crate) fn local_unmerged_branch_files_in(repo: &str, allowed: &HashSet<String>) -> Vec<(String, u64, Vec<String>)> {
+    let git = |args: &[&str]| -> String {
+        std::process::Command::new("git")
+            .args(["-C", repo])
+            .args(args)
+            .output()
+            .ok()
+            .filter(|o| o.status.success())
+            .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
+            .unwrap_or_default()
+    };
+    let head = git(&["rev-parse", "--abbrev-ref", "HEAD"]).trim().to_string();
+    let listing = git(&["for-each-ref", "--sort=-committerdate", "--format=%(refname:short)", "refs/heads"]);
+    let mut out = Vec::new();
+    for line in py_splitlines(&listing).iter().take(20) {
+        let b = line.trim();
+        if b.is_empty()
+            || b == head
+            || b == "main"
+            || b == "master"
+            || b.starts_with("trust/")
+            || allowed.contains(b)
+        {
+            continue;
+        }
+        let cnt = git(&["rev-list", "--count", &format!("HEAD..{b}")]).trim().parse::<u64>().unwrap_or(0);
+        if cnt == 0 {
+            continue;
+        }
+        let diff_out = git(&["diff", "--name-only", &format!("HEAD...{b}")]);
+        let files: Vec<String> = py_splitlines(&diff_out)
+            .into_iter()
+            .map(|f| f.trim().trim_start_matches('/').replace('\\', "/"))
+            .filter(|f| {
+                !f.is_empty()
+                    && !f.starts_with(".llm_harness/")
+                    && !f.starts_with(".terminal-only/")
+            })
+            .collect();
+        if !files.is_empty() {
+            out.push((b.to_string(), cnt, files));
+        }
+    }
+    out
+}
+
+pub fn local_unmerged_branch_files() -> Vec<(String, u64, Vec<String>)> {
+    if gv(&MODE) != "git" || footer_lean() {
+        return Vec::new();
+    }
+    local_unmerged_branch_files_in(".", &parked_allowed())
+}
+
+/// Map normalized file path -> `(unmerged_branch, commit_count)` for O(1) edit-guard lookups,
+/// covering both remote parked branches and local unmerged branches (whose `@SCOPE` was released on wrap-up).
 pub fn parked_file_owners() -> std::collections::BTreeMap<String, (String, u64)> {
     let mut map = std::collections::BTreeMap::new();
     for (branch, cnt, files) in parked_branch_files() {
+        for f in files {
+            map.entry(f).or_insert_with(|| (branch.clone(), cnt));
+        }
+    }
+    for (branch, cnt, files) in local_unmerged_branch_files() {
         for f in files {
             map.entry(f).or_insert_with(|| (branch.clone(), cnt));
         }
@@ -731,6 +793,51 @@ mod tests {
         gset(&GIT_DIR, &old_gdir);
         gset(&HARNESS_DIR, &old_hdir);
         gset(&SHARED_DIR, &old_sdir);
+        let _ = std::fs::remove_dir_all(&base);
+    }
+}
+
+#[cfg(test)]
+mod local_branch_guard_tests {
+    use super::*;
+
+    #[test]
+    fn local_unmerged_branch_files_catches_wrapped_up_branch_and_respects_allowlist() {
+        let base = std::env::temp_dir().join(format!("local-branch-guard-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(&base).unwrap();
+        let root = base.to_string_lossy().to_string();
+        let git = |args: &[&str]| {
+            std::process::Command::new("git")
+                .args(["-C", &root])
+                .args(args)
+                .output()
+                .unwrap()
+        };
+        assert!(git(&["init", "-b", "main"]).status.success());
+        assert!(git(&["config", "user.email", "t@example.com"]).status.success());
+        assert!(git(&["config", "user.name", "Test"]).status.success());
+        std::fs::write(base.join("app.rs"), "fn main() {}\n").unwrap();
+        assert!(git(&["add", "app.rs"]).status.success());
+        assert!(git(&["commit", "-m", "init"]).status.success());
+
+        // Create a feature/swarm branch that edits app.rs and commits (simulating wrap-up releasing @SCOPE).
+        assert!(git(&["checkout", "-b", "swarm/lead/worker1"]).status.success());
+        std::fs::write(base.join("app.rs"), "fn main() { println!(\"hi\"); }\n").unwrap();
+        assert!(git(&["add", "app.rs"]).status.success());
+        assert!(git(&["commit", "-m", "worker edit"]).status.success());
+        assert!(git(&["checkout", "main"]).status.success());
+
+        let found = local_unmerged_branch_files_in(&root, &HashSet::new());
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].0, "swarm/lead/worker1");
+        assert_eq!(found[0].1, 1);
+        assert_eq!(found[0].2, vec!["app.rs".to_string()]);
+
+        let mut allow = HashSet::new();
+        allow.insert("swarm/lead/worker1".to_string());
+        assert!(local_unmerged_branch_files_in(&root, &allow).is_empty(), "allowlisted branch must be skipped");
+
         let _ = std::fs::remove_dir_all(&base);
     }
 }
