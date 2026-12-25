@@ -57,6 +57,7 @@ Layer `shape`, stays visible under the others:
 3. The first layer is paid for on every turn: at most 160 characters, saying what it is for or when it matters, never the steps. Leave it empty when a signal opens the rule.
 4. An exit waits for a fact the code sees (a signal) wherever one exists, and for words only where judgment is needed. Words describe something observable: "the test passes twice in a row", not "it looks fine".
 5. No secrets, and no address, path or count that will soon be wrong.
+6. Hide a guide from modes or roles that cannot use it (via `for` / `requires`, e.g. hide a manual-chat guide on auto-shell) instead of showing it and adding a "never in <mode>" forbid clause: feeding the AI text it cannot use only to forbid it wastes tokens.
 ```
 
 Its exits: 1) it is a todo or another note -> `note`; 2) it is a rule or a skill -> `rule`; 3) it is written and accepted -> back to waiting.
