@@ -1,4 +1,4 @@
-// /port-r2/rust/crates/harness-core/src/engine/r2/desk.rs
+// /llm_harness/rust/crates/harness-core/src/engine/r2/desk.rs
 // harness.py 9772-9903: desk tab colours, network-drive detection, the desk folder and its file names, when the desk is used, and its queue.
 
 use super::pyutil::*;
@@ -148,7 +148,7 @@ pub fn desk_available() -> bool {
 /// True for an untrusted auto-shell script the harness would refuse for the user to paste: it changes files or git (@GIT_STATUS is only a read).
 pub fn desk_wanted(p: &Value) -> bool {
     let seen = strs(vget(p, "seen"));
-    let edits = ["@FILE", "@NEW_FILE", "@DELETE_FILE", "@RENAME", "@TEXT_REPLACE"].iter().any(|e| seen.iter().any(|s| s == e));
+    let edits = ["@FILE", "@NEW_FILE", "@COPY_FROM", "@DELETE_FILE", "@RENAME", "@TEXT_REPLACE"].iter().any(|e| seen.iter().any(|s| s == e));
     edits || truthy(vget(p, "git")) || truthy(vget(p, "git_init"))
 }
 

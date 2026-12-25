@@ -163,6 +163,265 @@ pub fn expand_rename_ops(p: &mut Value) {
     p["ops"] = json!(out);
 }
 
+const COPY_SKIP_DIRS: &[&str] = &[
+    ".git",
+    "target",
+    "node_modules",
+    "__pycache__",
+    ".llm_harness",
+    ".terminal-only",
+    ".venv",
+    "venv",
+    "dist",
+    ".next",
+];
+
+/// Resolve a cross-project name in `@COPY_FROM <project>:/<path>` (or `<project>::/<path>`):
+/// checks attached folders, registered peers (`peers.json`), and registered projects (`projects.json`) by folder name.
+fn resolve_copy_source_root(project: &str) -> Option<String> {
+    let want = project.trim();
+    if want.is_empty() {
+        return None;
+    }
+    let att = load_json(Path::new(&join(&[&home_dir(), "attached.json"])), json!({}));
+    if let Some(m) = att.as_object() {
+        for (_ws, folders) in m {
+            if let Some(rec) = folders.get(want) {
+                let p = vtext(vget(rec, "path"));
+                if !p.is_empty() && isdir(&p) {
+                    return Some(p);
+                }
+            }
+        }
+    }
+    let peers = load_json(Path::new(&join(&[&home_dir(), "peers.json"])), json!({}));
+    if let Some(rec) = peers.get(want) {
+        let p = rec.as_str().map(String::from).unwrap_or_else(|| vtext(vget(rec, "path")));
+        if !p.is_empty() && isdir(&p) {
+            return Some(p);
+        }
+    }
+    let projs = load_json(Path::new(&join(&[&home_dir(), "projects.json"])), json!({}));
+    let list: Vec<String> = match &projs {
+        Value::Object(o) => o.keys().cloned().collect(),
+        Value::Array(a) => a.iter().filter_map(|v| v.as_str().map(String::from)).collect(),
+        _ => Vec::new(),
+    };
+    for p in list {
+        if !isdir(&p) {
+            continue;
+        }
+        let base = Path::new(&p).file_name().and_then(|s| s.to_str()).unwrap_or("");
+        if base.eq_ignore_ascii_case(want) {
+            return Some(p);
+        }
+    }
+    None
+}
+
+fn split_copy_source(src: &str) -> (Option<String>, String) {
+    let s = src.trim();
+    if let Some((proj, rest)) = s.split_once("::") {
+        if !proj.is_empty() && !proj.contains('/') && !proj.contains('\\') {
+            return (Some(proj.trim().to_string()), norm(rest));
+        }
+    }
+    if let Some((proj, rest)) = s.split_once(':') {
+        // Avoid treating Windows drive letters like C:\... as a project prefix.
+        if proj.len() > 1 && !proj.contains('/') && !proj.contains('\\') {
+            return (Some(proj.trim().to_string()), norm(rest));
+        }
+    }
+    (None, norm(s))
+}
+
+fn slice_copy_text(text: &str, first: &str, stop: &str) -> Result<String, String> {
+    if first.is_empty() {
+        return Ok(text.to_string());
+    }
+    let lines: Vec<&str> = text.split('\n').collect();
+    let hits: Vec<usize> = lines.iter().enumerate().filter(|(_, l)| l.trim_start().starts_with(first)).map(|(i, _)| i).collect();
+    if hits.len() != 1 {
+        return Err(format!("copy start '{}' matched {} lines, expected 1", first, hits.len()));
+    }
+    let start = hits[0];
+    let end = if stop.is_empty() {
+        lines.len()
+    } else {
+        match lines[start + 1..].iter().position(|l| l.trim_start().starts_with(stop)) {
+            Some(off) => start + 1 + off,
+            None => return Err(format!("copy stop '{}' not found after '{}'", stop, first)),
+        }
+    };
+    Ok(lines[start..end].join("\n"))
+}
+
+/// @COPY_FROM <src> -> /<dst> [| replace] [| <first> | <stop>]: expands cross-workspace or same-workspace
+/// file/folder copies into per-file new_file ops so every destination file gets @SCOPE and @UNDO coverage.
+pub fn expand_copy_from_ops(p: &mut Value) {
+    let mut out = vec![];
+    for op in ops_of(p) {
+        if op["type"] != "copy_from" || truthy(vget(&op, "malformed")) || truthy(vget(&op, "blocked")) {
+            out.push(op);
+            continue;
+        }
+        let raw_src = vtext(vget(&op, "src"));
+        let dst = norm(&vtext(vget(&op, "file")));
+        let replace = vget(&op, "replace").as_bool().unwrap_or(false);
+        let first = vtext(vget(&op, "copy_first"));
+        let stop = vtext(vget(&op, "copy_stop"));
+        if safe_rel(if dst.is_empty() { "." } else { &dst }, false).is_none() || dst.is_empty() {
+            out.push(blocked(&op, "copy destination must be a path inside this workspace, away from git and harness internals".into()));
+            continue;
+        }
+        let (proj_opt, rel_src) = split_copy_source(&raw_src);
+        if rel_src.is_empty() || rel_src.split('/').any(|seg| seg == "..") {
+            out.push(blocked(&op, format!("invalid copy source '{}'", raw_src)));
+            continue;
+        }
+        let src_root = match &proj_opt {
+            Some(proj) => match resolve_copy_source_root(proj) {
+                Some(r) => r,
+                None => {
+                    out.push(blocked(&op, format!("unknown source project '{}' (not in @ATTACH, @PEER, or registered projects)", proj)));
+                    continue;
+                }
+            },
+            None => abspath("."),
+        };
+        let src_abs = join(&[&src_root, &rel_src]);
+        if isfile(&src_abs) {
+            let Ok(bytes) = std::fs::read(&src_abs) else {
+                out.push(blocked(&op, format!("could not read copy source '{}'", raw_src)));
+                continue;
+            };
+            let (decoded, _) = crate::engine::r1::decode_bytes(&bytes);
+            let body = match slice_copy_text(&decoded, &first, &stop) {
+                Ok(b) => b,
+                Err(e) => {
+                    out.push(blocked(&op, e));
+                    continue;
+                }
+            };
+            out.push(json!({
+                "type": "new_file",
+                "file": dst,
+                "scope": "TOP",
+                "label": format!("Copy from {}{}", raw_src, if replace { " (replace)" } else { "" }),
+                "replace": body,
+                "overwrite": replace,
+                "from_copy": true
+            }));
+            continue;
+        }
+        if !isdir(&src_abs) {
+            out.push(blocked(&op, format!("copy source '{}' does not exist", raw_src)));
+            continue;
+        }
+        if !first.is_empty() {
+            out.push(blocked(&op, "line slicing (| <first> | <stop>) only applies to single-file @COPY_FROM, not folders".into()));
+            continue;
+        }
+        let mut files: Vec<(String, String)> = Vec::new();
+        let mut total_bytes: u64 = 0;
+        let mut sym_err = String::new();
+        let mut stack = vec![(src_abs.clone(), String::new())];
+        while let Some((cur_abs, cur_rel)) = stack.pop() {
+            let Ok(rd) = std::fs::read_dir(&cur_abs) else { continue };
+            let mut entries: Vec<_> = rd.flatten().collect();
+            entries.sort_by_key(|e| e.file_name());
+            for e in entries {
+                let name = e.file_name().to_string_lossy().into_owned();
+                let full = join(&[&cur_abs, &name]);
+                if std::fs::symlink_metadata(&full).map(|m| m.file_type().is_symlink()).unwrap_or(false) {
+                    sym_err = format!("source folder holds a symbolic link ({}); copy those by hand", full.replace('\\', "/"));
+                    break;
+                }
+                let next_rel = if cur_rel.is_empty() { name.clone() } else { format!("{cur_rel}/{name}") };
+                if isdir(&full) {
+                    if !COPY_SKIP_DIRS.contains(&name.as_str()) {
+                        stack.push((full, next_rel));
+                    }
+                } else {
+                    total_bytes += fsize(&full);
+                    files.push((full, next_rel));
+                }
+            }
+            if !sym_err.is_empty() {
+                break;
+            }
+        }
+        if !sym_err.is_empty() {
+            out.push(blocked(&op, format!("folder copy refused: {sym_err}")));
+            continue;
+        }
+        if files.is_empty() {
+            out.push(blocked(&op, format!("copy source '{}' holds no files", raw_src)));
+            continue;
+        }
+        if total_bytes > 50 * 1024 * 1024 {
+            out.push(blocked(&op, format!("copy source '{}' exceeds 50 MB undo-journal cap", raw_src)));
+            continue;
+        }
+        files.sort_by(|a, b| a.1.cmp(&b.1));
+        for (full, sub_rel) in files {
+            let dst_file = format!("{dst}/{sub_rel}");
+            let Ok(bytes) = std::fs::read(&full) else {
+                out.push(blocked(&op, format!("could not read '{}'", full)));
+                continue;
+            };
+            let (decoded, _) = crate::engine::r1::decode_bytes(&bytes);
+            out.push(json!({
+                "type": "new_file",
+                "file": dst_file,
+                "scope": "TOP",
+                "label": format!("Copy from {}/{}{}", raw_src, sub_rel, if replace { " (replace)" } else { "" }),
+                "replace": decoded,
+                "overwrite": replace,
+                "from_copy": true
+            }));
+        }
+    }
+    p["ops"] = json!(out);
+}
+
+#[cfg(test)]
+mod copy_from_tests {
+    use super::*;
+
+    #[test]
+    fn copy_from_file_dir_slice_and_replace() {
+        let base = std::env::temp_dir().join(format!("copy-from-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let ws = base.join("ws");
+        std::fs::create_dir_all(ws.join("src_dir/sub")).unwrap();
+        std::fs::create_dir_all(ws.join("src_dir/target")).unwrap();
+        std::fs::write(ws.join("src_dir/a.txt"), "line1\nSTART\nmid\nSTOP\nend\n").unwrap();
+        std::fs::write(ws.join("src_dir/sub/b.txt"), "hello b\n").unwrap();
+        std::fs::write(ws.join("src_dir/target/skip.bin"), "ignored").unwrap();
+        let prev = std::env::current_dir().unwrap();
+        std::env::set_current_dir(&ws).unwrap();
+
+        let mut p = json!({"ops": [{"type": "copy_from", "src": "/src_dir", "file": "/dst_dir", "replace": true}]});
+        expand_copy_from_ops(&mut p);
+        let ops = ops_of(&p);
+        assert_eq!(ops.len(), 2, "copies a.txt and sub/b.txt while skipping target/");
+        assert_eq!(ops[0]["file"], json!("dst_dir/a.txt"));
+        assert_eq!(ops[0]["overwrite"], json!(true));
+        assert_eq!(ops[1]["file"], json!("dst_dir/sub/b.txt"));
+
+        let mut p2 = json!({"ops": [{"type": "copy_from", "src": "/src_dir/a.txt", "file": "/sliced.txt", "replace": false, "copy_first": "START", "copy_stop": "STOP"}]});
+        expand_copy_from_ops(&mut p2);
+        let ops2 = ops_of(&p2);
+        assert_eq!(ops2.len(), 1);
+        assert_eq!(ops2[0]["replace"], json!("START\nmid"));
+        assert_eq!(ops2[0]["overwrite"], json!(false));
+
+        std::env::set_current_dir(prev).unwrap();
+        let _ = std::fs::remove_dir_all(&base);
+    }
+}
+
 /// @DELETE_FILE on a folder or glob becomes one delete per file.
 pub fn expand_delete_ops(p: &mut Value) {
     let mut out = vec![];

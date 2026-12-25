@@ -360,15 +360,25 @@ pub fn execute_ops(ops: &mut [Value]) -> (Vec<Value>, Map<String, Value>) {
                 }
             }
             "new_file" => {
+                let overwrite = op.get("overwrite").map_or(false, truthy);
                 if text.is_some() && op.get("init").map_or(false, truthy) {
                     set(op, "ALREADY APPLIED", Some("ledger exists: update it with @FILE hunks scoped by its # Stage anchors".into()));
-                } else if text.is_some() {
-                    set(op, "MISMATCH", Some("file exists: use @FILE hunks".into()));
+                } else if text.is_some() && !overwrite {
+                    set(op, "MISMATCH", Some("file exists: use @FILE hunks (or '@COPY_FROM ... | replace')".into()));
                 } else {
                     let body = sv(op, "replace").to_string();
+                    let note = if text.is_some() && overwrite {
+                        Some("replaced verbatim".into())
+                    } else if op.get("from_copy").map_or(false, truthy) {
+                        Some("copied verbatim".into())
+                    } else {
+                        resent_hint(&rel, &body)
+                    };
                     v.cur.insert(rel.clone(), Some(sanitize_tree(&rel, &body)));
-                    v.meta.insert(rel.clone(), Some(default_meta(&rel)));
-                    set(op, "OK", resent_hint(&rel, &body));
+                    if v.meta.get(&rel).and_then(|m| m.as_ref()).is_none() {
+                        v.meta.insert(rel.clone(), Some(default_meta(&rel)));
+                    }
+                    set(op, "OK", note);
                     touch(&mut dirty, &rel);
                 }
             }

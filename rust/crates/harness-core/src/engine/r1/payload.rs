@@ -11,7 +11,7 @@ use serde_json::{json, Map, Value};
 use std::sync::LazyLock;
 
 pub const DIRECTIVES: &str = concat!(
-    "@SCRIPT @WORKSPACE @GOAL @FILE @HUNK @NEW_FILE @DELETE_FILE @RENAME @RUN @RUN_ALWAYS @RUN_BLOCK ",
+    "@SCRIPT @WORKSPACE @GOAL @FILE @HUNK @NEW_FILE @COPY_FROM @DELETE_FILE @RENAME @RUN @RUN_ALWAYS @RUN_BLOCK ",
     "@PROBE @XREF @FIND @GREP @LIST_DIR @LIST_RECURSIVE @INIT_DEBUG @TREE @UNDO @GIT_INIT @GIT_STATUS @GIT_COMPARE @GIT_CONFLICTS @GIT_COMMIT @GIT_FOLD @GIT_BRANCH @GIT_WORKTREE @GIT_TAG @GIT_PUSH @GIT_PULL @GIT_MERGE @GIT_PICK @GIT_ACCOUNT @GIT_REMOTE @STEWARD @TAKEOVER @RELEASE @CHAT_LINK @WORK_MODE @KB @PLAYBOOK @SESSIONS @HISTORY @L1_REFRESH @HANDSHAKE @CONTEXT @MORE @UNSEND @MSG_REDIRECT @SIDE ",
     "@NOTE_ADD @NOTE_EDIT @NOTE_REMOVE @NOTE_PIN @NOTE_BRIEF @NOTE_LIST @RULE_EXPAND @RULE_DISCARD @RULE_GO @DESK @RULES @HELP @SESSION @SCOPE @SCOPE_END @SESSION_END ",
     "@PEER @ATTACH @INSPECT @AGENT_ALLOW @MESSAGE @MSG_ACK @WAIT_MSG @PING @SCOPE_REQUEST @DELEGATE @SPLIT @TEAM @GROUP @BORROW @RECLAIM @UNCLAIM @ROLE @DUTY @CONTRACT @CONTRACT_CLOSE @CONTRACTS @ASK_USER @MILESTONE @RETURN @BRAKE @BRAKE_ACK @REPEATABLE @TEXT_REPLACE @VERDICT @VERDICTS @CAMPAIGN @CAMPAIGN_END @PART @REDO @PREFETCH @CONFIRM"
@@ -368,6 +368,43 @@ pub fn parse_payload(txt: &str) -> Map<String, Value> {
                 }
             }
             "FILE" => cur_file = Some(arg.clone()),
+            "COPY_FROM" => {
+                // Comment (decision): owner 2026-12-25: verbatim cross-workspace or same-workspace file/folder copy with optional '| replace' snap-and-replace so migrating modules/crates costs zero re-emitted tokens
+                let mut parts: Vec<&str> = arg.split('|').map(str::trim).collect();
+                let main_part = parts.first().copied().unwrap_or("");
+                let mut replace = false;
+                let mut slice_parts: Vec<&str> = Vec::new();
+                for tail in parts.drain(1..) {
+                    if tail.eq_ignore_ascii_case("replace") || tail.eq_ignore_ascii_case("--replace") {
+                        replace = true;
+                    } else if !tail.is_empty() {
+                        slice_parts.push(tail);
+                    }
+                }
+                if let Some((src, dst)) = main_part.split_once("->") {
+                    let (src, dst) = (src.trim(), dst.trim());
+                    if src.is_empty() || dst.is_empty() {
+                        bad(&mut p, "copy_from", Some(dst), "Copy from", "expected '@COPY_FROM <source> -> /<dst> [| replace] [| <first> | <stop>]'", i);
+                    } else {
+                        let first = slice_parts.first().copied().unwrap_or("");
+                        let stop = slice_parts.get(1).copied().unwrap_or("");
+                        let opt = |s: &str| if s.is_empty() { Value::Null } else { json!(s) };
+                        let label = format!("Copy {} -> {}{}", src, dst, if replace { " (replace)" } else { "" });
+                        push(&mut p, "ops", json!({
+                            "type": "copy_from",
+                            "src": src,
+                            "file": dst,
+                            "replace": replace,
+                            "copy_first": opt(first),
+                            "copy_stop": opt(stop),
+                            "scope": "TOP",
+                            "label": label
+                        }));
+                    }
+                } else {
+                    bad(&mut p, "copy_from", None, "Copy from", "expected '->' between source and destination: '@COPY_FROM <source> -> /<dst> [| replace]'", i);
+                }
+            }
             "NEW_FILE" if NEW_FROM.is_match(&arg) => {
                 // Comment (decision): a copy is one line with no body, so a variant of a page costs one line plus hunks instead of the whole page sent again; '| <first> | <stop>' copies one stretch of lines, so a long section moves to another file without being retyped
                 let c = NEW_FROM.captures(&arg).unwrap();

@@ -4,6 +4,7 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- feat(copy): add `@COPY_FROM <project>:/<src> -> /<dst> [| replace] [| <first> | <stop>]` for zero-token verbatim file and recursive folder transfer across registered/`@ATTACH`/`@PEER` projects (or within the same workspace), with `| replace` snap-and-replace, build-dir skipping, `@SCOPE` enforcement, and `@UNDO` journaling
 - fix(trust,desk): switch back to `base` and delete empty, clean checkpoint branches on `--trust off`, and print a `[DESK HINT]` in `desk_waits_unseen` listing any already-open live desk tabs in the workspace when a chat queues under a different `@SESSION` name
 - feat(scope): add anchor-relative line offsets (`Anchor +N`, `Anchor -N`, `Anchor +N..+M`, `Anchor +N..<+M`) and cross-layer anchor-to-anchor ranges (`AnchorA .. AnchorB` inclusive, `AnchorA ..< AnchorB` exclusive, with optional endpoint offsets) in `r1/scope.rs::resolve_code_scope()`, automatically shared by `@SCOPE`, `@HUNK`, and `@PROBE | Scope`; update `README.md` with recent `main` features and the 7-crate workspace layout.
 
