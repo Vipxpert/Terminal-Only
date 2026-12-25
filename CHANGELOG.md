@@ -4,6 +4,8 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- fix(engine): resolve all 7 `unused Result` warnings in `harness-core` (`r3/mergeclip.rs`, `r4/layer_print.rs`, `r4/notes_store.rs`, `r4/knowledge.rs`, `r4/kb_ops.rs`, `r4/library.rs`), surfacing `write_workspace_notes` errors in `mergeclip.rs` and acknowledging best-effort tracking results.
+
 - feat(install): emit `NOTE: installing from unmerged branch <branch> (<N> commit(s) not on <base>).` from `r4b/install.rs::install_record()` (`--install-step record`) when installing from a non-`main`/`master` branch with unmerged commits.
 
 - feat(launcher): route `run.sh` and `run.cmd` install/update steps (`--launch`, `--update-guard`, `--install-step refusal|changes|merge-tokens|ensure-git|setup-extras`) through `llm_harness_engine` when present, allowing engine-only installs without `harness.py` or Python while keeping Python fallback when no engine binary is built yet; verified with new engine-only checks in `tests/install_launch_test.py`.
