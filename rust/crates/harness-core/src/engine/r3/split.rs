@@ -293,6 +293,9 @@ pub fn create_session(reg: &mut Value, me: &str, kind: &str, arg: &str) {
     println!("  [SESSION CREATED] {name} (UNCLAIMED): {aim}{with}. The user pastes this output into two chats, and each does only its own part:");
     let state = load_json(Path::new(&g(&STATE_PATH)), json!({}));
     println!("{}", first_script_card(&name, &aim, "@SPLIT", &machine_shell(vget(&state, "shell").as_str()), &abspath(".")));
+    if let Some(vtip) = verdict_handover_tip(me, &name, &load_json(Path::new(&join(&[&g(&HARNESS_DIR), "verdicts.json"])), json!({}))) {
+        println!("{vtip}");
+    }
     // Comment (decision): a split only warns, since this chat goes on and can still send what is missing; a split with no files is a fresh task whose brief may be just the aim
     let gaps = if paths.is_empty() { vec![] } else { brief_gaps(&brief) };
     if !gaps.is_empty() {
@@ -337,9 +340,32 @@ pub fn handshake_card(reg: &Value, name: &str, shell: &str, workspace: &str) -> 
     format!("\n=== HANDSHAKE AGAIN: {name} (UNCLAIMED): {aim} ===\n  The user pastes this output into the new chat that takes {name}:\n{}\n{reads}", first_script_card(name, &aim, "@HANDSHAKE", shell, workspace))
 }
 
+/// Return a handover tip on `@SPLIT` when the parent session has no `@VERDICT` recorded yet,
+/// so split children inherit verified module conclusions instead of re-reading from scratch.
+pub(crate) fn verdict_handover_tip(parent: &str, child: &str, verdicts: &Value) -> Option<String> {
+    let has_verdict = verdicts
+        .as_object()
+        .map_or(false, |m| m.values().any(|rec| vtext(vget(rec, "session")) == parent));
+    if has_verdict || parent.is_empty() {
+        return None;
+    }
+    Some(format!(
+        "  -> [VERDICT TIP] session '{parent}' has no @VERDICT stamped yet: stamp verified modules with '@VERDICT /<path> | <verdict> | <note>' so '{child}' inherits your conclusions instead of re-reading."
+    ))
+}
+
 #[cfg(test)]
 mod handshake_tests {
     use super::*;
+
+    #[test]
+    fn verdict_handover_tip_prompts_only_when_parent_has_no_verdicts() {
+        let empty = json!({});
+        let tip = verdict_handover_tip("mcp-gateway", "layered-content-finish", &empty).expect("should tip when empty");
+        assert!(tip.contains("@VERDICT") && tip.contains("layered-content-finish"), "{tip}");
+        let stamped = json!({"/a.go": {"session": "mcp-gateway", "verdict": "verified"}});
+        assert!(verdict_handover_tip("mcp-gateway", "layered-content-finish", &stamped).is_none());
+    }
 
     #[test]
     fn an_unclaimed_sessions_first_script_prints_again_and_a_claimed_one_names_its_holder() {

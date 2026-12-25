@@ -632,6 +632,39 @@ mod copy_from_tests {
 
         let _ = std::fs::remove_dir_all(&base);
     }
+
+    #[test]
+    fn cross_path_run_tip_flags_parent_escape_reads_only() {
+        let tip = cross_path_run_tip("Get-Content ..\\..\\llm_harness\\README.md").expect("should flag parent escape read");
+        assert!(tip.contains("@ATTACH"), "{tip}");
+        assert!(cross_path_run_tip("cargo test --manifest-path ../../Cargo.toml").is_none(), "build command should not trigger reader tip");
+        assert!(cross_path_run_tip("Get-Content README.md").is_none(), "local read has no parent escape");
+    }
+}
+
+/// Detect shell file-read/list `@RUN` commands that reach outside `@WORKSPACE` via parent traversal (`../..` or `..\..`)
+/// and return a `[TIP]` pointing to `@ATTACH <alias> inspect <path>` or `@NEW_FILE ... from <project>:/<src>`.
+pub(crate) fn cross_path_run_tip(cmd: &str) -> Option<String> {
+    let low = cmd.to_ascii_lowercase();
+    let has_parent_escape = low.contains("../..") || low.contains("..\\..");
+    let is_reader = [
+        "get-content",
+        "get-childitem",
+        "select-string",
+        "cat ",
+        "ls ",
+        "dir ",
+        "find ",
+        "grep ",
+        "rg ",
+    ]
+    .iter()
+    .any(|kw| low.contains(kw));
+    if has_parent_escape && is_reader {
+        Some("  [TIP] this @RUN reads/lists outside @WORKSPACE via parent traversal: use '@ATTACH <alias> inspect <path>' (then @PROBE <alias>::/<file>) or '@NEW_FILE /<dst> from <project>:/<src>' instead of raw shell.".to_string())
+    } else {
+        None
+    }
 }
 
 /// Auto-translate simple single-line shell file-read (`cat`, `Get-Content`, `type`) and
@@ -696,9 +729,13 @@ pub fn translate_shell_read_runs(p: &mut Value) {
                 }
             }
         }
-        let low = cmd.to_ascii_lowercase();
-        if low.contains("get-content") || low.contains("get-childitem") || low.contains("select-string") {
-            println!("  [TIP] this @RUN reads/lists files with shell commands — prefer @PROBE / @FIND / @GREP / @LIST_DIR (or <name>::/<path> for @ATTACHed folders) next time.");
+        if let Some(tip) = cross_path_run_tip(&cmd) {
+            println!("{tip}");
+        } else {
+            let low = cmd.to_ascii_lowercase();
+            if low.contains("get-content") || low.contains("get-childitem") || low.contains("select-string") {
+                println!("  [TIP] this @RUN reads/lists files with shell commands — prefer @PROBE / @FIND / @GREP / @LIST_DIR (or <name>::/<path> for @ATTACHed folders) next time.");
+            }
         }
         kept.push(r);
     }

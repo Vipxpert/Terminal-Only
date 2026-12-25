@@ -4,6 +4,8 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- feat(anti-drift): switch `gemini.google.com` in `knowledge/compactor.txt` from `anchor` to `proof` mode so Terminal-Only's existing `[L1-Proof]` challenge-response automatically catches Gemini web compaction; add parent-traversal cross-workspace `@RUN` reader `[TIP]` pointing to `@ATTACH` in `r3/opsexpand.rs`; add `[VERDICT TIP]` on `@SPLIT` when the parent session has not stamped any `@VERDICT` yet in `r3/split.rs`
+
 - feat(copy,layered): warn when cross-repo `@NEW_FILE ... from <project>:/...` or `=== NEW FROM ===` copies from a sibling git repo that is not on `main`/`master` or has uncommitted changes; rebrand `rust/crates/layered-rules` -> `rust/crates/layered-content`, `[L1-Layered]`, `workflow_commands.txt`, and `N021` to the **layered content** family name (keeping rules as layered rules)
 
 - feat(edit): extract standalone, stateless `scoped-edit` crate (`rust/crates/scoped-edit`, zero harness dependencies -- only `regex` + `serde_json`, with `--stream` JSON stdio bridge for Python/Go/TS/C# snap-in) covering multi-language scope resolution, exact/fuzzy/whitespace-blind/elided hunk matching, `=== LINE EDITS ===`, `@TEXT_REPLACE`, `copy_range`, CPython-compatible `difflib` opcodes, and atomic writes; wire `harness-core` (`hunk.rs`, `r1/scope.rs`, `r1/matching.rs`, `r1/difflib.rs`) onto `scoped-edit` as single source of truth
