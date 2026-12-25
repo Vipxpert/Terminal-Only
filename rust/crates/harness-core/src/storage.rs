@@ -60,6 +60,22 @@ pub fn is_install(dir: &Path) -> bool {
     ["bin/llm_harness.exe", "bin/llm_harness", "trust.json", "workflow_commands.txt", "harness.py"].iter().any(|f| dir.join(f).is_file())
 }
 
+/// Walk up from `start` to find the enclosing project root (a folder containing a harness memory dir or `.git`).
+/// Skips an install directory (`~/.llm_harness`) so opening inside a home subfolder never treats the home folder as a project.
+pub fn find_project_root(start: &Path) -> Option<PathBuf> {
+    let abs = std::path::absolute(start).unwrap_or_else(|_| start.to_path_buf());
+    for dir in abs.ancestors() {
+        let has_mem = MEMORY_DIRS.iter().any(|d| {
+            let p = dir.join(d);
+            p.is_dir() && !is_install(&p)
+        });
+        if has_mem || dir.join(".git").exists() {
+            return Some(dir.to_path_buf());
+        }
+    }
+    None
+}
+
 fn read_object(p: &Path) -> Option<serde_json::Map<String, Value>> {
     match serde_json::from_str(fs::read_to_string(p).ok()?.trim_start_matches('\u{feff}')).ok()? {
         Value::Object(m) => Some(m),
@@ -467,5 +483,19 @@ mod tests {
         for p in [".llm_harness-backup/x", "src/.llm_harness/x", "docs/terminal-only.md", ""] {
             assert!(!in_memory_dir(p), "{p}");
         }
+    }
+
+    #[test]
+    fn find_project_root_walks_up_from_subfolder_and_skips_install_dir() {
+        let r = project("rootwalk");
+        put(&r, "repo/.terminal-only/git.json", GIT_JSON);
+        let sub = r.join("repo/src/deep");
+        make_dirs(&sub).unwrap();
+        assert_eq!(find_project_root(&sub), Some(r.join("repo")));
+        put(&r, "home/.llm_harness/bin/llm_harness.exe", "x");
+        let under_home = r.join("home/notes");
+        make_dirs(&under_home).unwrap();
+        assert_ne!(find_project_root(&under_home), Some(r.join("home")));
+        let _ = fs::remove_dir_all(&r);
     }
 }

@@ -72,7 +72,8 @@ where
     W: Write,
     F: FnMut(&Path) -> Result<(), String>,
 {
-    let ws = std::path::absolute(ws).unwrap_or_else(|_| ws.to_path_buf());
+    let ws = harness_core::storage::find_project_root(ws)
+        .unwrap_or_else(|| std::path::absolute(ws).unwrap_or_else(|_| ws.to_path_buf()));
     let known = is_project(&ws);
     let mut m = Menu { ui: Ui { input, out, keys }, ws, open_ui, quit: false, paged: false };
     if known || m.switch_project() {

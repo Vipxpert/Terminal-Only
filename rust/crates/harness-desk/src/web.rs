@@ -5675,7 +5675,8 @@ pub fn serve_ui(workspace: &Path, port: u16, lan: bool, auto_open: bool) -> Resu
     if auto_open {
         open_browser(&url);
     }
-    let ws = workspace.to_path_buf();
+    let ws = harness_core::storage::find_project_root(workspace)
+        .unwrap_or_else(|| workspace.to_path_buf());
     for stream in listener.incoming().flatten() {
         let ws_c = ws.clone();
         let tok_c = token.clone();
