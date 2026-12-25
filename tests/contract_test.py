@@ -5,12 +5,15 @@ from harness_source import project_dir
 MEMORY_DIR = project_dir()
 
 HARNESS = os.path.abspath(sys.argv[1]) if len(sys.argv) > 1 else os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "harness.py")
-sys.path.insert(0, os.path.dirname(HARNESS))
+CMD = [sys.executable, HARNESS] if HARNESS.endswith(".py") else [HARNESS]
 # Comment (decision): the Rust engine is tested by these suites too, where harness.py cannot be imported; the one check that calls it in-process is skipped there, since it lives on as the Rust test suite_ports::contract
-try:
-    import harness as hh  # noqa: E402
-except ImportError:
-    hh = None
+hh = None
+if HARNESS.endswith(".py"):
+    sys.path.insert(0, os.path.dirname(HARNESS))
+    try:
+        import harness as hh  # noqa: E402
+    except ImportError:
+        hh = None
 
 RESULTS = []
 ENV = {k: v for k, v in os.environ.items() if not k.startswith(("LLM_HARNESS_AGENT", "LLM_HARNESS_HOST", "CLAUDE_CODE", "CODEX", "OPENCODE"))}
@@ -26,7 +29,7 @@ def check(name, ok, out=""):
 
 def run(ws, session, *lines):
     text = "\n".join(["@WORKSPACE " + ws, "@SESSION %s | contract test" % session] + list(lines)) + "\n"
-    p = subprocess.run([sys.executable, HARNESS], input=text.encode("utf-8"), stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=120, env=ENV)
+    p = subprocess.run(CMD, input=text.encode("utf-8"), stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=120, env=ENV)
     return p.stdout.decode("utf-8", "replace").replace("\r", "")
 
 
@@ -49,13 +52,14 @@ def main():
         os.makedirs(os.path.dirname(os.path.join(ws, p)), exist_ok=True)
         with open(os.path.join(ws, p), "w") as f:
             f.write("x = 1\n")
-    run(ws, "root", "@SCOPE work | src/ui/a.py, src/api/b.py, tests/ui/t.py")
+    run(ws, "root", "@ROLE leader", "@SCOPE work | src/ui/a.py, src/api/b.py, tests/ui/t.py")
     run(ws, "root", "@SPLIT ui-ba as ba on src/ui/** | settle the ui | | ba " + BRIEF)
     out = run(ws, "ui-ba", "@CONTRACT src/api/** | use REST")
     check("a pin outside the advisor's territory is refused", "[CONTRACT REFUSED] src/api/** lies outside this advisor's territory (src/ui/**)" in out, out[:2000])
     out = run(ws, "ui-ba", "@CONTRACT src/ui/**, tests/ui/** | buttons take their colours from theme.py")
     check("an advisor sets a delivery contract on its territory and the tests twin, without the user", "[CONTRACT SET] C001 (delivery)" in out and "closes when root ends" in out and "[DESK]" not in out, out[:2000])
-    run(ws, "root", "@SPLIT ui-dev | build the ui | src/ui/a.py | dev " + BRIEF)
+    mem = lambda d: ".terminal-only" if os.path.isdir(os.path.join(d, ".terminal-only")) else MEMORY_DIR
+    run(ws, "root", "@SPLIT ui-dev as developer | build the ui | src/ui/a.py | dev " + BRIEF)
     run(ws, "root", "@SPLIT ui-qa as qa | test the ui | tests/ui/t.py | qa " + BRIEF)
     out = run(ws, "ui-dev", "@LIST_DIR /")
     check("a worker holding covered files sees the contract, labelled as the advisor's and not the user's", "CONTRACT C001, set by advisor ui-ba, for src/ui/**, tests/ui/**: buttons take their colours from theme.py" in out and "set by an advisor, not by the user" in out, out[-3000:])
@@ -66,7 +70,7 @@ def main():
     out = run(ws, "ui-dev", "@CONTRACT src/ui/** | mine")
     check("only an advisor sets a contract", "[CONTRACT REFUSED] only an advisor sets a contract, and this session holds [worker]" in out, out[:2000])
     out = run(ws, "ui-dev", "@CONTRACT_CLOSE C001")
-    check("a worker it binds cannot close it", "[CONTRACT REFUSED] C001 is ui-ba's" in out and "C001" in load(os.path.join(ws, MEMORY_DIR, "contracts.json")), out[:2000])
+    check("a worker it binds cannot close it", "[CONTRACT REFUSED] C001 is ui-ba's" in out and "C001" in load(os.path.join(ws, mem(ws), "contracts.json")), out[:2000])
     out = run(ws, "ui-ba", "@CONTRACT standing src/ui/** | " + "x" * 700)
     check("a standing contract is set", "[CONTRACT SET] C002 (standing)" in out, out[:2000])
     out = run(ws, "ui-ba", "@CONTRACT standing src/ui/** | " + "y" * 200)
@@ -77,16 +81,16 @@ def main():
     out = run(ws, "root", "@SESSION_END")
     run(ws, "root", "@LIST_DIR /src")
     out = run(ws, "ui-dev", "@CONTRACTS")
-    check("the delivery contract closes for good when the session that opened the work ends, even when a new session takes that name; the standing one stays", "CONTRACT C001" not in out and "CONTRACT C002" in out and "C001" not in load(os.path.join(ws, MEMORY_DIR, "contracts.json")), out[:2500])
-    cli = subprocess.run([sys.executable, HARNESS, "--workspace", ws, "--contract-close", "C002"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=60, env=ENV).stdout.decode("utf-8", "replace")
+    check("the delivery contract closes for good when the session that opened the work ends, even when a new session takes that name; the standing one stays", "CONTRACT C001" not in out and "CONTRACT C002" in out and "C001" not in load(os.path.join(ws, mem(ws), "contracts.json")), out[:2500])
+    cli = subprocess.run(CMD + ["--workspace", ws, "--contract-close", "C002"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=60, env=ENV).stdout.decode("utf-8", "replace")
     out = run(ws, "ui-dev", "@CONTRACTS", "@LIST_DIR /src")
     check("the user closes any contract", "CONTRACT CLOSED BY THE USER: C002" in cli and "no open contracts" in out, cli + out[:1500])
-    check("a closed contract's id is never given again", load(os.path.join(ws, MEMORY_DIR, "contracts_seq.json")).get("n") == 2, "")
+    check("a closed contract's id is never given again", load(os.path.join(ws, mem(ws), "contracts_seq.json")).get("n") == 2, "")
     ws2 = tempfile.mkdtemp(prefix="harness-contract-git-")
     subprocess.run(["git", "init", "-q", ws2], stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
-    run(ws2, "root", "@SPLIT ba as ba on src/** | x | | ba " + BRIEF)
+    run(ws2, "root", "@ROLE leader", "@SPLIT ba as ba on src/** | x | | ba " + BRIEF)
     out = run(ws2, "ba", "@CONTRACT src/a/** | d1", "@CONTRACT standing src/b/** | s1")
-    standing, delivery = load(os.path.join(ws2, MEMORY_DIR, "contracts.json")), load(os.path.join(ws2, ".git", "llm_harness", "contracts.json"))
+    standing, delivery = load(os.path.join(ws2, mem(ws2), "contracts.json")), load(os.path.join(ws2, ".git", "llm_harness", "contracts.json"))
     check("in git a standing contract goes in the project memory and a delivery one stays on this machine", list(standing) == ["C002"] and list(delivery) == ["C001"], [standing, delivery, out[:1500]])
     print("contracts: %d/%d checks passed" % (sum(RESULTS), len(RESULTS)))
     sys.exit(0 if all(RESULTS) else 1)

@@ -15,7 +15,8 @@ function Find-HarnessRoot([string]$start) {
         # Comment (invariant): both names of a project's memory folder, new first, as harness_core::storage::MEMORY_DIRS has them (tests/memory_dir_names_test.py keeps them in step)
         foreach ($n in @('.terminal-only', '.llm_harness')) {
             $mem = Join-Path $cur $n
-            if ((Test-Path -LiteralPath $mem -PathType Container) -and -not (Test-Path -LiteralPath (Join-Path $mem 'harness.py'))) { $isMem = $true; break }
+            $isInst = (Test-Path -LiteralPath (Join-Path $mem 'harness.py')) -or (Test-Path -LiteralPath (Join-Path $mem 'bin\llm_harness_engine.exe')) -or (Test-Path -LiteralPath (Join-Path $mem 'bin\llm_harness.exe'))
+            if ((Test-Path -LiteralPath $mem -PathType Container) -and -not $isInst) { $isMem = $true; break }
         }
         $isState = Test-Path -LiteralPath (Join-Path $cur '.git\llm_harness') -PathType Container
         if (($isMem -or $isState) -and ($cur.TrimEnd('\') -ne $homeDir)) { return $cur }

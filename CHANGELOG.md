@@ -4,6 +4,8 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- feat(archive-prep): recognize engine-only install folders (`bin/llm_harness_engine` / `bin/llm_harness`) in `adapters/claude-code/{auto_shell_hook.cmd,auto_shell_hook.ps1,harness_project.py}`, decouple `tests/contract_test.py` and `tests/rules_list_expanded_test.py` from importing `harness.py`, and switch `.github/workflows/tests.yml` to build and test `llm_harness_engine` directly.
+
 - fix(engine): resolve all 7 `unused Result` warnings in `harness-core` (`r3/mergeclip.rs`, `r4/layer_print.rs`, `r4/notes_store.rs`, `r4/knowledge.rs`, `r4/kb_ops.rs`, `r4/library.rs`), surfacing `write_workspace_notes` errors in `mergeclip.rs` and acknowledging best-effort tracking results.
 
 - feat(install): emit `NOTE: installing from unmerged branch <branch> (<N> commit(s) not on <base>).` from `r4b/install.rs::install_record()` (`--install-step record`) when installing from a non-`main`/`master` branch with unmerged commits.

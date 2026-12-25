@@ -36,8 +36,17 @@ def harness_root(start):
     except (TypeError, ValueError):
         return None
     home = os.path.normcase(os.path.abspath(os.path.expanduser("~")))
+    def is_install_dir(d):
+        return (
+            os.path.isfile(os.path.join(d, "harness.py"))
+            or os.path.isfile(os.path.join(d, "bin", "llm_harness_engine"))
+            or os.path.isfile(os.path.join(d, "bin", "llm_harness_engine.exe"))
+            or os.path.isfile(os.path.join(d, "bin", "llm_harness"))
+            or os.path.isfile(os.path.join(d, "bin", "llm_harness.exe"))
+        )
+
     while True:
-        memory = any(os.path.isdir(os.path.join(cur, n)) and not os.path.isfile(os.path.join(cur, n, "harness.py")) for n in MEMORY_DIRS)
+        memory = any(os.path.isdir(os.path.join(cur, n)) and not is_install_dir(os.path.join(cur, n)) for n in MEMORY_DIRS)
         state = git_state(cur)
         if (memory or state) and os.path.normcase(cur) != home:
             return cur
