@@ -3,12 +3,12 @@
 //! `layered-rules` with zero porting and identical semantics.
 
 use crate::engine::{applies, check_rule, move_to, pos_new, step, view, RuleSchema};
-use crate::when::{when_eval, when_open, when_text};
+use crate::when::{when_eval, when_open, when_parse, when_text};
 use serde_json::{json, Value};
 
 /// Execute one stateless JSON request and return a JSON response.
 ///
-/// Supported `op` values: `pos_new`, `view`, `move`, `step`, `eval`, `applies`, `check`.
+/// Supported `op` values: `pos_new`, `view`, `move`, `step`, `eval`, `parse_when`, `applies`, `check`.
 pub fn handle_request(req: &Value) -> Value {
     let op = req.get("op").and_then(Value::as_str).unwrap_or("");
     match op {
@@ -41,8 +41,22 @@ pub fn handle_request(req: &Value) -> Value {
             let (texts, words) = view(rule, Some(&new_pos));
             json!({"ok": true, "pos": new_pos, "fired": fired, "texts": texts, "words": words})
         }
+        "parse_when" => {
+            let expr = req.get("expr").and_then(Value::as_str).unwrap_or("");
+            match when_parse(expr) {
+                Ok(ast) => json!({"ok": true, "when": ast, "text": when_text(&ast)}),
+                Err(e) => json!({"ok": false, "error": e}),
+            }
+        }
         "eval" => {
-            let w = req.get("when").unwrap_or(&Value::Null);
+            let parsed_opt = match req.get("expr").and_then(Value::as_str) {
+                Some(expr) => match when_parse(expr) {
+                    Ok(ast) => Some(ast),
+                    Err(e) => return json!({"ok": false, "error": e}),
+                },
+                None => None,
+            };
+            let w = parsed_opt.as_ref().unwrap_or_else(|| req.get("when").unwrap_or(&Value::Null));
             let sig_map = req.get("signals").and_then(Value::as_object);
             let said: Vec<String> = req
                 .get("said")
@@ -80,7 +94,7 @@ pub fn handle_request(req: &Value) -> Value {
             let problems = check_rule(rule, label, &schema);
             json!({"ok": problems.is_empty(), "problems": problems})
         }
-        other => json!({"ok": false, "error": format!("unknown op '{other}' (expected pos_new, view, move, step, eval, applies, check)")}),
+        other => json!({"ok": false, "error": format!("unknown op '{other}' (expected pos_new, view, move, step, eval, parse_when, applies, check)")}),
     }
 }
 
@@ -112,5 +126,32 @@ mod tests {
         let s2 = handle_request(&json!({"op": "step", "rule": rule, "pos": s1["pos"], "signals": [], "report": null}));
         assert_eq!(s2["pos"]["at"], json!("deploy"), "clean signal + latched report fires exit");
         assert_eq!(s2["texts"], json!(["Run the deploy pipeline."]));
+    }
+}
+
+#[cfg(test)]
+mod parse_bridge_tests {
+    use super::*;
+
+    #[test]
+    fn bridge_parse_when_and_eval_expr_roundtrip() {
+        let p = handle_request(&json!({
+            "op": "parse_when",
+            "expr": r#"not dirty and not (failed or "bug")"#,
+        }));
+        assert_eq!(p["ok"], true);
+        assert_eq!(
+            p["when"],
+            json!({"all": [{"not": "dirty"}, {"not": {"any": ["failed", {"words": "bug"}]}}]})
+        );
+
+        let ev = handle_request(&json!({
+            "op": "eval",
+            "expr": r#"not dirty and not (failed or "bug")"#,
+            "signals": {"dirty": false, "failed": false},
+            "said": []
+        }));
+        assert_eq!(ev["ok"], true);
+        assert_eq!(ev["result"], true);
     }
 }

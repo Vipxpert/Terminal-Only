@@ -38,3 +38,13 @@ echo '{"op":"step","rule":{...},"pos":null,"signals":["dirty"],"report":1}' | la
 ```
 
 Supported ops: `pos_new`, `view`, `move`, `step`, `eval`, `applies`, `check`.
+
+## Typed boolean exit expressions (`when_parse`)
+
+Instead of writing nested JSON (`{"all": [{"not": "dirty"}, ...]}`), exits can be authored as typed expressions and parsed into the canonical AST via `when_parse` (or the `parse_when` / `eval` `"expr"` bridge ops):
+
+    use layered_content::when_parse;
+
+    let ast = when_parse(r#"not dirty and not (failed or "the user reports a bug")"#)?;
+
+Supported operators (highest to lowest precedence): `not`/`!`, `and`/`&&`, `xor`/`^`, `or`/`||`, `nor`, plus prefix groups `all(...)`, `any(...)`, `none(...)`, `xor(...)`. Quoted strings (`"..."` / `'...'`) become `{"words": "..."}` leaves; bare identifiers (`dirty`, `tag:rust`) become signal leaves.

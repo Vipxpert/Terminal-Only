@@ -218,3 +218,346 @@ fn part_problems(
         )),
     }
 }
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Tok {
+    LParen,
+    RParen,
+    Comma,
+    Not,
+    And,
+    Or,
+    Xor,
+    Nor,
+    Words(String),
+    Ident(String),
+}
+
+fn tokenize_when(input: &str) -> Result<Vec<Tok>, String> {
+    let mut out = Vec::new();
+    let chars: Vec<char> = input.chars().collect();
+    let mut i = 0;
+    while i < chars.len() {
+        let c = chars[i];
+        if c.is_whitespace() {
+            i += 1;
+            continue;
+        }
+        match c {
+            '(' => {
+                out.push(Tok::LParen);
+                i += 1;
+            }
+            ')' => {
+                out.push(Tok::RParen);
+                i += 1;
+            }
+            ',' => {
+                out.push(Tok::Comma);
+                i += 1;
+            }
+            '!' => {
+                out.push(Tok::Not);
+                i += 1;
+            }
+            '^' => {
+                out.push(Tok::Xor);
+                i += 1;
+            }
+            '&' if i + 1 < chars.len() && chars[i + 1] == '&' => {
+                out.push(Tok::And);
+                i += 2;
+            }
+            '|' if i + 1 < chars.len() && chars[i + 1] == '|' => {
+                out.push(Tok::Or);
+                i += 2;
+            }
+            '"' | '\'' => {
+                let quote = c;
+                i += 1;
+                let mut s = String::new();
+                let mut closed = false;
+                while i < chars.len() {
+                    let ch = chars[i];
+                    if ch == '\\' && i + 1 < chars.len() {
+                        s.push(chars[i + 1]);
+                        i += 2;
+                        continue;
+                    }
+                    if ch == quote {
+                        closed = true;
+                        i += 1;
+                        break;
+                    }
+                    s.push(ch);
+                    i += 1;
+                }
+                if !closed {
+                    return Err(format!("unclosed {quote} string in exit expression"));
+                }
+                if s.trim().is_empty() {
+                    return Err("empty quoted words condition in exit expression".into());
+                }
+                out.push(Tok::Words(s));
+            }
+            _ if c.is_ascii_alphabetic() || c == '_' => {
+                let start = i;
+                while i < chars.len()
+                    && (chars[i].is_ascii_alphanumeric()
+                        || matches!(chars[i], '_' | '-' | ':' | '.' | '/'))
+                {
+                    i += 1;
+                }
+                let word: String = chars[start..i].iter().collect();
+                match word.to_ascii_lowercase().as_str() {
+                    "not" => out.push(Tok::Not),
+                    "and" => out.push(Tok::And),
+                    "or" => out.push(Tok::Or),
+                    "xor" => out.push(Tok::Xor),
+                    "nor" => out.push(Tok::Nor),
+                    _ => out.push(Tok::Ident(word)),
+                }
+            }
+            other => return Err(format!("unexpected character '{other}' at position {i}")),
+        }
+    }
+    Ok(out)
+}
+
+struct WhenParser {
+    toks: Vec<Tok>,
+    pos: usize,
+}
+
+impl WhenParser {
+    fn peek(&self) -> Option<&Tok> {
+        self.toks.get(self.pos)
+    }
+
+    fn next(&mut self) -> Option<Tok> {
+        let t = self.toks.get(self.pos).cloned();
+        if t.is_some() {
+            self.pos += 1;
+        }
+        t
+    }
+
+    fn parse_or(&mut self) -> Result<Value, String> {
+        let first = self.parse_xor()?;
+        match self.peek() {
+            Some(Tok::Or) => {
+                let mut parts = vec![first];
+                while matches!(self.peek(), Some(Tok::Or)) {
+                    self.next();
+                    parts.push(self.parse_xor()?);
+                }
+                Ok(serde_json::json!({"any": parts}))
+            }
+            Some(Tok::Nor) => {
+                let mut parts = vec![first];
+                while matches!(self.peek(), Some(Tok::Nor)) {
+                    self.next();
+                    parts.push(self.parse_xor()?);
+                }
+                Ok(serde_json::json!({"none": parts}))
+            }
+            _ => Ok(first),
+        }
+    }
+
+    fn parse_xor(&mut self) -> Result<Value, String> {
+        let first = self.parse_and()?;
+        if !matches!(self.peek(), Some(Tok::Xor)) {
+            return Ok(first);
+        }
+        let mut parts = vec![first];
+        while matches!(self.peek(), Some(Tok::Xor)) {
+            self.next();
+            parts.push(self.parse_and()?);
+        }
+        Ok(serde_json::json!({"xor": parts}))
+    }
+
+    fn parse_and(&mut self) -> Result<Value, String> {
+        let first = self.parse_unary()?;
+        if !matches!(self.peek(), Some(Tok::And)) {
+            return Ok(first);
+        }
+        let mut parts = vec![first];
+        while matches!(self.peek(), Some(Tok::And)) {
+            self.next();
+            parts.push(self.parse_unary()?);
+        }
+        Ok(serde_json::json!({"all": parts}))
+    }
+
+    fn parse_unary(&mut self) -> Result<Value, String> {
+        if matches!(self.peek(), Some(Tok::Not)) {
+            self.next();
+            let inner = self.parse_unary()?;
+            return Ok(serde_json::json!({"not": inner}));
+        }
+        self.parse_primary()
+    }
+
+    fn parse_call_args(&mut self, fn_name: &str) -> Result<Vec<Value>, String> {
+        self.next(); // consume LParen
+        let mut args = Vec::new();
+        if matches!(self.peek(), Some(Tok::RParen)) {
+            return Err(format!("{fn_name}(...) requires at least one argument"));
+        }
+        loop {
+            args.push(self.parse_or()?);
+            match self.peek() {
+                Some(Tok::Comma) => {
+                    self.next();
+                }
+                Some(Tok::RParen) => {
+                    self.next();
+                    break;
+                }
+                _ => return Err(format!("expected ',' or ')' in {fn_name}(...)")),
+            }
+        }
+        Ok(args)
+    }
+
+    fn parse_primary(&mut self) -> Result<Value, String> {
+        match self.next() {
+            Some(Tok::LParen) => {
+                let inner = self.parse_or()?;
+                if !matches!(self.next(), Some(Tok::RParen)) {
+                    return Err("missing closing ')' in exit expression".into());
+                }
+                Ok(inner)
+            }
+            Some(Tok::Words(w)) => Ok(serde_json::json!({"words": w})),
+            Some(Tok::Ident(name)) => {
+                let low = name.to_ascii_lowercase();
+                if matches!(self.peek(), Some(Tok::LParen))
+                    && matches!(low.as_str(), "all" | "any" | "none" | "xor")
+                {
+                    let args = self.parse_call_args(&low)?;
+                    if low == "xor" && args.len() < 2 {
+                        return Err("xor(...) requires at least two arguments".into());
+                    }
+                    return Ok(serde_json::json!({ low: args }));
+                }
+                Ok(Value::String(name))
+            }
+            Some(Tok::Xor) if matches!(self.peek(), Some(Tok::LParen)) => {
+                let args = self.parse_call_args("xor")?;
+                if args.len() < 2 {
+                    return Err("xor(...) requires at least two arguments".into());
+                }
+                Ok(serde_json::json!({"xor": args}))
+            }
+            Some(tok) => Err(format!("unexpected token {tok:?} where a signal, quoted words, or '(' was expected")),
+            None => Err("unexpected end of exit expression".into()),
+        }
+    }
+}
+
+/// Parse a typed boolean exit expression into the canonical `when` JSON AST.
+///
+/// Examples:
+/// - `not dirty and not (failed or "the user reports a bug")`
+/// - `dirty && !unpushed`
+/// - `none(dirty, failed)`
+/// - `a xor b`
+pub fn when_parse(expr: &str) -> Result<Value, String> {
+    let trimmed = expr.trim();
+    if trimmed.is_empty() {
+        return Err("empty exit expression".into());
+    }
+    let toks = tokenize_when(trimmed)?;
+    if toks.is_empty() {
+        return Err("empty exit expression".into());
+    }
+    let mut parser = WhenParser { toks, pos: 0 };
+    let ast = parser.parse_or()?;
+    if parser.pos < parser.toks.len() {
+        return Err(format!(
+            "unexpected trailing token {:?} in exit expression",
+            parser.toks[parser.pos]
+        ));
+    }
+    Ok(ast)
+}
+
+#[cfg(test)]
+mod parse_tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn parses_owner_combined_expression_and_matches_all_8_truth_table_rows() {
+        let ast = when_parse(r#"not dirty and not (failed or "the user reports a bug")"#).unwrap();
+        assert_eq!(
+            ast,
+            json!({
+                "all": [
+                    {"not": "dirty"},
+                    {"not": {"any": ["failed", {"words": "the user reports a bug"}]}}
+                ]
+            })
+        );
+        for d in [false, true] {
+            for f in [false, true] {
+                for b in [false, true] {
+                    let said = if b { vec!["the user reports a bug".to_string()] } else { vec![] };
+                    let got = when_eval(&ast, &|s| match s {
+                        "dirty" => Some(d),
+                        "failed" => Some(f),
+                        _ => None,
+                    }, &said);
+                    assert_eq!(got, Some(!d && !(f || b)), "d={d} f={f} b={b}");
+                }
+            }
+        }
+        let known = |v: &Value| matches!(v.as_str(), Some("dirty" | "failed"));
+        assert!(when_problems_with(&ast, &known, "").is_empty());
+    }
+
+    #[test]
+    fn parses_precedence_flattening_symbols_and_prefix_groups() {
+        assert_eq!(
+            when_parse("a or b and c").unwrap(),
+            json!({"any": ["a", {"all": ["b", "c"]}]})
+        );
+        assert_eq!(
+            when_parse("a and b and c").unwrap(),
+            json!({"all": ["a", "b", "c"]})
+        );
+        assert_eq!(
+            when_parse("!dirty && (tag:rust || 'ready to close')").unwrap(),
+            json!({"all": [{"not": "dirty"}, {"any": ["tag:rust", {"words": "ready to close"}]}]})
+        );
+        assert_eq!(
+            when_parse("a xor b").unwrap(),
+            json!({"xor": ["a", "b"]})
+        );
+        assert_eq!(
+            when_parse("a nor b").unwrap(),
+            json!({"none": ["a", "b"]})
+        );
+        assert_eq!(
+            when_parse("none(dirty, failed)").unwrap(),
+            json!({"none": ["dirty", "failed"]})
+        );
+        assert_eq!(
+            when_parse("xor(a, b, c)").unwrap(),
+            json!({"xor": ["a", "b", "c"]})
+        );
+    }
+
+    #[test]
+    fn rejects_malformed_expressions() {
+        assert!(when_parse("").is_err());
+        assert!(when_parse("(dirty").is_err());
+        assert!(when_parse("\"unclosed").is_err());
+        assert!(when_parse("\"\"").is_err());
+        assert!(when_parse("dirty failed").is_err());
+        assert!(when_parse("xor(a)").is_err());
+    }
+}
