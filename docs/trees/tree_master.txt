@@ -2383,7 +2383,8 @@
                         ├── desk_no_tab_waits_unseen() (L826-L883)
                         ├── desk_chat_state_suite() (L887-L920)
                         ├── desk_core() (L924-L1057)
-                        └── desk_tui_suite() (L1066-L1728)
+                        ├── desk_tui_suite() (L1066-L1728)
+                        └── antigravity_desk_and_review_fresh_suite() (L1738-L1771)
             └── /tests
                 ├── keep_installs_later.rs
                     ├── -> Case (L12-L16)
