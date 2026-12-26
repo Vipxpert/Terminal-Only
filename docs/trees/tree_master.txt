@@ -6442,6 +6442,7 @@
     ├── finish() (L42-L55)
     ├── after_install() (L59-L67)
     ├── sync_rust_bin() (L70-L77)
+    ├── installed_version() (L203-L210)
     ├── # Stage harness files before replacing the current installation. (L175-L374)
     ├── install_cbm() (L197-L222)
     └── cbm_step() (L224-L283)
