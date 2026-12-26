@@ -4,6 +4,8 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- `fix(guard)`: prompt `[y/N]` inline at the terminal in manual chat when an edit overlaps a parked branch or `main`-drift file (saving `--allow-parked <ref>` immediately on `y` instead of forcing a separate standalone CLI command).
+
 - `docs(rules)`: fold upfront "need the user first" preparation (front-loading trust, pulls, conflicting merges, setup, and blocking preferences before starting multi-slice work) directly into the default `[L1-Pace]` (`pace-autonomous`) rule.
 
 - `fix(cli,web)`: walk up to the enclosing project root (`storage::find_project_root`) when the terminal menu or Web UI is opened inside a repository subfolder, skipping `~/.llm_harness` install directories.
