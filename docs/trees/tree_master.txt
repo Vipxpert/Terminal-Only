@@ -1359,6 +1359,12 @@
             ├── Cargo.toml (Manifest for harness-core crate (script parser, state models, hunk engine).)
             ├── /src
                 ├── lib.rs (Crate root exporting VERSION, script, state, hunk, session, and storage modules.)
+                    ├── engine() (L4-L4)
+                    ├── hunk() (L5-L5)
+                    ├── maintenance() (L6-L6)
+                    ├── session() (L7-L7)
+                    ├── state() (L8-L8)
+                    └── storage() (L9-L9)
                 ├── storage.rs (the one place that names a project's memory folder, tells ours from another tool's and moves .llm_harness to .terminal-only; the move is off until every part asks it)
                     ├── Moved() (L18-L25)
                     ├── make_dirs() (L29-L38)
@@ -1447,7 +1453,7 @@
                         ├── portable_mode_defaults_to_on_and_respects_overrides() (L291-L307)
                         ├── work_mode_is_single_state_project_policy() (L310-L337)
                         └── write_load_redact_off_and_owner_filter() (L340-L369)
-                └── /engine
+                ├── /engine
                     ├── /r4b
                         ├── merges.rs
                             ├── parse_notes_text() (L16-L36)
@@ -3861,6 +3867,24 @@
                         ├── desk_core() (L924-L1057)
                         ├── desk_tui_suite() (L1066-L1728)
                         └── antigravity_desk_and_review_fresh_suite() (L1738-L1771)
+                └── maintenance.rs
+                    ├── now_stamp() (L31-L34)
+                    ├── harness_home_dir() (L36-L41)
+                    ├── default_backups_dir() (L43-L45)
+                    ├── copy_dir_recursive() (L47-L74)
+                    ├── project_memory_dir() (L76-L84)
+                    ├── backup_project() (L87-L112)
+                    ├── backup_harness() (L115-L136)
+                    ├── restore_backup() (L139-L181)
+                    ├── reset_project() (L184-L205)
+                    ├── reset_harness() (L208-L226)
+                    ├── backup_cli() (L229-L256)
+                    ├── restore_cli() (L259-L269)
+                    ├── reset_project_cli() (L272-L297)
+                    ├── reset_harness_cli() (L300-L315)
+                    └── tests() (L318-L383)
+                        ├── backup_restore_and_reset_project_round_trip() (L322-L351)
+                        └── reset_harness_clears_runtime_and_keeps_binaries_and_rules() (L354-L382)
             └── /tests
                 ├── keep_installs_later.rs
                     ├── -> Case (L12-L16)

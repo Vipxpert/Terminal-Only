@@ -4,6 +4,8 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- `feat(maintenance)`: add `--backup [project|harness|all]`, `--restore <dir>`, `--reset-project [runtime|all]`, and `--reset-harness` (each destructive reset saves an automatic timestamped backup first).
+
 - `docs(onboarding)`: add a 3-step Quick Start near the top of `README.md`, update `Install` prerequisites to include Rust (`cargo`) and remove the archived `harness.py` fallback claim, and update `playbooks/intro.txt` to cover both auto-shell (Desk tab, Web UI, trusted checkpoints) and manual chat.
 
 - `fix(install)`: fix fresh-machine installs in `run.cmd` and `run.sh` so `ensure-git` / `setup-extras` run once the native Rust engine is built, `Installed version now` reads from `bin/llm_harness --version`, and missing Rust/Cargo fails cleanly with install guidance instead of claiming success and crashing on missing `harness.py`.
