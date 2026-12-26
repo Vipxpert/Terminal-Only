@@ -133,6 +133,10 @@ pub fn run_probe(spec: &str) {
         print(&format!("\n=== FILE: /{} ({}){} ===", parts[0].trim_start_matches('/'), not_found_label(parts[0].trim().trim_start_matches('/')), worker_hint_here(&parts[0])));
         return;
     };
+    if rel.to_ascii_lowercase().ends_with(".zip") {
+        probe_zip(&rel, &mode, &target);
+        return;
+    }
     let text = read_or_raise(&rel);
     let mut lines: Vec<String> = text.split('\n').map(String::from).collect();
     if lines.last().map_or(false, |l| l.is_empty()) {
@@ -312,6 +316,131 @@ mod probe_scope_tests {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct ZipEntry {
+    pub name: String,
+    pub method: u16,
+    pub compressed_size: u32,
+    pub uncompressed_size: u32,
+    pub local_header_offset: u32,
+}
+
+fn le_u16(b: &[u8], i: usize) -> u16 {
+    u16::from_le_bytes([b[i], b[i + 1]])
+}
+
+fn le_u32(b: &[u8], i: usize) -> u32 {
+    u32::from_le_bytes([b[i], b[i + 1], b[i + 2], b[i + 3]])
+}
+
+/// Parse ZIP End-of-Central-Directory and Central Directory headers without external dependencies.
+pub(crate) fn parse_zip_entries(bytes: &[u8]) -> Result<Vec<ZipEntry>, String> {
+    if bytes.len() < 22 {
+        return Err("file is too small to be a zip archive".into());
+    }
+    let min_eocd = bytes.len().saturating_sub(22 + 65535);
+    let eocd = (min_eocd..=bytes.len() - 22)
+        .rev()
+        .find(|&i| &bytes[i..i + 4] == b"PK\x05\x06")
+        .ok_or_else(|| "zip End-of-Central-Directory record not found".to_string())?;
+    let total_entries = le_u16(bytes, eocd + 10) as usize;
+    let cd_size = le_u32(bytes, eocd + 12) as usize;
+    let cd_offset = le_u32(bytes, eocd + 16) as usize;
+    let cd_end = cd_offset.checked_add(cd_size).filter(|&e| e <= bytes.len()).ok_or_else(|| "zip central directory out of bounds".to_string())?;
+    let mut out = Vec::with_capacity(total_entries);
+    let mut pos = cd_offset;
+    while pos + 46 <= cd_end && out.len() < total_entries {
+        if &bytes[pos..pos + 4] != b"PK\x01\x02" {
+            break;
+        }
+        let method = le_u16(bytes, pos + 10);
+        let compressed_size = le_u32(bytes, pos + 20);
+        let uncompressed_size = le_u32(bytes, pos + 24);
+        let name_len = le_u16(bytes, pos + 28) as usize;
+        let extra_len = le_u16(bytes, pos + 30) as usize;
+        let comment_len = le_u16(bytes, pos + 32) as usize;
+        let local_header_offset = le_u32(bytes, pos + 42);
+        let name_end = pos + 46 + name_len;
+        if name_end > cd_end {
+            break;
+        }
+        let name = String::from_utf8_lossy(&bytes[pos + 46..name_end]).into_owned();
+        out.push(ZipEntry { name, method, compressed_size, uncompressed_size, local_header_offset });
+        pos = name_end + extra_len + comment_len;
+    }
+    Ok(out)
+}
+
+/// Extract raw bytes of a stored (method 0) ZIP entry from its local file header.
+pub(crate) fn read_zip_stored_entry<'a>(bytes: &'a [u8], entry: &ZipEntry) -> Result<&'a [u8], String> {
+    if entry.method != 0 {
+        return Err(format!("entry '{}' uses compression method {} (only uncompressed/stored method 0 can be read directly without external unzip tools)", entry.name, entry.method));
+    }
+    let off = entry.local_header_offset as usize;
+    if off + 30 > bytes.len() || &bytes[off..off + 4] != b"PK\x03\x04" {
+        return Err(format!("invalid local file header for '{}'", entry.name));
+    }
+    let name_len = le_u16(bytes, off + 26) as usize;
+    let extra_len = le_u16(bytes, off + 28) as usize;
+    let data_start = off + 30 + name_len + extra_len;
+    let data_end = data_start.checked_add(entry.uncompressed_size as usize).filter(|&e| e <= bytes.len()).ok_or_else(|| format!("entry '{}' payload out of bounds", entry.name))?;
+    Ok(&bytes[data_start..data_end])
+}
+
+/// Read-only @PROBE handler for `.zip` archives: lists entries by default, or prints a stored entry via `@PROBE /file.zip | Entry | <inner-path>`.
+fn probe_zip(rel: &str, mode: &str, target: &str) {
+    let Ok(bytes) = std::fs::read(rel) else {
+        print(&format!("\n=== ARCHIVE: /{} (UNREADABLE) ===", rel));
+        return;
+    };
+    let entries = match parse_zip_entries(&bytes) {
+        Ok(e) => e,
+        Err(e) => {
+            print(&format!("\n=== ARCHIVE: /{} (INVALID ZIP: {}) ===", rel, e));
+            return;
+        }
+    };
+    if (mode == "entry" || mode == "file") && !target.is_empty() {
+        let want = target.trim().trim_start_matches('/');
+        let Some(ent) = entries.iter().find(|e| e.name.trim_start_matches('/') == want) else {
+            print(&format!("\n=== ARCHIVE: /{} | Entry: {} (NOT FOUND; {} entry/entries in archive) ===", rel, want, entries.len()));
+            return;
+        };
+        print(&format!("\n=== ARCHIVE: /{} | Entry: {} ({} bytes) ===", rel, ent.name, ent.uncompressed_size));
+        match read_zip_stored_entry(&bytes, ent) {
+            Ok(data) => {
+                let text = String::from_utf8_lossy(data);
+                let mut lines: Vec<&str> = text.split('\n').collect();
+                if lines.last() == Some(&"") {
+                    lines.pop();
+                }
+                let cap = 200usize;
+                for (idx, l) in lines.iter().take(cap).enumerate() {
+                    print(&format!("{:>5} | {}", idx + 1, l.trim_end_matches('\r')));
+                }
+                if lines.len() > cap {
+                    print(&format!("  (... {} more line(s) truncated)", lines.len() - cap));
+                }
+            }
+            Err(e) => print(&format!("  [ZIP] {}", e)),
+        }
+        return;
+    }
+    print(&format!("\n=== ARCHIVE: /{} ({} entry/entries; use '@PROBE /{} | Entry | <name>' for stored text files) ===", rel, entries.len(), rel));
+    let cap = 100usize;
+    for e in entries.iter().take(cap) {
+        let m = match e.method {
+            0 => "stored",
+            8 => "deflate",
+            _ => "compressed",
+        };
+        print(&format!("  {} ({} bytes, {} compressed, {})", e.name, e.uncompressed_size, e.compressed_size, m));
+    }
+    if entries.len() > cap {
+        print(&format!("  (... and {} more entry/entries)", entries.len() - cap));
+    }
+}
+
 #[cfg(test)]
 mod unreadable_tests {
     use super::*;
@@ -338,5 +467,61 @@ mod unreadable_tests {
         assert_eq!(worker_path_hint(&r, "other", "D:/p/x.swarm/w1/a.rs"), "", "not this chat's worker");
         assert_eq!(worker_path_hint(&r, "lead", "D:/p/old/a.rs"), "", "a closed worker");
         assert_eq!(worker_path_hint(&r, "lead", "D:/p/x.swarm/w10/a.rs"), "", "a longer name is another folder");
+    }
+
+    #[test]
+    fn parse_zip_lists_entries_and_reads_stored_payload() {
+        let name = b"hello.json";
+        let body = b"{\"ok\":true}\n";
+        let mut z = Vec::new();
+        // Local file header (PK\x03\x04)
+        z.extend_from_slice(b"PK\x03\x04");
+        z.extend_from_slice(&20u16.to_le_bytes()); // version
+        z.extend_from_slice(&0u16.to_le_bytes());  // flags
+        z.extend_from_slice(&0u16.to_le_bytes());  // method: stored
+        z.extend_from_slice(&0u16.to_le_bytes());  // mod time
+        z.extend_from_slice(&0u16.to_le_bytes());  // mod date
+        z.extend_from_slice(&0u32.to_le_bytes());  // crc32 (unused by reader)
+        z.extend_from_slice(&(body.len() as u32).to_le_bytes());
+        z.extend_from_slice(&(body.len() as u32).to_le_bytes());
+        z.extend_from_slice(&(name.len() as u16).to_le_bytes());
+        z.extend_from_slice(&0u16.to_le_bytes());  // extra len
+        z.extend_from_slice(name);
+        z.extend_from_slice(body);
+        let cd_off = z.len() as u32;
+        // Central directory header (PK\x01\x02)
+        z.extend_from_slice(b"PK\x01\x02");
+        z.extend_from_slice(&20u16.to_le_bytes()); // ver made
+        z.extend_from_slice(&20u16.to_le_bytes()); // ver needed
+        z.extend_from_slice(&0u16.to_le_bytes());  // flags
+        z.extend_from_slice(&0u16.to_le_bytes());  // method: stored
+        z.extend_from_slice(&0u16.to_le_bytes());  // time
+        z.extend_from_slice(&0u16.to_le_bytes());  // date
+        z.extend_from_slice(&0u32.to_le_bytes());  // crc32
+        z.extend_from_slice(&(body.len() as u32).to_le_bytes());
+        z.extend_from_slice(&(body.len() as u32).to_le_bytes());
+        z.extend_from_slice(&(name.len() as u16).to_le_bytes());
+        z.extend_from_slice(&0u16.to_le_bytes());  // extra len
+        z.extend_from_slice(&0u16.to_le_bytes());  // comment len
+        z.extend_from_slice(&0u16.to_le_bytes());  // disk start
+        z.extend_from_slice(&0u16.to_le_bytes());  // int attr
+        z.extend_from_slice(&0u32.to_le_bytes());  // ext attr
+        z.extend_from_slice(&0u32.to_le_bytes());  // local header offset
+        z.extend_from_slice(name);
+        let cd_size = (z.len() as u32) - cd_off;
+        // End of central directory (PK\x05\x06)
+        z.extend_from_slice(b"PK\x05\x06");
+        z.extend_from_slice(&0u16.to_le_bytes());  // disk
+        z.extend_from_slice(&0u16.to_le_bytes());  // cd disk
+        z.extend_from_slice(&1u16.to_le_bytes());  // entries on disk
+        z.extend_from_slice(&1u16.to_le_bytes());  // total entries
+        z.extend_from_slice(&cd_size.to_le_bytes());
+        z.extend_from_slice(&cd_off.to_le_bytes());
+        z.extend_from_slice(&0u16.to_le_bytes());  // comment len
+        let entries = parse_zip_entries(&z).unwrap();
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0].name, "hello.json");
+        assert_eq!(entries[0].uncompressed_size, body.len() as u32);
+        assert_eq!(read_zip_stored_entry(&z, &entries[0]).unwrap(), body);
     }
 }
