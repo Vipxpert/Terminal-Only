@@ -29,6 +29,27 @@ A multi-platform CLI that pipelines AI's inputs and outputs, figures out the exa
 
 Underneath is a mega infrastructure of roles and scopes orchestration between multiple AIs, no matter what platforms.
 
+## Quick Start (2 minutes)
+
+1. **Prerequisites:** [Git](https://git-scm.com/) and [Rust (`cargo`)](https://rustup.rs/) (to build the native binaries on first install; Python 3 is only needed for agent host hooks/tests).
+2. **Clone & install:**
+   - **Windows (PowerShell):**
+     ```powershell
+     git clone https://github.com/Vipxpert/Terminal-Only.git llm_harness
+     cd llm_harness; .\run.cmd
+     ```
+   - **Linux / macOS:**
+     ```sh
+     git clone https://github.com/Vipxpert/Terminal-Only.git ~/llm_harness
+     sh ~/llm_harness/run.sh
+     ```
+3. **Start working:**
+   - In the menu, choose **Initialize project** on your repo folder.
+   - **Auto-shell** (Claude Code, Antigravity, Codex, OpenCode): just open a chat in your initialized project — the installed hooks brief the AI automatically, and the **Desk tab** / **Web UI** (`llm_harness --ui`) let you approve edits or review trusted checkpoints with one key.
+   - **Manual chat** (any web chat): paste the handshake output into your chat along with your requirements, then run each script it writes.
+
+Full setup details (including Codex Python notes and optional Docker/CBM): [Install (once per machine)](#install-once-per-machine) and [Start a session](#start-a-session).
+
 ## A (TSNEMP) Too Short Not Enough More Please by me, not AI
 
 ### Either a manual chat or an autonomous shell chat can apply code extremely quickly with nothing but Terminal Only.
@@ -298,13 +319,13 @@ Every git project needs a work mode on each machine before a chat may change its
 
 ## Install (once per machine)
 
-The setup scripts (`run.cmd` / `run.sh`) install the standalone Rust binaries (`llm_harness` / `llm_harness_engine`) along with `workflow_commands.txt`, `knowledge/`, `playbooks/`, and the frozen Python reference fallback into `~/.llm_harness` (with safe fingerprinted `.llm_harness` -> `.terminal-only` project migration in `rust/`). They first pull the latest changes when run from a git clone, keep a backup of the previous version, offer to install or update the optional code graph (CBM), install git when missing, and pause at the end so you can read the result.
+The setup scripts (`run.cmd` / `run.sh`) build and install the standalone Rust binaries (`llm_harness` / `llm_harness_engine`) along with `workflow_commands.txt`, `knowledge/`, and `playbooks/` into `~/.llm_harness` (`archive/harness.py` stays in the repo strictly as a historical reference; projects use `.terminal-only/` with safe fingerprinted migration from `.llm_harness/`). They first pull the latest changes when run from a git clone, keep a backup of the previous version, offer to install or update the optional code graph (CBM), install git when missing, and pause at the end so you can read the result.
 
 **Windows (PowerShell)**
 
-1.  Check that Python 3 and git are installed (the test suites run on Python 3.12 and 3.14):
+1.  Check that **Git** and **Rust (`cargo`)** are installed (`winget install Rustlang.Rustup` or [rustup.rs](https://rustup.rs/) to install Rust). Python 3 is only needed if you use agent host hooks (Claude Code / Codex / Antigravity) or run the Python test suites:
 
-        python --version; git --version
+        git --version; cargo --version; python --version
 
     To install Python on Windows, do not click the big highlighted Download button on python.org's download page: it gets "Installer (MSIX)", the Python install manager. Take "Windows installer (64-bit)" (the `.exe`) or the `.msi` instead, and tick the option that adds Python to PATH.
 
@@ -324,9 +345,9 @@ The setup scripts (`run.cmd` / `run.sh`) install the standalone Rust binaries (`
 
 **Linux / macOS (terminal)**
 
-1.  Check that Python 3 and git are installed (the test suites run on Python 3.12 and 3.14):
+1.  Check that **Git** and **Rust (`cargo`)** are installed ([rustup.rs](https://rustup.rs/)). Python 3 is only needed for agent host hooks or the Python test suites:
 
-        python3 --version; git --version
+        git --version; cargo --version; python3 --version
 
 2.  Clone the harness, for example into your home folder:
 
