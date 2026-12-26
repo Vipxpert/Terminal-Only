@@ -140,9 +140,30 @@ fn git_folder(root: &Path) -> Option<PathBuf> {
     dot.exists().then_some(dot)
 }
 
-/// Where a checkout keeps its own state (chats, messages, contract numbers, steward switch): its git folder's llm_harness, or the memory folder without git, as the engine's set_mode has it.
+/// Local runtime state folder name inside `.git/` (migrated from `OLD_STATE_DIR`).
+pub const STATE_DIR: &str = "terminal-only";
+pub const OLD_STATE_DIR: &str = "llm_harness";
+
+/// Resolve `<git_dir>/terminal-only`, safely migrating `<git_dir>/llm_harness` once if it exists and `terminal-only` does not.
+/// If rename fails (e.g. a running process holds a file open on Windows), falls back to `<git_dir>/llm_harness` until unlocked.
+pub fn git_state_subdir(git_dir: &Path) -> PathBuf {
+    let new = git_dir.join(STATE_DIR);
+    let old = git_dir.join(OLD_STATE_DIR);
+    if new.is_dir() {
+        return new;
+    }
+    if old.is_dir() {
+        if fs::rename(&old, &new).is_ok() || new.is_dir() {
+            return new;
+        }
+        return old;
+    }
+    new
+}
+
+/// Where a checkout keeps its own state (chats, messages, contract numbers, steward switch): its git folder's terminal-only, or the memory folder without git, as the engine's set_mode has it.
 pub fn own_state_dir(root: &Path) -> PathBuf {
-    git_folder(root).map_or_else(|| root.join(project_dir_name(root)), |g| g.join("llm_harness"))
+    git_folder(root).map_or_else(|| root.join(project_dir_name(root)), |g| git_state_subdir(&g))
 }
 
 /// The git folder all checkouts of the repository share: a worktree's commondir, else its own git folder.
@@ -156,7 +177,7 @@ fn common_git_folder(root: &Path) -> Option<PathBuf> {
 
 /// Where all checkouts of a repository keep what they share (script numbers and local settings in state.json, teams, groups, the desk).
 pub fn shared_state_dir(root: &Path) -> PathBuf {
-    common_git_folder(root).map_or_else(|| own_state_dir(root), |c| c.join("llm_harness"))
+    common_git_folder(root).map_or_else(|| own_state_dir(root), |c| git_state_subdir(&c))
 }
 
 /// Whether a path written from the project's root is in its memory folder, under either name.
@@ -191,7 +212,7 @@ pub fn renamed_lines(text: &str) -> String {
 // Comment (decision): 2026-12-23: a lock in the harness home let runs from two homes move one project at once, and the loser put back the old .gitignore, leaving the moved folder not ignored (rename-qa, 2 of 4 rounds); the project's git folder is what both runs share
 // Comment (decision): 2026-12-23: without git a lock file beside the memory folder stayed in the project root after every move, where a later git add -A would commit it (rename-qa, 10 of 10), so there the lock stays in the harness home, and move_project_dir's re-check keeps runs from two homes safe; never inside the folder, since Windows refuses to rename a folder with a file open in it
 pub fn move_lock_path(root: &Path) -> Option<PathBuf> {
-    common_git_folder(root).map(|g| g.join("llm_harness").join("memory_move.lock"))
+    common_git_folder(root).map(|g| git_state_subdir(&g).join("memory_move.lock"))
 }
 
 /// Put back the files a failed move changed, but not one somebody changed since.
@@ -309,7 +330,7 @@ mod tests {
         let r = project("movelock");
         assert_eq!(move_lock_path(&r), None, "without git the caller locks in the harness home");
         put(&r, ".git/HEAD", "ref: refs/heads/main\n");
-        assert_eq!(move_lock_path(&r), Some(r.join(".git").join("llm_harness").join("memory_move.lock")));
+        assert_eq!(move_lock_path(&r), Some(r.join(".git").join(STATE_DIR).join("memory_move.lock")));
         let _ = fs::remove_dir_all(&r);
     }
 
@@ -321,11 +342,23 @@ mod tests {
         put(&main, ".git/worktrees/wt/commondir", "../..\n");
         put(&wt, ".git", &format!("gitdir: {}\n", main.join(".git/worktrees/wt").display()));
         make_dirs(&plain).unwrap();
-        assert_eq!((own_state_dir(&main), shared_state_dir(&main)), (main.join(".git/llm_harness"), main.join(".git/llm_harness")));
-        assert_eq!(own_state_dir(&wt), main.join(".git/worktrees/wt/llm_harness"));
+        assert_eq!((own_state_dir(&main), shared_state_dir(&main)), (main.join(".git/terminal-only"), main.join(".git/terminal-only")));
+        assert_eq!(own_state_dir(&wt), main.join(".git/worktrees/wt/terminal-only"));
         assert_eq!(shared_state_dir(&wt).parent().unwrap().canonicalize().unwrap(), main.join(".git").canonicalize().unwrap());
         let mem = plain.join(project_dir_name(&plain));
         assert_eq!((own_state_dir(&plain), shared_state_dir(&plain)), (mem.clone(), mem));
+        let _ = fs::remove_dir_all(&r);
+    }
+
+    #[test]
+    fn git_state_subdir_migrates_old_folder_once() {
+        let r = project("statemigrate");
+        put(&r, ".git/HEAD", "ref: refs/heads/main\n");
+        put(&r, ".git/llm_harness/sessions.json", "{\"worker\":{}}\n");
+        let resolved = own_state_dir(&r);
+        assert_eq!(resolved, r.join(".git/terminal-only"));
+        assert!(r.join(".git/terminal-only/sessions.json").is_file());
+        assert!(!r.join(".git/llm_harness").exists());
         let _ = fs::remove_dir_all(&r);
     }
 

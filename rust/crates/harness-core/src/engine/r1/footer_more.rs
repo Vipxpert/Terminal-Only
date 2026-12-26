@@ -66,7 +66,7 @@ pub fn parked_allow_path() -> String {
             return dir.join("parked_allow.json").to_string_lossy().into_owned();
         }
     }
-    ".git/llm_harness/parked_allow.json".to_string()
+    ".git/terminal-only/parked_allow.json".to_string()
 }
 
 pub fn parked_allowed() -> HashSet<String> {

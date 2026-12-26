@@ -4,6 +4,8 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- `refactor(storage)`: migrate local git runtime state folder from `.git/llm_harness/` to `.git/terminal-only/` via `storage::git_state_subdir()` with automatic one-time rename and locked-file fallback.
+
 - `feat(maintenance)`: add `--backup [project|harness|all]`, `--restore <dir>`, `--reset-project [runtime|all]`, `--reset-harness`, and `--uninstall [hooks|all]` (explicitly clarifying project states are untouched) plus Menu 7 `Backup, reset & uninstall`, and align `docs/features.txt` and `README.md`.
 
 - `docs(onboarding)`: add a 3-step Quick Start near the top of `README.md`, update `Install` prerequisites to include Rust (`cargo`) and remove the archived `harness.py` fallback claim, and update `playbooks/intro.txt` to cover both auto-shell (Desk tab, Web UI, trusted checkpoints) and manual chat.

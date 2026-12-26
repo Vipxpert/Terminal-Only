@@ -379,7 +379,7 @@ pub fn sibling_checkouts() -> Vec<(String, String)> {
     if let Ok(rd) = std::fs::read_dir(Path::new(&common).join("worktrees")) {
         for e in rd.flatten() {
             let Ok(gd) = std::fs::read_to_string(e.path().join("gitdir")) else { continue };
-            out.push((parent(gd.trim()), e.path().join("llm_harness").to_string_lossy().into_owned()));
+            out.push((parent(gd.trim()), crate::storage::git_state_subdir(&e.path()).to_string_lossy().into_owned()));
         }
     }
     let here = _norm_ws(&cwd());

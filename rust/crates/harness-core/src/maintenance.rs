@@ -443,21 +443,21 @@ mod tests {
         fs::write(ws.join(".terminal-only/notes.md"), "- [N001] keep me\n").unwrap();
         fs::write(ws.join(".git/llm_harness/sessions.json"), "{\"worker\":{}}\n").unwrap();
 
-        // Runtime reset keeps .terminal-only/ and clears .git/llm_harness/
+        // Runtime reset migrates/clears .git/terminal-only/ and keeps .terminal-only/
         let (bk1, rem1) = reset_project(&ws, &backups, false, "100").unwrap();
         assert!(bk1.join("manifest.json").is_file());
         assert!(!rem1.is_empty());
         assert!(ws.join(".terminal-only/notes.md").is_file());
-        assert!(!ws.join(".git/llm_harness").exists());
+        assert!(!ws.join(".git/terminal-only").exists() && !ws.join(".git/llm_harness").exists());
 
-        // Restore brings .git/llm_harness/sessions.json back
+        // Restore brings .git/terminal-only/sessions.json back
         restore_backup(&bk1).unwrap();
-        assert!(ws.join(".git/llm_harness/sessions.json").is_file());
+        assert!(ws.join(".git/terminal-only/sessions.json").is_file());
 
         // Full reset removes both after backing up
         let (bk2, _) = reset_project(&ws, &backups, true, "200").unwrap();
         assert!(!ws.join(".terminal-only").exists());
-        assert!(!ws.join(".git/llm_harness").exists());
+        assert!(!ws.join(".git/terminal-only").exists());
         restore_backup(&bk2).unwrap();
         assert_eq!(fs::read_to_string(ws.join(".terminal-only/notes.md")).unwrap(), "- [N001] keep me\n");
 

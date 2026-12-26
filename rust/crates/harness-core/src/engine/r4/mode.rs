@@ -124,8 +124,8 @@ pub fn set_mode(mode: &str) {
     }
     gset(&GIT_DIR, &git_dir);
     let notes = gv(&WORKSPACE_NOTES_DIR);
-    let harness = if mode == "git" { os_path_join(&[&git_dir, "llm_harness"]) } else { notes.clone() };
-    let shared = if mode == "git" { os_path_join(&[&common, "llm_harness"]) } else { notes };
+    let harness = if mode == "git" { crate::storage::git_state_subdir(Path::new(&git_dir)).to_string_lossy().into_owned() } else { notes.clone() };
+    let shared = if mode == "git" { crate::storage::git_state_subdir(Path::new(&common)).to_string_lossy().into_owned() } else { notes };
     gset(&HARNESS_DIR, &harness);
     gset(&SHARED_DIR, &shared);
     gset(&HISTORY_DIR, &os_path_join(&[&harness, "history"]));
@@ -552,7 +552,7 @@ mod tests {
                 .collect();
             let got: Vec<_> = runs.into_iter().map(|t| t.join().unwrap()).collect();
             assert_eq!(got.iter().filter(|g| g.0).count(), 1, "round {round}: {got:?}");
-            assert!(r.join(".git/llm_harness/memory_move.lock").is_file() && !r.join(".terminal-only.move.lock").exists());
+            assert!(r.join(".git/terminal-only/memory_move.lock").is_file() && !r.join(".terminal-only.move.lock").exists());
             assert_eq!(std::fs::read_to_string(r.join(".gitignore")).unwrap(), ".llm_harness/\n.terminal-only/\n", "round {round}");
             assert_eq!(git_in(&r, &["check-ignore", ".terminal-only/git.json"]).0, 0, "round {round}: the moved folder is ignored");
             let _ = std::fs::remove_dir_all(&r);
