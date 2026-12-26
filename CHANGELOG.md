@@ -4,7 +4,7 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
-- `feat(maintenance)`: add `--backup [project|harness|all]`, `--restore <dir>`, `--reset-project [runtime|all]`, and `--reset-harness` (each destructive reset saves an automatic timestamped backup first).
+- `feat(maintenance)`: add `--backup [project|harness|all]`, `--restore <dir>`, `--reset-project [runtime|all]`, and `--reset-harness` plus Menu 7 `Backup & reset` (each destructive reset saves an automatic timestamped backup first).
 
 - `docs(onboarding)`: add a 3-step Quick Start near the top of `README.md`, update `Install` prerequisites to include Rust (`cargo`) and remove the archived `harness.py` fallback claim, and update `playbooks/intro.txt` to cover both auto-shell (Desk tab, Web UI, trusted checkpoints) and manual chat.
 

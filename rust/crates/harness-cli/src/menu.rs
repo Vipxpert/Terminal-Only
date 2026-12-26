@@ -232,6 +232,7 @@ impl<'a, R: BufRead, W: Write, F: FnMut(&Path) -> Result<(), String>> Menu<'a, R
             "allowlist" => Self::allowlist,
             "switches" => Self::switches,
             "more-switches" => Self::more_switches,
+            "backup-reset" => Self::backup_reset,
             "project-switch" => |m| {
                 m.switch_project();
             },
@@ -693,6 +694,79 @@ impl<'a, R: BufRead, W: Write, F: FnMut(&Path) -> Result<(), String>> Menu<'a, R
                 self.command(switches::pace_cli, "--pace", &[next, "--global"]);
             } else {
                 self.command(swarmlife::session_surgery_cli, "--session-surgery", &[match surgery.as_str() { "off" => "shadow", "shadow" => "on", _ => "off" }]);
+            }
+        }
+    }
+
+    fn backup_reset(&mut self) {
+        use harness_core::maintenance;
+        let rows = [
+            Row::new("Backup project & harness", "", "Snapshot this project's memory/state and global harness settings into ~/.llm_harness/.backups/."),
+            Row::new("Backup this project only", "", "Snapshot .terminal-only/ and local runtime state for this project."),
+            Row::new("Restore from a backup", "", "Restore a project or harness snapshot from a backup folder path."),
+            Row::new("Reset project runtime state", "", "Backs up first, then clears local sessions, locks and desk queue while keeping .terminal-only/."),
+            Row::new("Reset project completely", "", "Backs up first, then removes local runtime state and .terminal-only/ (leaves code and git untouched)."),
+            Row::new("Reset global harness state", "", "Backs up first, then clears global trust, pace, desk and project list (keeps binaries, rules and knowledge)."),
+        ];
+        let Some(i) = self.pick("Backup & reset", "", &rows, 0) else { return };
+        self.page(&rows[i].label);
+        let backups = maintenance::default_backups_dir();
+        let stamp = maintenance::now_stamp();
+        match i {
+            0 => {
+                let r1 = maintenance::backup_project(&self.ws, &backups, &stamp);
+                let r2 = maintenance::backup_harness(&maintenance::harness_home_dir(), &backups, &stamp);
+                match (r1, r2) {
+                    (Ok(p1), Ok(p2)) => {
+                        self.ui.say(&format!("  Project backup: {}", p1.display()));
+                        self.ui.say(&format!("  Harness backup: {}", p2.display()));
+                    }
+                    (Err(e), _) | (_, Err(e)) => self.ui.say(&format!("  Not done: {e}")),
+                }
+            }
+            1 => match maintenance::backup_project(&self.ws, &backups, &stamp) {
+                Ok(p) => self.ui.say(&format!("  Project backup: {}", p.display())),
+                Err(e) => self.ui.say(&format!("  Not done: {e}")),
+            },
+            2 => {
+                let Some(dir) = self.ui.ask_text("backup folder path") else { return };
+                match maintenance::restore_backup(Path::new(&dir)) {
+                    Ok(msg) => self.ui.say(&format!("  Restored: {msg}")),
+                    Err(e) => self.ui.say(&format!("  Not done: {e}")),
+                }
+            }
+            3 => {
+                if self.ui.confirm("Back up and reset local runtime state for this project (keeps .terminal-only/)?") {
+                    match maintenance::reset_project(&self.ws, &backups, false, &stamp) {
+                        Ok((bk, rem)) => {
+                            self.ui.say(&format!("  Backup saved: {}", bk.display()));
+                            self.ui.say(&format!("  Cleared {} path(s).", rem.len()));
+                        }
+                        Err(e) => self.ui.say(&format!("  Not done: {e}")),
+                    }
+                }
+            }
+            4 => {
+                if self.ui.confirm("Back up and completely remove .terminal-only/ and runtime state for this project?") {
+                    match maintenance::reset_project(&self.ws, &backups, true, &stamp) {
+                        Ok((bk, rem)) => {
+                            self.ui.say(&format!("  Backup saved: {}", bk.display()));
+                            self.ui.say(&format!("  Removed {} path(s).", rem.len()));
+                        }
+                        Err(e) => self.ui.say(&format!("  Not done: {e}")),
+                    }
+                }
+            }
+            _ => {
+                if self.ui.confirm("Back up and reset global harness runtime state (keeps binaries, rules and knowledge)?") {
+                    match maintenance::reset_harness(&maintenance::harness_home_dir(), &backups, &stamp) {
+                        Ok((bk, rem)) => {
+                            self.ui.say(&format!("  Backup saved: {}", bk.display()));
+                            self.ui.say(&format!("  Cleared {} item(s).", rem.len()));
+                        }
+                        Err(e) => self.ui.say(&format!("  Not done: {e}")),
+                    }
+                }
             }
         }
     }
