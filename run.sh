@@ -199,8 +199,15 @@ fi
 # Comment (decision): the version is read as text from the VERSION line of harness.py (or Rust consts.rs when harness.py is absent), so it needs neither Python nor a working install, and the installed one is read before the files are replaced
 version_of() { sed -n 's/^VERSION = "\(.*\)".*/\1/p' "$1" 2>/dev/null | head -n 1; }
 rust_version_of() { sed -n 's/^pub const VERSION: &str = "\(.*\)".*/\1/p' "$1" 2>/dev/null | head -n 1; }
-# Comment (decision): an install with the launcher keeps the version line in harness_core.py, and harness.py is the launcher
-installed_version() { v=$(version_of "$TARGET_DIR/harness_core.py"); [ -n "$v" ] || v=$(version_of "$TARGET_DIR/harness.py"); printf '%s' "$v"; }
+# Comment (decision): an install with the launcher keeps the version line in harness_core.py, and harness.py is the launcher; pure-Rust installs report from bin/llm_harness --version
+installed_version() {
+    v=$(version_of "$TARGET_DIR/harness_core.py")
+    [ -n "$v" ] || v=$(version_of "$TARGET_DIR/harness.py")
+    if [ -z "$v" ] && [ -x "$TARGET_DIR/bin/llm_harness" ]; then
+        v=$("$TARGET_DIR/bin/llm_harness" --version 2>/dev/null | head -n 1 || true)
+    fi
+    printf '%s' "$v"
+}
 AVAILABLE=$(version_of "$SOURCE_DIR/harness.py")
 [ -n "$AVAILABLE" ] || AVAILABLE=$(rust_version_of "$SOURCE_DIR/rust/crates/harness-core/src/engine/r1/consts.rs")
 INSTALLED_BEFORE=$(installed_version)
@@ -413,6 +420,16 @@ chmod 644 "$TARGET_DIR/workflow_commands.txt"
 cp "$SOURCE_DIR/run.sh" "$TARGET_DIR/run.sh" && chmod 755 "$TARGET_DIR/run.sh"
 printf '%s\n' "$SOURCE_DIR" > "$TARGET_DIR/source_dir.txt"
 sync_rust_bin
+if [ -z "$ENGINE_BIN" ] && [ -x "$TARGET_DIR/bin/llm_harness_engine" ]; then
+    ENGINE_BIN="$TARGET_DIR/bin/llm_harness_engine"
+    "$ENGINE_BIN" --install-step ensure-git 2>/dev/null || true
+    "$ENGINE_BIN" --install-step setup-extras 2>/dev/null || true
+fi
+if [ ! -x "$TARGET_DIR/bin/llm_harness" ] && [ ! -x "$TARGET_DIR/bin/llm_harness_engine" ] && [ ! -f "$TARGET_DIR/harness.py" ]; then
+    echo "ERROR: No native Terminal-Only binary was installed (and no archived harness.py is in $TARGET_DIR)."
+    echo "Install Rust (https://rustup.rs), reopen your terminal, and re-run run.sh."
+    exit 1
+fi
 rm -f "$TARGET_DIR/llm-harness.sh"
 echo "Start the menu with: $TARGET_DIR/run.sh (it keeps the harness up to date with $SOURCE_DIR)"
 # Comment (decision): keep the five newest backups, since every update after an edit makes one

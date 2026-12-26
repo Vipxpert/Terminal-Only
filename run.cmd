@@ -344,6 +344,16 @@ for /f "skip=5 delims=" %%B in ('dir /b /ad /o-n "%TARGET_DIR%\.backups" 2^>nul'
 for /f "skip=2 delims=" %%B in ('dir /b /ad /o-n "%TARGET_DIR%\.setup-tmp-*" 2^>nul') do rd /s /q "%TARGET_DIR%\%%B"
 copy /y "%SOURCE_DIR%run.cmd" "%TARGET_DIR%\run.cmd" >nul && echo Start the menu with: %TARGET_DIR%\run.cmd (its u updates the harness from %SOURCE_DIR%)
 call :sync_rust_bin
+if not defined ENGINE_BIN if exist "%TARGET_DIR%\bin\llm_harness_engine.exe" (
+    set "ENGINE_BIN=%TARGET_DIR%\bin\llm_harness_engine.exe"
+    "%TARGET_DIR%\bin\llm_harness_engine.exe" --install-step ensure-git 2>nul
+    "%TARGET_DIR%\bin\llm_harness_engine.exe" --install-step setup-extras 2>nul
+)
+if not exist "%TARGET_DIR%\bin\llm_harness.exe" if not exist "%TARGET_DIR%\bin\llm_harness_engine.exe" if not exist "%TARGET_DIR%\harness.py" (
+    echo ERROR: No native Terminal-Only binary was installed ^(and no archived harness.py is in %TARGET_DIR%^).
+    echo Install Rust ^(winget install Rustlang.Rustup  or  https://rustup.rs^), reopen your terminal, and run run.cmd again.
+    goto :failed
+)
 
 echo.
 if defined PULL_FAILED (
@@ -352,7 +362,14 @@ if defined PULL_FAILED (
     echo Setup successful.
 )
 echo Harness installed at: %TARGET_DIR%
-if exist "%TARGET_DIR%\harness_core.py" (call :getver "%TARGET_DIR%\harness_core.py" INSTALLED_NOW) else call :getver "%TARGET_DIR%\harness.py" INSTALLED_NOW
+set "INSTALLED_NOW=none"
+if exist "%TARGET_DIR%\bin\llm_harness.exe" (
+    for /f "tokens=*" %%V in ('"%TARGET_DIR%\bin\llm_harness.exe" --version 2^>nul') do set "INSTALLED_NOW=%%V"
+) else if exist "%TARGET_DIR%\harness_core.py" (
+    call :getver "%TARGET_DIR%\harness_core.py" INSTALLED_NOW
+) else if exist "%TARGET_DIR%\harness.py" (
+    call :getver "%TARGET_DIR%\harness.py" INSTALLED_NOW
+)
 echo Installed version now: %INSTALLED_NOW%
 if "%EXISTING%"=="1" echo Harness backup at: %BACKUP_DIR%
 if defined PULL_FAILED (
@@ -388,8 +405,11 @@ if not "%EXIT_CODE%"=="0" (
 echo.
 if exist "%TARGET_DIR%\bin\llm_harness.exe" (
     "%TARGET_DIR%\bin\llm_harness.exe" --menu %*
-) else (
+) else if exist "%TARGET_DIR%\harness.py" (
     python "%TARGET_DIR%\harness.py" --menu %*
+) else (
+    echo ERROR: Terminal-Only binary not found at %TARGET_DIR%\bin\llm_harness.exe. Install Rust ^(https://rustup.rs^) and re-run run.cmd.
+    set "EXIT_CODE=1"
 )
 if defined LLM_HARNESS_PAUSE pause
 exit /b

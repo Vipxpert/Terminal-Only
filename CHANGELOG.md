@@ -4,6 +4,8 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- `fix(install)`: fix fresh-machine installs in `run.cmd` and `run.sh` so `ensure-git` / `setup-extras` run once the native Rust engine is built, `Installed version now` reads from `bin/llm_harness --version`, and missing Rust/Cargo fails cleanly with install guidance instead of claiming success and crashing on missing `harness.py`.
+
 - `feat(probe)`: add pure-Rust `.zip` archive listing (`@PROBE /file.zip`) and stored-entry inspection (`@PROBE /file.zip | Entry | <name>`).
 
 - `feat(verdicts)`: scope `@VERDICTS stale` to the current session by default (adding `@VERDICTS stale all` for repo-wide), cap stale output at 25 rows with a summary count, collapse verdicts on deleted paths, add `@VERDICTS prune-deleted`, and update `playbooks/review.txt`.
