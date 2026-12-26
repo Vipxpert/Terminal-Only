@@ -4,6 +4,8 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- `feat(verdicts)`: scope `@VERDICTS stale` to the current session by default (adding `@VERDICTS stale all` for repo-wide), cap stale output at 25 rows with a summary count, collapse verdicts on deleted paths, add `@VERDICTS prune-deleted`, and update `playbooks/review.txt`.
+
 - `fix(guard)`: prompt `[y/N]` inline at the terminal in manual chat when an edit overlaps a parked branch or `main`-drift file (saving `--allow-parked <ref>` immediately on `y` instead of forcing a separate standalone CLI command).
 
 - `docs(rules)`: fold upfront "need the user first" preparation (front-loading trust, pulls, conflicting merges, setup, and blocking preferences before starting multi-slice work) directly into the default `[L1-Pace]` (`pace-autonomous`) rule.

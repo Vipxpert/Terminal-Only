@@ -1821,6 +1821,8 @@
                             ├── confirm_verdict_cli() (L293-L329)
                             ├── clear_verdicts() (L332-L362)
                             ├── session_value() (L364-L366)
+                            ├── verdict_target_deleted() (L372-L375)
+                            ├── prune_deleted_verdicts() (L378-L404)
                             ├── list_verdicts() (L369-L438)
                             ├── norm_remote() (L446-L458)
                             ├── folder_remotes() (L461-L477)
@@ -1833,6 +1835,7 @@
                             ├── links_due() (L624-L647)
                             ├── _foot_link() (L650-L660)
                             └── tests() (L663-L689)
+                                ├── verdict_target_deleted_detects_missing_paths_only() (L755-L765)
                                 └── remotes_and_dates_match_python() (L669-L688)
                         ├── checks.rs
                             ├── PreImage() (L14-L17)
@@ -2449,6 +2452,7 @@
                             ├── join_reads() (L92-L106)
                             ├── read_only() (L74-L76)
                             └── tests() (L79-L103)
+                                ├── the_listings_and_help_may_wait_but_no_line_that_writes() (L141-L152)
                                 └── reads_wait_on_the_split_and_join_the_claiming_script_once() (L83-L102)
                         ├── extras.rs
                             ├── agy_allow_in() (L16-L63)

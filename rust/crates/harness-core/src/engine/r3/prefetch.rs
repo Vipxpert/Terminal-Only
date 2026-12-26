@@ -18,10 +18,10 @@ pub fn is_readonly_prefetch_line(line: &str) -> bool {
         "TREE" => arg.split_whitespace().next() == Some("check"),
         "GIT_STATUS" => arg.is_empty(),
         "GIT_COMPARE" | "SESSIONS" | "HISTORY" | "NOTE_LIST" | "CONTRACTS" | "HELP" => true,
-        // Comment (decision): PM-234 (2026-12-23): list_verdicts only lists, except its 'clear' form, which drops the verdicts it names; the same test as the handler's keeps the two in step
+        // Comment (decision): PM-234 (2026-12-23): list_verdicts only lists, except its 'clear' and 'prune-deleted' forms, which mutate verdicts.json; the same test as the handler's keeps the two in step
         "VERDICTS" => {
             let al = arg.to_lowercase();
-            !(al == "clear" || al.starts_with("clear "))
+            !(al == "clear" || al.starts_with("clear ") || al == "prune-deleted" || al == "prune")
         }
         _ => false,
     }

@@ -365,7 +365,45 @@ fn session_value(v: &Value) -> Option<&Value> {
     v.get("session").filter(|s| !s.is_null())
 }
 
-/// @VERDICTS [all | stale | session <name> | find <words> | clear [<words>]]: verdicts as path, tree description and conclusion; a parent verdict hides children that say the same; find lists every chat's verdicts whose aim, path or note hold the words; clear drops this chat's own (clear_verdicts).
+/// Maximum live stale verdicts printed before collapsing the rest into a summary count.
+const STALE_CAP: usize = 25;
+
+/// True when a verdict targets a specific path that no longer exists on disk.
+pub(crate) fn verdict_target_deleted(target: &str, root: &Path) -> bool {
+    let base = target.split('#').next().unwrap_or("").trim();
+    !base.is_empty() && !root.join(base).exists()
+}
+
+/// @VERDICTS prune-deleted: remove verdicts whose target paths no longer exist on disk.
+pub fn prune_deleted_verdicts() {
+    let mut gone: Vec<String> = Vec::new();
+    let root = Path::new(".");
+    {
+        let _lock = state_lock("prune_deleted_verdicts");
+        let mut data = load_json(&verdicts_path(), json!({"verdicts": {}}));
+        for (key, target, _v) in verdict_items(&data["verdicts"]) {
+            if verdict_target_deleted(&target, root) {
+                if let Some(o) = data["verdicts"].as_object_mut() {
+                    o.remove(&key);
+                }
+                gone.push(target);
+            }
+        }
+        if !gone.is_empty() {
+            save_json(&verdicts_path(), &data);
+        }
+    }
+    if gone.is_empty() {
+        print("  [VERDICTS] no verdicts on deleted paths to prune");
+    } else {
+        gone.sort();
+        let sample: Vec<String> = gone.iter().take(8).map(|g| format!("/{g}")).collect();
+        let more = if gone.len() > 8 { format!(" (+{} more)", gone.len() - 8) } else { String::new() };
+        print(&format!("  [VERDICTS PRUNED] {} verdict(s) on deleted paths: {}{}", gone.len(), sample.join(", "), more));
+    }
+}
+
+/// @VERDICTS [all | stale [all] | prune-deleted | session <name> | find <words> | clear [<words>]]: verdicts as path, tree description and conclusion; a parent verdict hides children that say the same; stale defaults to the current session (use 'stale all' for repo-wide), collapses deleted paths, and caps long lists; find lists every chat's verdicts whose aim, path or note hold the words; clear drops this chat's own (clear_verdicts).
 pub fn list_verdicts(arg: &str) {
     let data = load_json(&verdicts_path(), json!({"verdicts": {}})).get("verdicts").cloned().unwrap_or(json!({}));
     let a = arg.trim();
@@ -378,14 +416,40 @@ pub fn list_verdicts(arg: &str) {
         clear_verdicts(a.get(5..).unwrap_or("").trim());
         return;
     }
+    if al == "prune-deleted" || al == "prune" {
+        prune_deleted_verdicts();
+        return;
+    }
+    let is_stale_all = al == "stale all";
+    let is_stale = al == "stale" || is_stale_all;
     let mut rows = sorted_items(&data);
+    let mut hidden_other_stale = 0usize;
     let label;
     if al.starts_with("session ") {
         let who = after_word(a).trim().to_string();
         rows.retain(|r| r.2.get("session").and_then(Value::as_str) == Some(who.as_str()));
         label = format!("session {}", who);
-    } else if al == "all" || al == "stale" {
+    } else if al == "all" || is_stale_all {
         label = al.clone();
+    } else if al == "stale" {
+        if let Some(me) = sess().filter(|s| !s.is_empty()) {
+            // Comment (decision): owner 2026-12-26: unbounded repo-wide '@VERDICTS stale' dumped ~90 historical/deleted entries during @PLAYBOOK review; scope default '@VERDICTS stale' to this session and require '@VERDICTS stale all' for repo-wide
+            let mut mine = Vec::new();
+            for r in rows {
+                if r.2.get("session").and_then(Value::as_str) == Some(me.as_str()) {
+                    mine.push(r);
+                } else {
+                    let (new, changed, gone) = verdict_changes(&r.2, &r.1);
+                    if !(new.is_empty() && changed.is_empty() && gone.is_empty()) {
+                        hidden_other_stale += 1;
+                    }
+                }
+            }
+            rows = mine;
+            label = format!("stale, session {}", me);
+        } else {
+            label = "stale all".into();
+        }
     } else if al.starts_with("find ") {
         // Comment (decision): owner 2026-12-14: a feature's verdicts are fetched by the words of its aim, every chat's, with the tree's description of each path, so the code to read is found from them
         let want: Vec<String> = after_word(a).to_lowercase().split_whitespace().map(String::from).collect();
@@ -401,7 +465,10 @@ pub fn list_verdicts(arg: &str) {
         label = "all".into();
     }
     print(&format!("\n=== VERDICTS ({}) ===", label));
-    let mut shown = 0;
+    let mut shown = 0usize;
+    let mut capped = 0usize;
+    let mut deleted_paths: Vec<String> = Vec::new();
+    let root = Path::new(".");
     for (key, p, v) in &rows {
         let base = p.split('#').next().unwrap();
         let above: Vec<(&String, &Value)> = rows.iter().filter(|(k2, q, w)| k2 != key && !q.contains('#') && session_value(w) == session_value(v) && (base == q || base.starts_with(&format!("{}/", q)) || q.is_empty())).map(|(_, q, w)| (q, w)).collect();
@@ -417,7 +484,15 @@ pub fn list_verdicts(arg: &str) {
             }
         }
         let (new, changed, gone) = verdict_changes(v, p);
-        if al == "stale" && new.is_empty() && changed.is_empty() && gone.is_empty() {
+        if is_stale && new.is_empty() && changed.is_empty() && gone.is_empty() {
+            continue;
+        }
+        if is_stale && verdict_target_deleted(p, root) {
+            deleted_paths.push(format!("/{p}"));
+            continue;
+        }
+        if is_stale && shown >= STALE_CAP {
+            capped += 1;
             continue;
         }
         let when = when_ago(now() - v.get("time").and_then(Value::as_f64).unwrap_or_else(now));
@@ -432,7 +507,18 @@ pub fn list_verdicts(arg: &str) {
         }
         shown += 1;
     }
-    if shown == 0 {
+    if capped > 0 {
+        print(&format!("  (... and {} more stale verdict(s); use '@VERDICTS session <name>' or '@VERDICTS find <words>' to narrow)", capped));
+    }
+    if !deleted_paths.is_empty() {
+        let sample: Vec<&str> = deleted_paths.iter().take(5).map(String::as_str).collect();
+        let more = if deleted_paths.len() > 5 { format!(" (+{} more)", deleted_paths.len() - 5) } else { String::new() };
+        print(&format!("  ({} stale verdict(s) on deleted paths collapsed: {}{} — run '@VERDICTS prune-deleted' to remove them)", deleted_paths.len(), sample.join(", "), more));
+    }
+    if hidden_other_stale > 0 {
+        print(&format!("  ({} stale verdict(s) in other sessions hidden; '@VERDICTS stale all' lists all)", hidden_other_stale));
+    }
+    if shown == 0 && deleted_paths.is_empty() && hidden_other_stale == 0 {
         print("  (none)");
     }
 }
@@ -664,6 +750,19 @@ mod tests {
     use super::*;
     use std::io::Write as _;
     use std::process::{Command, Stdio};
+
+    #[test]
+    fn verdict_target_deleted_detects_missing_paths_only() {
+        let dir = std::env::temp_dir().join(format!("verdict-del-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&dir);
+        std::fs::write(dir.join("alive.rs"), "fn main() {}\n").unwrap();
+        assert!(!verdict_target_deleted("alive.rs", &dir));
+        assert!(!verdict_target_deleted("alive.rs#main", &dir));
+        assert!(!verdict_target_deleted("", &dir));
+        assert!(verdict_target_deleted("gone.rs", &dir));
+        assert!(verdict_target_deleted("gone_dir/file.rs#sym", &dir));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn remotes_and_dates_match_python() {
