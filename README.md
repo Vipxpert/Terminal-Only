@@ -363,6 +363,16 @@ The setup scripts (`run.cmd` / `run.sh`) build and install the standalone Rust b
 
 The menu lists your projects with three more choices: `p` pastes a project folder path, `s` is paste mode (a workaround for a window that cannot take a pasted script, such as Command Prompt or the old PowerShell console: each Enter runs the harness script you copied from a chat; a second Enter on the same script asks for the next one, `r` runs it again, `q` goes back), and `u` pulls and installs the latest harness without leaving the menu (chats use it from their next call; restart the launcher for the new menu itself). A project's screen starts with `1) initialize project`, which prints what a new chat needs.
 
+### Backup, reset & uninstall
+
+Available in **Menu 7 (`Settings -> Backup, reset & uninstall`)** or directly from your terminal (every reset and full uninstall saves a timestamped backup first):
+
+- `llm_harness --backup [project|harness|all]` and `--restore <backup-dir>`: snapshot or restore project memory/state and global settings.
+- `llm_harness --reset-project [runtime|all]`: `runtime` clears local sessions, locks, and desk queue while keeping `.terminal-only/`; `all` un-initializes the project (leaves your code and git history untouched).
+- `llm_harness --reset-harness`: clears global runtime state while keeping binaries, rules, playbooks, and knowledge.
+- `llm_harness --uninstall hooks`: disconnects Terminal-Only hooks from Claude Code, Codex, Antigravity, and OpenCode while keeping binaries and projects untouched.
+- `llm_harness --uninstall all`: disconnects all AI hooks, saves a final settings backup, and removes `~/.llm_harness/`. **Does not touch your project repositories or their `.terminal-only/` project states.**
+
 ## Start a session
 
 Initialize the project folder you want to work on (or pick the project in the menu that a bare `llm_harness` / `run.cmd` / `run.sh` call opens, or via the Web UI's **Initialize project** button).

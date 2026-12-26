@@ -222,6 +222,7 @@ fn main_run() -> Result<i32, String> {
     if has(&argv, "--restore") { return crate::maintenance::restore_cli(); }
     if has(&argv, "--reset-project") { return crate::maintenance::reset_project_cli(); }
     if has(&argv, "--reset-harness") { return crate::maintenance::reset_harness_cli(); }
+    if has(&argv, "--uninstall") { return crate::maintenance::uninstall_cli(); }
     if has(&argv, "--confirm-verdict") { confirm_verdict_cli(); return Ok(0); }
     // Comment (decision): a bare call at a terminal opens the menu; any flag, a piped script and --workspace keep their exact behaviour, since chats and host apps rely on that output; --menu asks for the menu explicitly, for a launcher or a test
     if has(&argv, "--menu") || (argv.len() == 1 && stdin_tty) {

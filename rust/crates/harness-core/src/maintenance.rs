@@ -314,6 +314,120 @@ pub fn reset_harness_cli() -> Result<i32, String> {
     Ok(0)
 }
 
+/// Remove Terminal-Only hooks from Claude Code, Codex, Antigravity, and OpenCode without touching binaries or projects.
+pub fn uninstall_hooks(home_dir: &Path, xdg_config: Option<&Path>) -> Vec<String> {
+    let mut notes = Vec::new();
+    let py = if cfg!(windows) { "python" } else { "python3" };
+    for (label, script) in [
+        ("Claude Code", "install_hooks.py"),
+        ("Codex", "install_codex_hooks.py"),
+        ("Antigravity", "install_antigravity_hooks.py"),
+    ] {
+        let p = home_dir.join(script);
+        if p.is_file() {
+            match std::process::Command::new(py).arg(&p).arg("--uninstall").output() {
+                Ok(out) if out.status.success() => notes.push(format!("{label}: hooks removed")),
+                Ok(out) => notes.push(format!("{label}: uninstall exited {} ({})", out.status.code().unwrap_or(1), String::from_utf8_lossy(&out.stderr).trim())),
+                Err(e) => notes.push(format!("{label}: could not run {script} ({e})")),
+            }
+        }
+    }
+    let oc_base = xdg_config.map(PathBuf::from).unwrap_or_else(|| {
+        std::env::var("XDG_CONFIG_HOME")
+            .map(PathBuf::from)
+            .unwrap_or_else(|_| {
+                let u = std::env::var("USERPROFILE").or_else(|_| std::env::var("HOME")).unwrap_or_else(|_| ".".into());
+                PathBuf::from(u).join(".config")
+            })
+    });
+    let oc_idx = oc_base.join("opencode/plugins/terminal-only/index.ts");
+    if oc_idx.is_file() {
+        let disabled = oc_base.join("opencode/plugins/terminal-only/index.ts.disabled");
+        match fs::rename(&oc_idx, &disabled) {
+            Ok(_) => notes.push("OpenCode: plugin disabled (index.ts -> index.ts.disabled)".into()),
+            Err(e) => notes.push(format!("OpenCode: could not disable plugin ({e})")),
+        }
+    }
+    if notes.is_empty() {
+        notes.push("no installed host hooks found".into());
+    }
+    notes
+}
+
+/// Uninstall Terminal-Only globally: disconnect all AI host hooks, save a final settings backup outside `home_dir`, and remove `home_dir`.
+/// Never touches any project repository or its `.terminal-only/` / `.git/` project state.
+pub fn uninstall_all(home_dir: &Path, backup_parent: &Path, xdg_config: Option<&Path>, stamp: &str) -> Result<(PathBuf, Vec<String>, bool), String> {
+    let hook_notes = uninstall_hooks(home_dir, xdg_config);
+    let backup = backup_harness(home_dir, backup_parent, stamp)?;
+    let mut partial = false;
+    if home_dir.is_dir() {
+        if fs::remove_dir_all(home_dir).is_err() {
+            // On Windows the running executable inside home_dir/bin/ may be locked; remove everything else cleanly.
+            partial = true;
+            if let Ok(rd) = fs::read_dir(home_dir) {
+                for ent in rd.flatten() {
+                    let p = ent.path();
+                    if p.is_dir() {
+                        let _ = fs::remove_dir_all(&p);
+                    } else {
+                        let _ = fs::remove_file(&p);
+                    }
+                }
+            }
+        }
+    }
+    Ok((backup, hook_notes, partial))
+}
+
+/// CLI handler: `--uninstall [hooks|all] [--yes]`
+pub fn uninstall_cli() -> Result<i32, String> {
+    let argv = crate::engine::r2::pyutil::sys_argv();
+    let yes = argv.iter().any(|a| a == "--yes" || a == "-y");
+    let mode = argv.iter().position(|a| a == "--uninstall").and_then(|i| argv.get(i + 1)).filter(|s| !s.starts_with('-')).map(|s| s.to_lowercase()).unwrap_or_else(|| "hooks".into());
+    let home = harness_home_dir();
+    match mode.as_str() {
+        "hooks" => {
+            if !yes {
+                let prompt = "  Disconnect Terminal-Only hooks from Claude Code, Codex, Antigravity and OpenCode (keeps binaries and all project states untouched)? [y/N]: ";
+                if crate::engine::r1::journal::ask_console(prompt, true).as_deref() != Some("y") {
+                    println!("  [CANCELLED] nothing changed.");
+                    return Ok(0);
+                }
+            }
+            for line in uninstall_hooks(&home, None) {
+                println!("  [UNINSTALL HOOKS] {line}");
+            }
+            println!("  Note: Terminal-Only binaries and all project states (.terminal-only/) were NOT touched.");
+        }
+        "all" => {
+            if !yes {
+                let prompt = format!("  Uninstall Terminal-Only from {} and disconnect all AI hooks? Your project repositories and their .terminal-only/ project states will NOT be touched. A final settings backup will be saved first. [y/N]: ", home.display());
+                if crate::engine::r1::journal::ask_console(&prompt, true).as_deref() != Some("y") {
+                    println!("  [CANCELLED] nothing changed.");
+                    return Ok(0);
+                }
+            }
+            let backup_parent = std::env::temp_dir().join("terminal-only-uninstall-backups");
+            let (bk, notes, partial) = uninstall_all(&home, &backup_parent, None, &now_stamp())?;
+            for line in notes {
+                println!("  [UNINSTALL HOOKS] {line}");
+            }
+            println!("  [BACKUP] final harness settings saved to {}", bk.display());
+            if partial {
+                println!("  [UNINSTALL] removed harness files; close this terminal and delete {} to remove the running binary.", home.display());
+            } else {
+                println!("  [UNINSTALL] removed {}", home.display());
+            }
+            println!("  Note: Your project repositories and their .terminal-only/ project states were NOT touched (use --reset-project all inside a project if you want to remove project state too).");
+        }
+        other => {
+            println!("Usage: --uninstall [hooks|all] [--yes] (got '{other}')");
+            return Ok(1);
+        }
+    }
+    Ok(0)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -377,6 +491,33 @@ mod tests {
 
         restore_backup(&bk).unwrap();
         assert_eq!(fs::read_to_string(home.join("trust.json")).unwrap(), "{\"x\":1}");
+
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn uninstall_all_disables_hooks_saves_backup_and_leaves_projects_untouched() {
+        let base = std::env::temp_dir().join(format!("maint-uninst-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+        let home = base.join(".llm_harness");
+        let xdg = base.join("xdg");
+        let bk_parent = base.join("outside_backups");
+        let proj = base.join("my_project");
+        make_dirs(&home).unwrap();
+        make_dirs(&xdg.join("opencode/plugins/terminal-only")).unwrap();
+        make_dirs(&proj.join(".terminal-only")).unwrap();
+        fs::write(home.join("pace.json"), "{\"level\":\"autonomous\"}").unwrap();
+        fs::write(xdg.join("opencode/plugins/terminal-only/index.ts"), "export default {}").unwrap();
+        fs::write(proj.join(".terminal-only/notes.md"), "- [N001] keep").unwrap();
+
+        let (bk, notes, partial) = uninstall_all(&home, &bk_parent, Some(&xdg), "400").unwrap();
+        assert!(!partial);
+        assert!(notes.iter().any(|n| n.contains("OpenCode: plugin disabled")));
+        assert!(!xdg.join("opencode/plugins/terminal-only/index.ts").exists());
+        assert!(xdg.join("opencode/plugins/terminal-only/index.ts.disabled").is_file());
+        assert!(bk.join("pace.json").is_file());
+        assert!(!home.exists());
+        assert_eq!(fs::read_to_string(proj.join(".terminal-only/notes.md")).unwrap(), "- [N001] keep");
 
         let _ = fs::remove_dir_all(&base);
     }

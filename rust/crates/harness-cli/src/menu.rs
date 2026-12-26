@@ -707,8 +707,10 @@ impl<'a, R: BufRead, W: Write, F: FnMut(&Path) -> Result<(), String>> Menu<'a, R
             Row::new("Reset project runtime state", "", "Backs up first, then clears local sessions, locks and desk queue while keeping .terminal-only/."),
             Row::new("Reset project completely", "", "Backs up first, then removes local runtime state and .terminal-only/ (leaves code and git untouched)."),
             Row::new("Reset global harness state", "", "Backs up first, then clears global trust, pace, desk and project list (keeps binaries, rules and knowledge)."),
+            Row::new("Disconnect AI apps (uninstall hooks)", "", "Removes Terminal-Only hooks from Claude Code, Codex, Antigravity and OpenCode; keeps binaries and all project states untouched."),
+            Row::new("Uninstall Terminal-Only", "", "Disconnects all AI hooks, saves a final settings backup, and removes ~/.llm_harness/. Does NOT touch your project repositories or .terminal-only/ states."),
         ];
-        let Some(i) = self.pick("Backup & reset", "", &rows, 0) else { return };
+        let Some(i) = self.pick("Backup, reset & uninstall", "", &rows, 0) else { return };
         self.page(&rows[i].label);
         let backups = maintenance::default_backups_dir();
         let stamp = maintenance::now_stamp();
@@ -757,12 +759,40 @@ impl<'a, R: BufRead, W: Write, F: FnMut(&Path) -> Result<(), String>> Menu<'a, R
                     }
                 }
             }
-            _ => {
+            5 => {
                 if self.ui.confirm("Back up and reset global harness runtime state (keeps binaries, rules and knowledge)?") {
                     match maintenance::reset_harness(&maintenance::harness_home_dir(), &backups, &stamp) {
                         Ok((bk, rem)) => {
                             self.ui.say(&format!("  Backup saved: {}", bk.display()));
                             self.ui.say(&format!("  Cleared {} item(s).", rem.len()));
+                        }
+                        Err(e) => self.ui.say(&format!("  Not done: {e}")),
+                    }
+                }
+            }
+            6 => {
+                if self.ui.confirm("Disconnect Terminal-Only hooks from Claude Code, Codex, Antigravity and OpenCode (keeps binaries and all project states)?") {
+                    for line in maintenance::uninstall_hooks(&maintenance::harness_home_dir(), None) {
+                        self.ui.say(&format!("  {line}"));
+                    }
+                    self.ui.say("  Project repositories and .terminal-only/ states were NOT touched.");
+                }
+            }
+            _ => {
+                if self.ui.confirm("Uninstall Terminal-Only from ~/.llm_harness/ and disconnect all AI hooks? Your project repositories and .terminal-only/ project states will NOT be touched.") {
+                    let bk_parent = std::env::temp_dir().join("terminal-only-uninstall-backups");
+                    match maintenance::uninstall_all(&maintenance::harness_home_dir(), &bk_parent, None, &stamp) {
+                        Ok((bk, notes, partial)) => {
+                            for line in notes {
+                                self.ui.say(&format!("  {line}"));
+                            }
+                            self.ui.say(&format!("  Final settings backup: {}", bk.display()));
+                            if partial {
+                                self.ui.say("  Close this terminal and delete ~/.llm_harness/ to finish removing the running binary.");
+                            } else {
+                                self.ui.say("  Removed ~/.llm_harness/.");
+                            }
+                            self.ui.say("  Your project repositories and .terminal-only/ project states were NOT touched.");
                         }
                         Err(e) => self.ui.say(&format!("  Not done: {e}")),
                     }
