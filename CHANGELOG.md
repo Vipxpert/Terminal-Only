@@ -4,6 +4,8 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- `docs(rules)`: fold upfront "need the user first" preparation (front-loading trust, pulls, conflicting merges, setup, and blocking preferences before starting multi-slice work) directly into the default `[L1-Pace]` (`pace-autonomous`) rule.
+
 - `fix(cli,web)`: walk up to the enclosing project root (`storage::find_project_root`) when the terminal menu or Web UI is opened inside a repository subfolder, skipping `~/.llm_harness` install directories.
 
 - `fix(team,probe)`: refuse `@TEAM propose` upfront when another session already holds proposed member files (matching approval's outdated check), and warn on direct `@PROBE` reads when another worktree's holder is ahead on that file.
