@@ -1,0 +1,383 @@
+// /llm_harness/rust/crates/harness-core/src/maintenance.rs
+//! User-only backup, restore, project-state reset, and harness-state reset.
+
+use crate::storage::{self, is_ours, make_dirs, own_state_dir, shared_state_dir, MEMORY_DIRS};
+use serde_json::{json, Value};
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+const HARNESS_CONFIG_FILES: &[&str] = &[
+    "trust.json",
+    "pace.json",
+    "projects.json",
+    "peers.json",
+    "experimental_context.json",
+    "session_surgery.json",
+];
+
+const HARNESS_RESET_FILES: &[&str] = &[
+    "trust.json",
+    "pace.json",
+    "projects.json",
+    "peers.json",
+    "user_runs.json",
+    "user_messages.json",
+    "peer_messages.json",
+];
+
+const HARNESS_RESET_DIRS: &[&str] = &["desk", "runs", "install_copy"];
+
+pub fn now_stamp() -> String {
+    let secs = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs());
+    format!("{secs}")
+}
+
+pub fn harness_home_dir() -> PathBuf {
+    let home = std::env::var("USERPROFILE")
+        .or_else(|_| std::env::var("HOME"))
+        .unwrap_or_else(|_| ".".to_string());
+    PathBuf::from(home).join(".llm_harness")
+}
+
+pub fn default_backups_dir() -> PathBuf {
+    harness_home_dir().join(".backups")
+}
+
+fn copy_dir_recursive(src: &Path, dst: &Path) -> Result<usize, String> {
+    if !src.is_dir() {
+        return Ok(0);
+    }
+    make_dirs(dst).map_err(|e| format!("create {}: {e}", dst.display()))?;
+    let mut copied = 0usize;
+    let rd = fs::read_dir(src).map_err(|e| format!("read {}: {e}", src.display()))?;
+    for entry in rd.flatten() {
+        let p = entry.path();
+        let name = entry.file_name();
+        let s = name.to_string_lossy();
+        if s == ".backups" || s == "bin" {
+            continue;
+        }
+        let target = dst.join(&name);
+        let ft = match entry.file_type() {
+            Ok(t) => t,
+            Err(_) => continue,
+        };
+        if ft.is_dir() {
+            copied += copy_dir_recursive(&p, &target)?;
+        } else if ft.is_file() {
+            fs::copy(&p, &target).map_err(|e| format!("copy {} -> {}: {e}", p.display(), target.display()))?;
+            copied += 1;
+        }
+    }
+    Ok(copied)
+}
+
+fn project_memory_dir(ws: &Path) -> Option<(String, PathBuf)> {
+    for name in MEMORY_DIRS {
+        let p = ws.join(name);
+        if p.is_dir() && (name == storage::NEW_DIR || is_ours(&p)) {
+            return Some((name.to_string(), p));
+        }
+    }
+    None
+}
+
+/// Snapshot a project's memory folder (.terminal-only/.llm_harness) and local runtime state into `backups_dir`.
+pub fn backup_project(ws: &Path, backups_dir: &Path, stamp: &str) -> Result<PathBuf, String> {
+    let abs = std::path::absolute(ws).unwrap_or_else(|_| ws.to_path_buf());
+    let proj_name = abs.file_name().and_then(|n| n.to_str()).unwrap_or("project");
+    let safe_name: String = proj_name.chars().map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' { c } else { '_' }).collect();
+    let dst = backups_dir.join(format!("project-{safe_name}-{stamp}"));
+    make_dirs(&dst).map_err(|e| format!("create backup dir: {e}"))?;
+    let mem = project_memory_dir(&abs);
+    let mem_name = mem.as_ref().map(|(n, _)| n.clone()).unwrap_or_default();
+    if let Some((_, ref mem_path)) = mem {
+        copy_dir_recursive(mem_path, &dst.join("memory"))?;
+    }
+    let state = own_state_dir(&abs);
+    if state.is_dir() {
+        copy_dir_recursive(&state, &dst.join("state"))?;
+    }
+    let manifest = json!({
+        "kind": "project",
+        "workspace": abs.to_string_lossy(),
+        "stamp": stamp,
+        "memory_dir": mem_name,
+        "state_dir": state.to_string_lossy(),
+    });
+    fs::write(dst.join("manifest.json"), serde_json::to_string_pretty(&manifest).unwrap_or_default())
+        .map_err(|e| format!("write manifest.json: {e}"))?;
+    Ok(dst)
+}
+
+/// Snapshot global harness settings and knowledge library from `home_dir` into `backups_dir`.
+pub fn backup_harness(home_dir: &Path, backups_dir: &Path, stamp: &str) -> Result<PathBuf, String> {
+    let dst = backups_dir.join(format!("harness-{stamp}"));
+    make_dirs(&dst).map_err(|e| format!("create backup dir: {e}"))?;
+    for f in HARNESS_CONFIG_FILES {
+        let src = home_dir.join(f);
+        if src.is_file() {
+            fs::copy(&src, dst.join(f)).map_err(|e| format!("copy {f}: {e}"))?;
+        }
+    }
+    let kb = home_dir.join("knowledge");
+    if kb.is_dir() {
+        copy_dir_recursive(&kb, &dst.join("knowledge"))?;
+    }
+    let manifest = json!({
+        "kind": "harness",
+        "home_dir": home_dir.to_string_lossy(),
+        "stamp": stamp,
+    });
+    fs::write(dst.join("manifest.json"), serde_json::to_string_pretty(&manifest).unwrap_or_default())
+        .map_err(|e| format!("write manifest.json: {e}"))?;
+    Ok(dst)
+}
+
+/// Restore a backup directory created by `backup_project` or `backup_harness`.
+pub fn restore_backup(backup_dir: &Path) -> Result<String, String> {
+    let raw = fs::read_to_string(backup_dir.join("manifest.json"))
+        .map_err(|e| format!("read manifest.json in {}: {e}", backup_dir.display()))?;
+    let m: Value = serde_json::from_str(&raw).map_err(|e| format!("parse manifest.json: {e}"))?;
+    match m.get("kind").and_then(Value::as_str).unwrap_or("") {
+        "project" => {
+            let ws = PathBuf::from(m.get("workspace").and_then(Value::as_str).unwrap_or(""));
+            if ws.as_os_str().is_empty() {
+                return Err("manifest missing workspace".into());
+            }
+            let mem_name = m.get("memory_dir").and_then(Value::as_str).unwrap_or("");
+            let mem_src = backup_dir.join("memory");
+            if mem_src.is_dir() && !mem_name.is_empty() {
+                copy_dir_recursive(&mem_src, &ws.join(mem_name))?;
+            }
+            let state_dst = PathBuf::from(m.get("state_dir").and_then(Value::as_str).unwrap_or(""));
+            let state_src = backup_dir.join("state");
+            if state_src.is_dir() && !state_dst.as_os_str().is_empty() {
+                copy_dir_recursive(&state_src, &state_dst)?;
+            }
+            Ok(format!("restored project backup to {}", ws.display()))
+        }
+        "harness" => {
+            let home = PathBuf::from(m.get("home_dir").and_then(Value::as_str).unwrap_or(""));
+            if home.as_os_str().is_empty() {
+                return Err("manifest missing home_dir".into());
+            }
+            make_dirs(&home).map_err(|e| format!("create {}: {e}", home.display()))?;
+            for f in HARNESS_CONFIG_FILES {
+                let src = backup_dir.join(f);
+                if src.is_file() {
+                    fs::copy(&src, home.join(f)).map_err(|e| format!("restore {f}: {e}"))?;
+                }
+            }
+            let kb_src = backup_dir.join("knowledge");
+            if kb_src.is_dir() {
+                copy_dir_recursive(&kb_src, &home.join("knowledge"))?;
+            }
+            Ok(format!("restored harness backup to {}", home.display()))
+        }
+        other => Err(format!("unknown backup kind '{other}'")),
+    }
+}
+
+/// Reset a project's runtime state (`full=false`, keeping `.terminal-only/`) or full project state (`full=true`), backing up first.
+pub fn reset_project(ws: &Path, backups_dir: &Path, full: bool, stamp: &str) -> Result<(PathBuf, Vec<String>), String> {
+    let abs = std::path::absolute(ws).unwrap_or_else(|_| ws.to_path_buf());
+    let backup = backup_project(&abs, backups_dir, stamp)?;
+    let mut removed = Vec::new();
+    let own = own_state_dir(&abs);
+    if own.is_dir() {
+        fs::remove_dir_all(&own).map_err(|e| format!("remove {}: {e}", own.display()))?;
+        removed.push(own.to_string_lossy().into_owned());
+    }
+    let shared = shared_state_dir(&abs);
+    if full && shared != own && shared.is_dir() {
+        fs::remove_dir_all(&shared).map_err(|e| format!("remove {}: {e}", shared.display()))?;
+        removed.push(shared.to_string_lossy().into_owned());
+    }
+    if full {
+        if let Some((_, mem_path)) = project_memory_dir(&abs) {
+            fs::remove_dir_all(&mem_path).map_err(|e| format!("remove {}: {e}", mem_path.display()))?;
+            removed.push(mem_path.to_string_lossy().into_owned());
+        }
+    }
+    Ok((backup, removed))
+}
+
+/// Reset global harness runtime state in `home_dir` while keeping binaries, rules, playbooks, and knowledge; backs up first.
+pub fn reset_harness(home_dir: &Path, backups_dir: &Path, stamp: &str) -> Result<(PathBuf, Vec<String>), String> {
+    let backup = backup_harness(home_dir, backups_dir, stamp)?;
+    let mut removed = Vec::new();
+    for f in HARNESS_RESET_FILES {
+        let p = home_dir.join(f);
+        if p.is_file() {
+            fs::remove_file(&p).map_err(|e| format!("remove {}: {e}", p.display()))?;
+            removed.push(p.to_string_lossy().into_owned());
+        }
+    }
+    for d in HARNESS_RESET_DIRS {
+        let p = home_dir.join(d);
+        if p.is_dir() {
+            fs::remove_dir_all(&p).map_err(|e| format!("remove {}: {e}", p.display()))?;
+            removed.push(p.to_string_lossy().into_owned());
+        }
+    }
+    Ok((backup, removed))
+}
+
+/// CLI handler: `--backup [project|harness|all]`
+pub fn backup_cli() -> Result<i32, String> {
+    let argv = crate::engine::r2::pyutil::sys_argv();
+    let mode = argv.iter().position(|a| a == "--backup").and_then(|i| argv.get(i + 1)).filter(|s| !s.starts_with('-')).map(|s| s.to_lowercase()).unwrap_or_else(|| "all".into());
+    let stamp = now_stamp();
+    let backups = default_backups_dir();
+    let ws = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+    match mode.as_str() {
+        "project" => {
+            let p = backup_project(&ws, &backups, &stamp)?;
+            println!("  [BACKUP] project saved to {}", p.display());
+        }
+        "harness" => {
+            let p = backup_harness(&harness_home_dir(), &backups, &stamp)?;
+            println!("  [BACKUP] harness settings saved to {}", p.display());
+        }
+        "all" => {
+            let p1 = backup_project(&ws, &backups, &stamp)?;
+            let p2 = backup_harness(&harness_home_dir(), &backups, &stamp)?;
+            println!("  [BACKUP] project saved to {}", p1.display());
+            println!("  [BACKUP] harness settings saved to {}", p2.display());
+        }
+        other => {
+            println!("Usage: --backup [project|harness|all] (got '{other}')");
+            return Ok(1);
+        }
+    }
+    Ok(0)
+}
+
+/// CLI handler: `--restore <backup-dir>`
+pub fn restore_cli() -> Result<i32, String> {
+    let argv = crate::engine::r2::pyutil::sys_argv();
+    let dir = argv.iter().position(|a| a == "--restore").and_then(|i| argv.get(i + 1)).cloned().unwrap_or_default();
+    if dir.is_empty() {
+        println!("Usage: --restore <backup-folder>");
+        return Ok(1);
+    }
+    let msg = restore_backup(Path::new(&dir))?;
+    println!("  [RESTORED] {msg}");
+    Ok(0)
+}
+
+/// CLI handler: `--reset-project [runtime|all] [--yes]`
+pub fn reset_project_cli() -> Result<i32, String> {
+    let argv = crate::engine::r2::pyutil::sys_argv();
+    let yes = argv.iter().any(|a| a == "--yes" || a == "-y");
+    let mode = argv.iter().position(|a| a == "--reset-project").and_then(|i| argv.get(i + 1)).filter(|s| !s.starts_with('-')).map(|s| s.to_lowercase()).unwrap_or_else(|| "runtime".into());
+    let full = match mode.as_str() {
+        "runtime" => false,
+        "all" => true,
+        other => {
+            println!("Usage: --reset-project [runtime|all] [--yes] (got '{other}')");
+            return Ok(1);
+        }
+    };
+    let ws = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+    if !yes {
+        let what = if full { "runtime state AND .terminal-only/ project memory" } else { "local runtime state (sessions, locks, desk queue; keeps .terminal-only/)" };
+        let prompt = format!("  Reset {what} for {}? A backup will be saved first. [y/N]: ", ws.display());
+        if crate::engine::r1::journal::ask_console(&prompt, true).as_deref() != Some("y") {
+            println!("  [CANCELLED] nothing changed.");
+            return Ok(0);
+        }
+    }
+    let (backup, removed) = reset_project(&ws, &default_backups_dir(), full, &now_stamp())?;
+    println!("  [BACKUP] saved to {}", backup.display());
+    println!("  [RESET PROJECT] removed {} path(s){}", removed.len(), if removed.is_empty() { String::new() } else { format!(": {}", removed.join(", ")) });
+    Ok(0)
+}
+
+/// CLI handler: `--reset-harness [--yes]`
+pub fn reset_harness_cli() -> Result<i32, String> {
+    let argv = crate::engine::r2::pyutil::sys_argv();
+    let yes = argv.iter().any(|a| a == "--yes" || a == "-y");
+    let home = harness_home_dir();
+    if !yes {
+        let prompt = format!("  Reset global harness runtime state in {} (keeps binaries, rules, playbooks, knowledge)? A backup will be saved first. [y/N]: ", home.display());
+        if crate::engine::r1::journal::ask_console(&prompt, true).as_deref() != Some("y") {
+            println!("  [CANCELLED] nothing changed.");
+            return Ok(0);
+        }
+    }
+    let (backup, removed) = reset_harness(&home, &default_backups_dir(), &now_stamp())?;
+    println!("  [BACKUP] saved to {}", backup.display());
+    println!("  [RESET HARNESS] removed {} item(s)", removed.len());
+    Ok(0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn backup_restore_and_reset_project_round_trip() {
+        let base = std::env::temp_dir().join(format!("maint-proj-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+        let ws = base.join("myproj");
+        let backups = base.join("backups");
+        make_dirs(&ws.join(".git/llm_harness")).unwrap();
+        make_dirs(&ws.join(".terminal-only")).unwrap();
+        fs::write(ws.join(".terminal-only/notes.md"), "- [N001] keep me\n").unwrap();
+        fs::write(ws.join(".git/llm_harness/sessions.json"), "{\"worker\":{}}\n").unwrap();
+
+        // Runtime reset keeps .terminal-only/ and clears .git/llm_harness/
+        let (bk1, rem1) = reset_project(&ws, &backups, false, "100").unwrap();
+        assert!(bk1.join("manifest.json").is_file());
+        assert!(!rem1.is_empty());
+        assert!(ws.join(".terminal-only/notes.md").is_file());
+        assert!(!ws.join(".git/llm_harness").exists());
+
+        // Restore brings .git/llm_harness/sessions.json back
+        restore_backup(&bk1).unwrap();
+        assert!(ws.join(".git/llm_harness/sessions.json").is_file());
+
+        // Full reset removes both after backing up
+        let (bk2, _) = reset_project(&ws, &backups, true, "200").unwrap();
+        assert!(!ws.join(".terminal-only").exists());
+        assert!(!ws.join(".git/llm_harness").exists());
+        restore_backup(&bk2).unwrap();
+        assert_eq!(fs::read_to_string(ws.join(".terminal-only/notes.md")).unwrap(), "- [N001] keep me\n");
+
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn reset_harness_clears_runtime_and_keeps_binaries_and_rules() {
+        let base = std::env::temp_dir().join(format!("maint-home-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+        let home = base.join(".llm_harness");
+        let backups = home.join(".backups");
+        make_dirs(&home.join("bin")).unwrap();
+        make_dirs(&home.join("desk")).unwrap();
+        make_dirs(&home.join("knowledge")).unwrap();
+        fs::write(home.join("bin/llm_harness.exe"), "bin").unwrap();
+        fs::write(home.join("workflow_commands.txt"), "rules").unwrap();
+        fs::write(home.join("trust.json"), "{\"x\":1}").unwrap();
+        fs::write(home.join("pace.json"), "{\"level\":\"autonomous\"}").unwrap();
+        fs::write(home.join("desk/item.json"), "{}").unwrap();
+        fs::write(home.join("knowledge/rust.txt"), "kb").unwrap();
+
+        let (bk, rem) = reset_harness(&home, &backups, "300").unwrap();
+        assert!(bk.join("trust.json").is_file());
+        assert!(!rem.is_empty());
+        assert!(home.join("bin/llm_harness.exe").is_file());
+        assert!(home.join("workflow_commands.txt").is_file());
+        assert!(home.join("knowledge/rust.txt").is_file());
+        assert!(!home.join("trust.json").exists());
+        assert!(!home.join("desk").exists());
+
+        restore_backup(&bk).unwrap();
+        assert_eq!(fs::read_to_string(home.join("trust.json")).unwrap(), "{\"x\":1}");
+
+        let _ = fs::remove_dir_all(&base);
+    }
+}
