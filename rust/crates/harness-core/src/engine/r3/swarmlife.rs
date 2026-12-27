@@ -43,7 +43,7 @@ pub fn closed_worker_chat(name: &str, w: &Value) -> String {
     if !sid.is_empty() {
         return sid;
     }
-    let reg = load_json(Path::new(&join(&[&vtext(vget(w, "git_dir")), "llm_harness", "sessions.json"])), json!({}));
+    let reg = load_json(Path::new(&crate::storage::state_file(&vtext(vget(w, "git_dir")), &["sessions.json"])), json!({}));
     vtext(vget(vget(&reg, name), "host_session_id"))
 }
 
@@ -132,7 +132,7 @@ pub fn swarm_reopen(me: &str, name: &str) -> Result<Value, String> {
 pub fn swarm_launch(reg: &mut Value, me: &str, name: &str, aim: &str, brief: &str, host: &str, model: Option<&str>, wt: &Value) {
     let (wt_path, wt_git, wt_branch) = (vtext(vget(wt, "path")), vtext(vget(wt, "git_dir")), vtext(vget(wt, "branch")));
     seed_worktree_work_mode(Path::new("."), Path::new(&wt_path));
-    let wreg_path = join(&[&wt_git, "llm_harness", "sessions.json"]);
+    let wreg_path = crate::storage::state_file(&wt_git, &["sessions.json"]);
     makedirs(&dirname(&wreg_path));
     let mut wreg = obj(load_json(Path::new(&wreg_path), json!({})));
     let mut seed = json!({});
@@ -194,7 +194,7 @@ pub fn swarm_launch(reg: &mut Value, me: &str, name: &str, aim: &str, brief: &st
     }
     let mut roster = obj(load_json(Path::new(&swarm_path()), json!({})));
     let mut entry = json!({"leader": me, "aim": aim, "host": host, "worktree": wt_path, "git_dir": wt_git, "branch": wt_branch, "log": log, "started": now(), "leader_ws": abspath("."),
-        "leader_messages": abspath(&messages_path()), "worker_messages": join(&[&wt_git, "llm_harness", "messages.json"])});
+        "leader_messages": abspath(&messages_path()), "worker_messages": crate::storage::state_file(&wt_git, &["messages.json"])});
     if let Some(hl) = &host_log {
         entry["host_log"] = json!(hl);
     }
@@ -435,7 +435,7 @@ pub fn refresh_worker_scopes(me: &str) {
     }
     let Ok(_lock) = state_lock("refresh_worker_scopes") else { return };
     let mut reg = load_json(Path::new(&sessions_path()), json!({}));
-    let read = |w: &Value| load_json(Path::new(&join(&[&vtext(vget(w, "git_dir")), "llm_harness", "sessions.json"])), json!({}));
+    let read = |w: &Value| load_json(Path::new(&crate::storage::state_file(&vtext(vget(w, "git_dir")), &["sessions.json"])), json!({}));
     if sync_worker_scopes(&mut reg, me, &roster, &read) {
         let _ = save_json(Path::new(&sessions_path()), &reg);
     }

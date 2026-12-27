@@ -18,7 +18,7 @@ function Find-HarnessRoot([string]$start) {
             $isInst = (Test-Path -LiteralPath (Join-Path $mem 'harness.py')) -or (Test-Path -LiteralPath (Join-Path $mem 'bin\llm_harness_engine.exe')) -or (Test-Path -LiteralPath (Join-Path $mem 'bin\llm_harness.exe'))
             if ((Test-Path -LiteralPath $mem -PathType Container) -and -not $isInst) { $isMem = $true; break }
         }
-        $isState = Test-Path -LiteralPath (Join-Path $cur '.git\llm_harness') -PathType Container
+        $isState = (Test-Path -LiteralPath (Join-Path $cur '.git\terminal-only') -PathType Container) -or (Test-Path -LiteralPath (Join-Path $cur '.git\llm_harness') -PathType Container)
         if (($isMem -or $isState) -and ($cur.TrimEnd('\') -ne $homeDir)) { return $cur }
         $parent = [IO.Path]::GetDirectoryName($cur)
         if (-not $parent -or $parent -eq $cur) { return $null }

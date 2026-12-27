@@ -117,8 +117,8 @@ fn desk_local() {
     let home = fresh_home("local");
     let a = fresh_dir("proj-a");
     let b = fresh_dir("proj-b");
-    let a_shared = a.join(".git").join("llm_harness");
-    let b_shared = b.join(".git").join("llm_harness");
+    let a_shared = a.join(".git").join("terminal-only");
+    let b_shared = b.join(".git").join("terminal-only");
     let _sd = SharedDirGuard::set(&a_shared);
     {
         let _net = EnvGuard::set("LLM_HARNESS_DESK_NETWORK", "0");
@@ -150,7 +150,7 @@ fn desk_start_state() {
     let _g = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
     let home = fresh_home("dss");
     let ws = fresh_dir("dss-ws");
-    let shared = ws.join(".git").join("llm_harness");
+    let shared = ws.join(".git").join("terminal-only");
     let _sd = SharedDirGuard::set(&shared);
     let _net = EnvGuard::set("LLM_HARNESS_DESK_NETWORK", "0");
     let t = now();
@@ -190,7 +190,7 @@ fn desk_beat() {
     let _g = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
     let home = fresh_home("beat");
     let ws = fresh_dir("beat-ws");
-    let _sd = SharedDirGuard::set(&ws.join(".git").join("llm_harness"));
+    let _sd = SharedDirGuard::set(&ws.join(".git").join("terminal-only"));
     let _net = EnvGuard::set("LLM_HARNESS_DESK_NETWORK", "0");
 
     let tab = desk_tab_path("bb");
@@ -257,7 +257,7 @@ fn desk_crash() {
     let _g = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
     let home = fresh_home("crash");
     let ws = fresh_dir("crash-ws");
-    let _sd = SharedDirGuard::set(&ws.join(".git").join("llm_harness"));
+    let _sd = SharedDirGuard::set(&ws.join(".git").join("terminal-only"));
     let _net = EnvGuard::set("LLM_HARNESS_DESK_NETWORK", "0");
 
     let t0 = now() - 1.0;
@@ -338,7 +338,7 @@ fn desk_take_back_suite() {
     let _g = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
     let home = fresh_home("tb");
     let ws = fresh_dir("tb-ws");
-    let _sd = SharedDirGuard::set(&ws.join(".git").join("llm_harness"));
+    let _sd = SharedDirGuard::set(&ws.join(".git").join("terminal-only"));
     let _net = EnvGuard::set("LLM_HARNESS_DESK_NETWORK", "0");
 
     let take = |arg: &str| -> (Vec<String>, String) {
@@ -591,7 +591,7 @@ fn desk_arm() {
     let _g = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
     let home = fresh_home("arm");
     let ws = fresh_dir("arm-ws");
-    let _sd = SharedDirGuard::set(&ws.join(".git").join("llm_harness"));
+    let _sd = SharedDirGuard::set(&ws.join(".git").join("terminal-only"));
     let _net = EnvGuard::set("LLM_HARNESS_DESK_NETWORK", "0");
     {
         let mut raw = DESK_RAW.lock().unwrap();
@@ -704,7 +704,7 @@ fn desk_reopen() {
     let _g = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
     let home = fresh_home("reopen");
     let ws = fresh_dir("reopen-ws");
-    let _sd = SharedDirGuard::set(&ws.join(".git").join("llm_harness"));
+    let _sd = SharedDirGuard::set(&ws.join(".git").join("terminal-only"));
     let _net = EnvGuard::set("LLM_HARNESS_DESK_NETWORK", "0");
 
     let item = json!({"id": "1-abc000", "session": "s1"});
@@ -1618,12 +1618,12 @@ fn desk_tui_suite() {
     // A swarm worker's window is the desk's screen over that worker's scripts: the same colours, scrolling and keys, and nothing to answer
     use crate::engine::r2::deskwatch::WatchTrack;
     let wgd = format!("{ws_s}/wgit");
-    std::fs::create_dir_all(format!("{wgd}/llm_harness/runs")).unwrap();
+    std::fs::create_dir_all(format!("{wgd}/terminal-only/runs")).unwrap();
     std::fs::write(format!("{wgd}/host.log"), "the worker's own words\n").unwrap();
     let edit = "@SESSION w1 | second\n@TEXT_REPLACE /a.py\n=== OLD ===\nx = 1\n=== NEW ===\nx = 2\n=== END ===";
     let ran = json!({"id": "S-5", "key": "k5", "payload": edit, "output": "  [OK] /a.py | Scope: TEXT"});
-    save_json(Path::new(&format!("{wgd}/llm_harness/runs/S-5.json")), &ran).unwrap();
-    save_json(Path::new(&format!("{wgd}/llm_harness/inflight.json")), &json!({"k6": {"pid": std::process::id(), "started": now(), "payload": "@SESSION w1 | third\n@RUN ls"}})).unwrap();
+    save_json(Path::new(&format!("{wgd}/terminal-only/runs/S-5.json")), &ran).unwrap();
+    save_json(Path::new(&format!("{wgd}/terminal-only/inflight.json")), &json!({"k6": {"pid": std::process::id(), "started": now(), "payload": "@SESSION w1 | third\n@RUN ls"}})).unwrap();
     let worker = json!({"state": "running", "host": "claude", "git_dir": wgd, "log": format!("{wgd}/host.log")});
     let (mut track, mut wcache) = (WatchTrack::new("w1"), DeskCache::default());
     let (_, infl) = track.look(&worker);
@@ -1631,7 +1631,7 @@ fn desk_tui_suite() {
     let of_key = |l: &[DeskEntry], k: &str| l.iter().filter(|e| e.key == format!("w:w1:{k}")).cloned().collect::<Vec<_>>();
     assert_eq!(of_key(&we, "k5")[0].body, desk_feed_rows(&json!({"script": edit, "output": ran["output"]})).0, "a worker's edit is coloured as the desk colours a chat's own");
     assert!(of_key(&we, "k5")[0].cat == "change" && of_key(&we, "k6")[0].running && we.iter().any(|e| e.body.iter().any(|l| l.contains("the worker's own words"))));
-    save_json(Path::new(&format!("{wgd}/llm_harness/runs/S-6.json")), &json!({"id": "S-6", "key": "k6", "payload": "@RUN ls", "output": "DIR"})).unwrap();
+    save_json(Path::new(&format!("{wgd}/terminal-only/runs/S-6.json")), &json!({"id": "S-6", "key": "k6", "payload": "@RUN ls", "output": "DIR"})).unwrap();
     let (_, infl) = track.look(&worker);
     let we = track.entries(&infl, "", &mut wcache);
     assert!(of_key(&we, "k6").len() == 1 && !of_key(&we, "k6")[0].running, "a script that ended keeps its place, once");

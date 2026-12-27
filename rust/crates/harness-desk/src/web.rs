@@ -219,7 +219,7 @@ fn default_team_status() -> String {
 }
 
 /// The project's memory folder (goal, notes, contracts, git.json, portable sessions), by the name the engine uses for it.
-// Comment (invariant): harness_core::storage names the folder in one place (.llm_harness, or .terminal-only once moved); the home ~/.llm_harness and .git/llm_harness keep their names.
+// Comment (invariant): harness_core::storage names the folder in one place (.llm_harness, or .terminal-only once moved); the home ~/.llm_harness and .git/terminal-only keep their names.
 fn mem_dir(ws: &Path) -> PathBuf {
     ws.join(harness_core::storage::project_dir_name(ws))
 }
@@ -606,7 +606,7 @@ fn load_merged_waiting(workspace: &Path) -> Vec<DeskItem> {
 }
 
 /// Latest completed desk/user runs (newest first, capped at 30), merging `desk_done.jsonl`,
-/// live `.git/llm_harness/desk/*.done.json`, and `~/.llm_harness/user_runs.json`.
+/// live `.git/terminal-only/desk/*.done.json`, and `~/.llm_harness/user_runs.json`.
 fn load_desk_done(workspace: &Path) -> Vec<UiDeskDone> {
     let mut items: Vec<UiDeskDone> = Vec::new();
     let mut seen_ids: BTreeSet<String> = BTreeSet::new();
@@ -2274,7 +2274,7 @@ fn team_proposal_path(workspace: &Path) -> PathBuf {
     shared_state_dir(workspace).join("team.json")
 }
 
-/// The groups in the shared `.git/llm_harness/groups.json`, which only the engine writes.
+/// The groups in the shared `.git/terminal-only/groups.json`, which only the engine writes.
 fn load_groups(workspace: &Path) -> Vec<serde_json::Value> {
     let raw = fs::read_to_string(team_proposal_path(workspace).with_file_name("groups.json")).unwrap_or_default();
     let doc: serde_json::Value = serde_json::from_str(&raw).unwrap_or_default();
@@ -2300,12 +2300,12 @@ fn change_group(workspace: &Path, req: &GroupRequest) -> Result<serde_json::Valu
     }
 }
 
-/// Load the newest open proposal of the shared `.git/llm_harness/team.json` (if present and valid).
+/// Load the newest open proposal of the shared `.git/terminal-only/team.json` (if present and valid).
 pub fn load_team_proposal(workspace: &Path) -> Option<TeamProposal> {
     load_team_proposals(workspace).into_iter().next()
 }
 
-/// Every open proposal of the shared `.git/llm_harness/team.json`, newest first, in the page's form.
+/// Every open proposal of the shared `.git/terminal-only/team.json`, newest first, in the page's form.
 pub fn load_team_proposals(workspace: &Path) -> Vec<TeamProposal> {
     let Some(doc) = fs::read_to_string(team_proposal_path(workspace)).ok().and_then(|raw| serde_json::from_str::<serde_json::Value>(&raw).ok()) else {
         return Vec::new();
@@ -2343,7 +2343,7 @@ pub fn load_team_proposals(workspace: &Path) -> Vec<TeamProposal> {
 fn open_team_proposal(workspace: &Path, id: Option<&str>) -> Result<TeamProposal, String> {
     let open = load_team_proposals(workspace);
     match id.filter(|i| !i.is_empty()) {
-        None => open.into_iter().next().ok_or_else(|| "no team proposal found in .git/llm_harness/team.json".to_string()),
+        None => open.into_iter().next().ok_or_else(|| "no team proposal found in .git/terminal-only/team.json".to_string()),
         Some(i) => open.into_iter().find(|p| p.id == i).ok_or_else(|| format!("team proposal '{i}' is no longer open: it was answered or withdrawn elsewhere")),
     }
 }
@@ -2407,7 +2407,7 @@ fn team_record_with(path: &Path, prop: &TeamProposal) -> Result<String, String> 
     serde_json::to_string_pretty(&doc).map_err(|e| e.to_string())
 }
 
-/// Save or update `.git/llm_harness/team.json` under `shared_state::with_state_lock`.
+/// Save or update `.git/terminal-only/team.json` under `shared_state::with_state_lock`.
 /// The member form's refusal of a privilege given as a role, by the engine's own rule; None when every role passes.
 fn member_role_refused(members: &[TeamMember]) -> Option<String> {
     members.iter().find_map(|m| harness_core::engine::r2::team::privilege_as_role(&m.role).map(|why| format!("member '{}': {why}", m.name)))
@@ -2510,14 +2510,14 @@ pub fn save_team_proposal(workspace: &Path, mut prop: TeamProposal) -> Result<Te
     Ok(prop)
 }
 
-/// Render a plain-text preview of `.git/llm_harness/team.json` and currently reusable
+/// Render a plain-text preview of `.git/terminal-only/team.json` and currently reusable
 /// sessions for terminal / manual-chat confirmation (`N031`).
 pub fn format_team_preview(workspace: &Path) -> String {
     let ui = build_ui_state(workspace);
     let mut out = String::from("=== TEAM PROPOSAL ===\n");
     match ui.team_proposal {
         None => {
-            out.push_str("  (no team proposal in .git/llm_harness/team.json)\n");
+            out.push_str("  (no team proposal in .git/terminal-only/team.json)\n");
         }
         Some(tp) => {
             let leader = if tp.leader.trim().is_empty() {
@@ -2630,13 +2630,13 @@ fn headless_host_command(host: &str, prompt: &str) -> Option<(&'static str, Vec<
     Some((bin, cmd.split_off(1)))
 }
 
-/// Approve the pending `.git/llm_harness/team.json` proposal in one step without
+/// Approve the pending `.git/terminal-only/team.json` proposal in one step without
 /// spawning external host CLIs (safe for unit tests and manual session handoff).
 pub fn approve_team_proposal(workspace: &Path) -> Result<(TeamProposal, Vec<String>), String> {
     approve_team_proposal_with_launch(workspace, false)
 }
 
-/// Approve the pending `.git/llm_harness/team.json` proposal:
+/// Approve the pending `.git/terminal-only/team.json` proposal:
 /// - `new` members become unclaimed sessions (with optional scope claim); when
 ///   `spawn_workers` is true and the workspace is a git repo, each headless worker
 ///   also gets an isolated worktree (inheriting `work_mode`) and a detached host launch.
@@ -2811,7 +2811,7 @@ fn approve_open(workspace: &Path, id: Option<&str>, spawn_workers: bool) -> Resu
     Ok((saved, actions))
 }
 
-/// Reject the pending `.git/llm_harness/team.json` proposal and notify the leader.
+/// Reject the pending `.git/terminal-only/team.json` proposal and notify the leader.
 pub fn reject_team_proposal(workspace: &Path) -> Result<TeamProposal, String> {
     reject_team_proposal_id(workspace, None)
 }
@@ -4240,7 +4240,7 @@ fn parse_review_action(raw: &str, index: Option<usize>) -> Result<ReviewAction, 
     }
 }
 
-/// Update a session's 3-primitive role set or lens in canonical `.git/llm_harness/sessions.json`
+/// Update a session's 3-primitive role set or lens in canonical `.git/terminal-only/sessions.json`
 /// under `state.lock`, preserving existing session aim and enforcing held-scope role boundaries.
 pub fn set_session_role(workspace: &Path, sess: &str, role: &str) -> Result<String, String> {
     let sess = sess.trim();
@@ -5736,8 +5736,8 @@ mod tests {
     fn a_layout_save_keeps_the_earlier_custom_layout_and_missing_cards() {
         let nanos = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
         let dir = std::env::temp_dir().join(format!("harness-layout-{nanos}"));
-        fs::create_dir_all(dir.join(".git/llm_harness")).unwrap();
-        fs::write(dir.join(".git/llm_harness/sessions.json"), r#"{"s1":{"aim":"A","last_active":1797650000.0}}"#).unwrap();
+        fs::create_dir_all(dir.join(".git/terminal-only")).unwrap();
+        fs::write(dir.join(".git/terminal-only/sessions.json"), r#"{"s1":{"aim":"A","last_active":1797650000.0}}"#).unwrap();
         let fresh = TeamMember { name: "fresh".into(), role: "developer".into(), aim: "x".into(), files: vec![], host: "claude-code".into(), mode: "new".into(), reuse_session: None, extra: Default::default() };
         let prop = TeamProposal { id: "t".into(), leader: "s1".into(), note: String::new(), status: "pending".into(), created_at: 0, members: vec![fresh], extra: Default::default() };
         save_team_proposal(&dir, prop).unwrap();
@@ -5783,13 +5783,13 @@ mod tests {
     fn a_card_reads_every_role_with_the_first_as_headline_and_an_older_record_as_one() {
         let nanos = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
         let dir = std::env::temp_dir().join(format!("harness-card-jobs-{nanos}"));
-        fs::create_dir_all(dir.join(".git/llm_harness")).unwrap();
+        fs::create_dir_all(dir.join(".git/terminal-only")).unwrap();
         let recs = r#"{
             "two":{"aim":"A","role":"worker","area":"ui","aliases":["page-dev"],"job":"old words","jobs":[{"role":"developer","owes":"the roles page","state":"waiting","due":"look at the filters","at":"x"},{"role":"qa","state":"working"}],"last_active":1797650000.0},
             "old":{"aim":"B","role":"worker","job":"ui-advisor","duty":{"owes":"design","state":"handed","to":"page-dev"},"last_active":1797640000.0},
             "bare":{"aim":"C","role":"worker","last_active":1797630000.0}
         }"#;
-        fs::write(dir.join(".git/llm_harness/sessions.json"), recs).unwrap();
+        fs::write(dir.join(".git/terminal-only/sessions.json"), recs).unwrap();
         let st = build_ui_state(&dir);
         let get = |n: &str| st.sessions.iter().find(|s| s.name == n).unwrap().clone();
         let (two, old, bare) = (get("two"), get("old"), get("bare"));
@@ -5809,8 +5809,8 @@ mod tests {
     fn the_page_reads_the_git_holder_from_the_shared_state_and_none_when_it_is_missing() {
         let nanos = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
         let dir = std::env::temp_dir().join(format!("harness-git-holder-{nanos}"));
-        fs::create_dir_all(dir.join(".git/llm_harness")).unwrap();
-        fs::write(dir.join(".git/llm_harness/sessions.json"), r#"{"a":{"aim":"A","role":"worker","last_active":1797650000.0}}"#).unwrap();
+        fs::create_dir_all(dir.join(".git/terminal-only")).unwrap();
+        fs::write(dir.join(".git/terminal-only/sessions.json"), r#"{"a":{"aim":"A","role":"worker","last_active":1797650000.0}}"#).unwrap();
         assert_eq!(build_ui_state(&dir).git_holder, None, "no state file: no holder");
         let state = shared_state_dir(&dir).join("state.json");
         fs::write(&state, r#"{"git_holder":{"session":"a","since":1797650000.5,"by":"the first session"}}"#).unwrap();
@@ -5827,7 +5827,7 @@ mod tests {
         assert!(e.contains("w2") && e.contains("developer"), "{e}");
         let nanos = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
         let dir = std::env::temp_dir().join(format!("harness-old-prop-{nanos}"));
-        fs::create_dir_all(dir.join(".git/llm_harness")).unwrap();
+        fs::create_dir_all(dir.join(".git/terminal-only")).unwrap();
         let prop: TeamProposal = serde_json::from_value(serde_json::json!({"id": "", "leader": "lead", "status": "", "members": [{"name": "w1", "mode": "new", "role": "developer", "host": "claude-code", "aim": "a", "files": []}], "created_at": 0})).unwrap();
         assert!(save_team_proposal(&dir, TeamProposal { members: vec![m("worker")], ..prop.clone() }).unwrap_err().ends_with("; nothing was saved"));
         save_team_proposal(&dir, prop).unwrap();
@@ -5849,11 +5849,11 @@ mod tests {
         assert!(session_job_op_words("adv", "bogus", "qa").is_err() && session_job_op_words("adv", "add", "+qa").is_err() && session_job_op_words("adv", "add", "-qa").is_err());
         let nanos = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
         let dir = std::env::temp_dir().join(format!("harness-role-change-{nanos}"));
-        fs::create_dir_all(dir.join(".git/llm_harness")).unwrap();
-        fs::write(dir.join(".git/llm_harness/sessions.json"), r#"{"adv":{"aim":"A","role":"worker","job":"developer"}}"#).unwrap();
-        let before = fs::read_to_string(dir.join(".git/llm_harness/sessions.json")).unwrap();
+        fs::create_dir_all(dir.join(".git/terminal-only")).unwrap();
+        fs::write(dir.join(".git/terminal-only/sessions.json"), r#"{"adv":{"aim":"A","role":"worker","job":"developer"}}"#).unwrap();
+        let before = fs::read_to_string(dir.join(".git/terminal-only/sessions.json")).unwrap();
         assert!(change_session_job(&dir, "adv", "change", "qa", " ").is_err(), "a change names the role it replaces, and nothing runs without it");
-        assert_eq!(fs::read_to_string(dir.join(".git/llm_harness/sessions.json")).unwrap(), before, "the page never writes the record");
+        assert_eq!(fs::read_to_string(dir.join(".git/terminal-only/sessions.json")).unwrap(), before, "the page never writes the record");
         let _ = fs::remove_dir_all(&dir);
     }
 
@@ -5861,13 +5861,13 @@ mod tests {
     fn a_card_reads_a_rename_request_and_answers_it_only_yes_or_no_through_the_engine() {
         let nanos = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
         let dir = std::env::temp_dir().join(format!("harness-card-rename-{nanos}"));
-        fs::create_dir_all(dir.join(".git/llm_harness")).unwrap();
+        fs::create_dir_all(dir.join(".git/terminal-only")).unwrap();
         let recs = r#"{
             "w1":{"aim":"A","role":"worker","job":"developer","rename":{"to":"page-dev","why":"it builds the page","at":1797650000.5,"question":"Rename session w1 to page-dev?"},"last_active":1797650000.0},
             "w2":{"aim":"B","role":"worker","job":"developer","rename":{"to":"api-dev","why":"","approved":true},"last_active":1797640000.0},
             "w3":{"aim":"C","role":"worker","job":"developer","rename":{"to":" "},"last_active":1797630000.0}
         }"#;
-        fs::write(dir.join(".git/llm_harness/sessions.json"), recs).unwrap();
+        fs::write(dir.join(".git/terminal-only/sessions.json"), recs).unwrap();
         let st = build_ui_state(&dir);
         let get = |n: &str| st.sessions.iter().find(|s| s.name == n).unwrap().clone();
         assert_eq!(get("w1").rename, Some(UiRename { to: "page-dev".into(), why: "it builds the page".into(), at: "1797650000.5".into(), question: "Rename session w1 to page-dev?".into(), approved: false }));
@@ -5885,13 +5885,13 @@ mod tests {
     fn a_card_reads_role_duty_and_hint_and_sets_a_role_only_through_the_engine() {
         let nanos = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
         let dir = std::env::temp_dir().join(format!("harness-card-duty-{nanos}"));
-        fs::create_dir_all(dir.join(".git/llm_harness")).unwrap();
+        fs::create_dir_all(dir.join(".git/terminal-only")).unwrap();
         let recs = r#"{
             "adv":{"aim":"A","role":"advisor","job":"ui-advisor","duty":{"owes":"the page design","state":"handed","to":"dev","accepted":"owner M-12: looks right","result":"docs/prototypes/page.html","at":1797650000.5},"last_active":1797650000.0},
             "dev":{"aim":"B","role":"worker","job":"developer","last_active":1797640000.0},
             "new":{"aim":"C","role":"worker","job_hint":"qa","duty":{"state":"waiting"},"last_active":1797630000.0}
         }"#;
-        fs::write(dir.join(".git/llm_harness/sessions.json"), recs).unwrap();
+        fs::write(dir.join(".git/terminal-only/sessions.json"), recs).unwrap();
         let st = build_ui_state(&dir);
         let get = |n: &str| st.sessions.iter().find(|s| s.name == n).unwrap().clone();
         let (adv, dev, new) = (get("adv"), get("dev"), get("new"));
@@ -5906,9 +5906,9 @@ mod tests {
         assert!(est_card_h(&adv) > est_card_h(&dev), "a handed-over card has its owes line");
         assert_eq!(session_job_words(" adv ", "ui-advisor").unwrap(), vec!["--session-role", "adv", "ui-advisor"]);
         assert!(session_job_words("", "qa").is_err() && session_job_words("adv", " ").is_err() && session_job_words("adv", "--grant").is_err());
-        let before = fs::read_to_string(dir.join(".git/llm_harness/sessions.json")).unwrap();
+        let before = fs::read_to_string(dir.join(".git/terminal-only/sessions.json")).unwrap();
         let _ = set_session_job(&dir, "dev", "page developer");
-        assert_eq!(fs::read_to_string(dir.join(".git/llm_harness/sessions.json")).unwrap(), before, "the page never writes the role into the record itself");
+        assert_eq!(fs::read_to_string(dir.join(".git/terminal-only/sessions.json")).unwrap(), before, "the page never writes the role into the record itself");
         let _ = fs::remove_dir_all(&dir);
     }
 
@@ -5928,9 +5928,9 @@ mod tests {
     fn a_card_shows_its_job_and_skills_only_when_the_record_has_them() {
         let nanos = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
         let dir = std::env::temp_dir().join(format!("harness-card-job-{nanos}"));
-        fs::create_dir_all(dir.join(".git/llm_harness")).unwrap();
+        fs::create_dir_all(dir.join(".git/terminal-only")).unwrap();
         fs::write(
-            dir.join(".git/llm_harness/sessions.json"),
+            dir.join(".git/terminal-only/sessions.json"),
             r#"{"w":{"aim":"A","role":"worker","job":"page developer","skills":["web-ui","rust"],"last_active":1797650000.0},"plain":{"aim":"B","role":"worker","last_active":1797640000.0}}"#,
         )
         .unwrap();
@@ -5948,9 +5948,9 @@ mod tests {
     fn every_card_says_how_its_chat_runs_where_and_with_which_tags() {
         let nanos = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
         let dir = std::env::temp_dir().join(format!("harness-card-fields-{nanos}"));
-        fs::create_dir_all(dir.join(".git/llm_harness")).unwrap();
+        fs::create_dir_all(dir.join(".git/terminal-only")).unwrap();
         fs::write(
-            dir.join(".git/llm_harness/sessions.json"),
+            dir.join(".git/terminal-only/sessions.json"),
             r#"{"auto":{"aim":"A","host":"claude-code","host_session_id":"abc","machine":"PC-1","tags":["rust","web-ui"],"last_active":1797650000.0},"hand":{"aim":"B","link":"https://claude.ai/chat/x","tags":"docs, review","last_active":1797640000.0},"bare":{"aim":"C","last_active":1797630000.0}}"#,
         )
         .unwrap();
@@ -5970,7 +5970,7 @@ mod tests {
     fn every_open_proposal_is_reachable_newest_first_and_answers_go_by_id() {
         let dir = std::env::temp_dir().join(format!("harness-team-open-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(dir.join(".git/llm_harness")).unwrap();
+        fs::create_dir_all(dir.join(".git/terminal-only")).unwrap();
         let p = |status: &str, at: f64| serde_json::json!({"mode": "team", "status": status, "leader": "", "request": "r", "updated_at": at, "created_at": at, "members": [{"name": "w1", "paths": ["a.txt"]}]});
         let rec = serde_json::json!({"proposals": {"A": p("proposed", 1.0), "B": p("proposed", 2.0), "team-1": p("approved", 3.0)}});
         fs::write(team_proposal_path(&dir), rec.to_string()).unwrap();
@@ -5992,7 +5992,7 @@ mod tests {
     fn a_page_save_never_stores_the_outdated_mark() {
         let dir = std::env::temp_dir().join(format!("harness-team-outdated-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(dir.join(".git/llm_harness")).unwrap();
+        fs::create_dir_all(dir.join(".git/terminal-only")).unwrap();
         let prop: TeamProposal = serde_json::from_value(serde_json::json!({"id": "t1", "members": [{"name": "w1"}], "outdated": "w1 is gone"})).unwrap();
         assert!(prop.extra.contains_key("outdated"));
         save_team_proposal(&dir, prop).unwrap();
@@ -6005,7 +6005,7 @@ mod tests {
     fn a_page_save_keeps_the_engines_member_and_proposal_fields() {
         let nanos = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
         let dir = std::env::temp_dir().join(format!("harness-team-keep-{nanos}"));
-        fs::create_dir_all(dir.join(".git/llm_harness")).unwrap();
+        fs::create_dir_all(dir.join(".git/terminal-only")).unwrap();
         let member = serde_json::json!({"name": "page-ui", "role": "UI developer", "aim": "Cards", "paths": ["a.rs"], "host": "claude-code", "mode": "new",
             "why": "no free candidate shares a.rs", "skills": ["web-ui"], "prefetch": ["@PROBE /a.rs | Lines | all"]});
         let cand = serde_json::json!({"session": "old", "also": [], "app": "claude-code", "kind": "manual", "machine": "", "wake": "owner", "usable": false, "busy": null, "aim": "x", "files": ["a.rs"], "closed_worker": true, "idle_hours": 3.5});
@@ -6032,10 +6032,10 @@ mod tests {
     fn team_preview_cards_take_tree_slots_clear_of_real_cards() {
         let nanos = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
         let dir = std::env::temp_dir().join(format!("harness-team-layout-{nanos}"));
-        fs::create_dir_all(dir.join(".git/llm_harness")).unwrap();
+        fs::create_dir_all(dir.join(".git/terminal-only")).unwrap();
         fs::create_dir_all(dir.join(".llm_harness")).unwrap();
         fs::write(
-            dir.join(".git/llm_harness/sessions.json"),
+            dir.join(".git/terminal-only/sessions.json"),
             r#"{"lead-1":{"aim":"Lead","roles":["leader","worker"],"last_active":1797650000.0},"idle-chat":{"aim":"Old work","roles":["worker"],"last_active":1000.0},"w-a":{"aim":"A","roles":["worker"],"last_active":1797640000.0},"w-b":{"aim":"B","roles":["worker"],"last_active":1797630000.0}}"#,
         )
         .unwrap();
@@ -6097,10 +6097,10 @@ mod tests {
             .unwrap()
             .as_nanos();
         let dir = std::env::temp_dir().join(format!("harness-team-ui-{nanos}"));
-        fs::create_dir_all(dir.join(".git/llm_harness")).unwrap();
+        fs::create_dir_all(dir.join(".git/terminal-only")).unwrap();
         fs::create_dir_all(dir.join(".llm_harness")).unwrap();
         fs::write(
-            dir.join(".git/llm_harness/sessions.json"),
+            dir.join(".git/terminal-only/sessions.json"),
             r#"{"lead-1":{"aim":"Lead port","roles":["leader","worker"],"last_active":1797650000.0},"idle-chat":{"aim":"Old work","roles":["worker"],"last_active":1000.0}}"#,
         )
         .unwrap();
@@ -6441,15 +6441,15 @@ mod tests {
         let _ = fs::remove_dir_all(&root);
         let (main, wt) = (root.join("app"), root.join("app.lead"));
         let git = main.join(".git/worktrees/lead");
-        for d in [main.join(".git/llm_harness"), git.clone(), wt.clone()] {
+        for d in [main.join(".git/terminal-only"), git.clone(), wt.clone()] {
             fs::create_dir_all(d).unwrap();
         }
         fs::write(git.join("commondir"), main.join(".git").display().to_string()).unwrap();
         fs::write(wt.join(".git"), format!("gitdir: {}\n", git.display())).unwrap();
-        fs::write(main.join(".git/llm_harness/sessions.json"), r#"{"lead":{"aim":"Lead","roles":["leader"],"last_active":1797650000.0}}"#).unwrap();
+        fs::write(main.join(".git/terminal-only/sessions.json"), r#"{"lead":{"aim":"Lead","roles":["leader"],"last_active":1797650000.0}}"#).unwrap();
         let m = serde_json::json!({"name": "w1", "mode": "new", "role": "developer", "host": "claude-code", "aim": "Port it", "paths": ["a/**"]});
         let rec = serde_json::json!({"proposals": {"t": {"id": "t", "leader": "lead", "request": "r", "mode": "team", "status": "proposed", "leader_opens": true, "members": [m], "created_at": 1.5, "updated_at": 1.5}}});
-        fs::write(main.join(".git/llm_harness/team.json"), rec.to_string()).unwrap();
+        fs::write(main.join(".git/terminal-only/team.json"), rec.to_string()).unwrap();
         assert_eq!(load_team_proposal(&wt).expect("seen from the worktree").members[0].aim, "Port it");
         let (done, actions) = approve_team_proposal_with_launch(&main, true).unwrap();
         assert!(done.status == "approved" && actions[0].contains("lead was told"), "{actions:?}");
@@ -6475,9 +6475,9 @@ mod tests {
     fn a_page_reads_the_projects_groups_with_each_members_folder() {
         let dir = std::env::temp_dir().join(format!("harness-groups-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(dir.join(".git/llm_harness")).unwrap();
+        fs::create_dir_all(dir.join(".git/terminal-only")).unwrap();
         assert!(load_groups(&dir).is_empty());
-        fs::write(dir.join(".git/llm_harness/groups.json"), r#"{"web":{"name":"web","topic":"t","members":[{"session":"api","ws":"/x/app.lead"}],"rep":null}}"#).unwrap();
+        fs::write(dir.join(".git/terminal-only/groups.json"), r#"{"web":{"name":"web","topic":"t","members":[{"session":"api","ws":"/x/app.lead"}],"rep":null}}"#).unwrap();
         let got = build_ui_state(&dir).groups;
         assert_eq!((got.len(), got[0]["members"][0]["folder"].as_str()), (1, Some("app.lead")));
         assert!(change_group(&dir, &GroupRequest { action: "new".into(), group: "x".into(), session: String::new(), folder: String::new() }).is_err());
@@ -6490,16 +6490,16 @@ mod tests {
         let _ = fs::remove_dir_all(&root);
         let (main, wt, gone) = (root.join("app"), root.join("app.lead"), root.join("app/.git/worktrees/gone"));
         let git = main.join(".git/worktrees/lead");
-        for d in [main.join(".git/llm_harness"), git.join("llm_harness"), gone.join("llm_harness"), wt.clone()] {
+        for d in [main.join(".git/terminal-only"), git.join("terminal-only"), gone.join("terminal-only"), wt.clone()] {
             fs::create_dir_all(d).unwrap();
         }
         fs::write(git.join("commondir"), "../..\n").unwrap();
         fs::write(git.join("gitdir"), format!("{}\n", wt.join(".git").display())).unwrap();
         fs::write(wt.join(".git"), format!("gitdir: {}\n", git.display())).unwrap();
         fs::write(gone.join("gitdir"), format!("{}\n", root.join("removed/.git").display())).unwrap();
-        fs::write(gone.join("llm_harness/sessions.json"), r#"{"ghost":{"aim":"x","last_active":9000.0}}"#).unwrap();
-        fs::write(main.join(".git/llm_harness/sessions.json"), r#"{"lead":{"aim":"old","last_active":1000.0,"last_script":"S-1"},"other":{"aim":"stays","last_active":5000.0}}"#).unwrap();
-        fs::write(git.join("llm_harness/sessions.json"), r#"{"lead":{"aim":"new","roles":["leader","worker"],"last_active":2000.0,"last_script":"S-9"},"helper":{"aim":"help","created_by":"lead","last_active":2000.0},"other":{"aim":"older copy","last_active":10.0}}"#).unwrap();
+        fs::write(gone.join("terminal-only/sessions.json"), r#"{"ghost":{"aim":"x","last_active":9000.0}}"#).unwrap();
+        fs::write(main.join(".git/terminal-only/sessions.json"), r#"{"lead":{"aim":"old","last_active":1000.0,"last_script":"S-1"},"other":{"aim":"stays","last_active":5000.0}}"#).unwrap();
+        fs::write(git.join("terminal-only/sessions.json"), r#"{"lead":{"aim":"new","roles":["leader","worker"],"last_active":2000.0,"last_script":"S-9"},"helper":{"aim":"help","created_by":"lead","last_active":2000.0},"other":{"aim":"older copy","last_active":10.0}}"#).unwrap();
 
         let st = build_ui_state(&main);
         let of = |n: &str| st.sessions.iter().find(|s| s.name == n).unwrap_or_else(|| panic!("{n} is missing"));
@@ -6511,7 +6511,7 @@ mod tests {
         assert!(build_ui_state(&wt).sessions.iter().any(|s| s.name == "other" && s.checkout.ends_with("app")), "and the worktree's page shows the main folder's");
 
         set_session_scope(&main, "helper", "a job", &["src/a.rs".to_string()]).unwrap();
-        let (m, w) = (fs::read_to_string(main.join(".git/llm_harness/sessions.json")).unwrap(), fs::read_to_string(git.join("llm_harness/sessions.json")).unwrap());
+        let (m, w) = (fs::read_to_string(main.join(".git/terminal-only/sessions.json")).unwrap(), fs::read_to_string(git.join("terminal-only/sessions.json")).unwrap());
         assert!(w.contains("src/a.rs") && !m.contains("helper"), "the change goes where the session lives: {m}");
         let _ = fs::remove_dir_all(&root);
     }
@@ -6521,8 +6521,8 @@ mod tests {
         let root = std::env::temp_dir().join(format!("harness-wt-state-{}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
         let (main, wt) = (root.join("app"), root.join("app.lead"));
-        let (git, own) = (main.join(".git/worktrees/lead"), main.join(".git/worktrees/lead/llm_harness"));
-        for d in [main.join(".git/llm_harness"), own.clone(), wt.join("src")] {
+        let (git, own) = (main.join(".git/worktrees/lead"), main.join(".git/worktrees/lead/terminal-only"));
+        for d in [main.join(".git/terminal-only"), own.clone(), wt.join("src")] {
             fs::create_dir_all(d).unwrap();
         }
         fs::write(git.join("commondir"), "../..\n").unwrap();
@@ -6540,7 +6540,7 @@ mod tests {
         let c = add_standing_contract(&wt, "lead", "src/**", "keep it small").unwrap();
         assert!(own.join("contracts_seq.json").is_file() && build_ui_state(&wt).contracts.iter().any(|x| x.id == c.id));
 
-        assert_eq!(page_layout_path(&wt).parent().unwrap().canonicalize().unwrap(), main.join(".git/llm_harness").canonicalize().unwrap(), "the layout and the team are the project's");
+        assert_eq!(page_layout_path(&wt).parent().unwrap().canonicalize().unwrap(), main.join(".git/terminal-only").canonicalize().unwrap(), "the layout and the team are the project's");
         let _ = fs::remove_dir_all(&root);
     }
 
@@ -6606,7 +6606,7 @@ mod tests {
         let nanos = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
         let dir = std::env::temp_dir().join(format!("harness-web-real-{nanos}"));
         fs::create_dir_all(dir.join(".llm_harness/sessions")).unwrap();
-        fs::create_dir_all(dir.join(".git/llm_harness/desk")).unwrap();
+        fs::create_dir_all(dir.join(".git/terminal-only/desk")).unwrap();
 
         let git = |args: &[&str]| {
             let st = Command::new("git").args(args).current_dir(&dir).status().unwrap();
@@ -6638,7 +6638,7 @@ mod tests {
 
         let now_sec = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs_f64();
         fs::write(
-            dir.join(".git/llm_harness/sessions.json"),
+            dir.join(".git/terminal-only/sessions.json"),
             serde_json::json!({
                 "lead-ui": {
                     "aim": "Coordinate Web UI polish",
@@ -6671,17 +6671,17 @@ mod tests {
 
         // One pending Python desk script and one already-completed (.done.json) script.
         fs::write(
-            dir.join(".git/llm_harness/desk/desk-worker.1001.json"),
+            dir.join(".git/terminal-only/desk/desk-worker.1001.json"),
             r#"{"id":"1001","session":"desk-worker","script":"@SCRIPT [R: cargo test]\n@RUN cargo test\n","at":1797650000.0}"#,
         )
         .unwrap();
         fs::write(
-            dir.join(".git/llm_harness/desk/lead-ui.1000.json"),
+            dir.join(".git/terminal-only/desk/lead-ui.1000.json"),
             r#"{"id":"1000","session":"lead-ui","script":"@SCRIPT [P: probe]\n","at":1797640000.0}"#,
         )
         .unwrap();
         fs::write(
-            dir.join(".git/llm_harness/desk/lead-ui.1000.done.json"),
+            dir.join(".git/terminal-only/desk/lead-ui.1000.done.json"),
             "{\"state\":\"ran\",\"exit\":0,\"at\":1797640005.0,\"output\":[\"\\u001b[32m  [ASSIGNED] P-99\\u001b[0m\"]}",
         )
         .unwrap();
@@ -6733,12 +6733,12 @@ mod tests {
         let role_msg = set_session_role(&dir, "lead-ui", "architect").unwrap();
         assert!(role_msg.contains("architect"));
         let py_after: serde_json::Value =
-            serde_json::from_str(&fs::read_to_string(dir.join(".git/llm_harness/sessions.json")).unwrap()).unwrap();
+            serde_json::from_str(&fs::read_to_string(dir.join(".git/terminal-only/sessions.json")).unwrap()).unwrap();
         assert_eq!(py_after["lead-ui"]["lens"].as_str(), Some("architect"));
 
         // Verify harness.py messages.json receipts map parsing and ack update.
         fs::write(
-            dir.join(".git/llm_harness/messages.json"),
+            dir.join(".git/terminal-only/messages.json"),
             r#"{"seq":4,"msgs":[{"id":"M-004","from":"lead-ui","text":"Check receipts","time":1797650000.0,"broadcast":false,"receipts":{"desk-worker":{"state":"delivered","note":"","time":1797650001.0}}}]}"#,
         )
         .unwrap();
@@ -6786,7 +6786,7 @@ mod tests {
         let gp_doc: serde_json::Value = serde_json::from_str(&fs::read_to_string(dir.join(harness_core::storage::project_dir_name(&dir)).join("git.json")).unwrap()).unwrap();
         assert_eq!(gp_doc["version"], serde_json::json!(1));
         assert_eq!(gp_doc["work_mode"], serde_json::json!("solo"));
-        assert!(!dir.join(".git/llm_harness/solo.json").exists(), "solo.json mirror must not be written");
+        assert!(!dir.join(".git/terminal-only/solo.json").exists(), "solo.json mirror must not be written");
 
         // 3. Add standing contract -> C001
         let b_ca = r#"{"advisor":"proj-advisor","paths":"rust/crates/**, docs/specs/web-ui.md","body":"Keep SPA DRY"}"#;
@@ -6848,7 +6848,7 @@ mod tests {
     fn a_chats_team_proposal_shows_on_the_page_and_saving_keeps_the_others() {
         let dir = std::env::temp_dir().join(format!("web_team_shared_{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(dir.join(".git").join("llm_harness")).unwrap();
+        fs::create_dir_all(dir.join(".git").join("terminal-only")).unwrap();
         let chat = |id: &str, status: &str, at: f64| serde_json::json!({"id": id, "leader": "lead", "request": "split the port", "mode": "team", "reason": "two areas", "status": status, "members": [{"name": "w1", "mode": "new", "role": "developer", "host": "codex", "aim": "a", "paths": ["src/a.rs"]}], "reusable_chats": [], "created_at": at});
         fs::write(team_proposal_path(&dir), serde_json::json!({"proposals": {"t1": chat("t1", "proposed", 5.5), "t2": chat("t2", "approved", 9.5)}}).to_string()).unwrap();
 
@@ -6870,7 +6870,7 @@ mod tests {
     fn only_an_open_proposal_with_members_shows_and_its_prefetch_stays_read_only() {
         let dir = std::env::temp_dir().join(format!("web_team_gone_{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(dir.join(".git").join("llm_harness")).unwrap();
+        fs::create_dir_all(dir.join(".git").join("terminal-only")).unwrap();
         let chat = |status: &str, members: serde_json::Value| serde_json::json!({"proposals": {"t1": {"id": "t1", "leader": "lead", "mode": "team", "status": status, "members": members, "created_at": 1.0}}});
         let one = serde_json::json!([{"name": "w1", "mode": "reuse", "role": "page developer", "host": "codex", "aim": "a", "paths": ["src/a.rs"], "reuse_session": "w1", "prefetch": ["@PROBE /src/a.rs | Lines | 1-40"]}]);
         for (status, members) in [("approved", one.clone()), ("rejected", one.clone()), ("withdrawn", one.clone()), ("proposed", serde_json::json!([]))] {

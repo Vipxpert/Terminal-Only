@@ -52,17 +52,20 @@ function runTurn(cwd: string, sessionID: string, messageID: string): Promise<str
 
 const HOME = path.resolve(os.homedir()).toLowerCase();
 
-// Comment (invariant): the same as the Claude Code adapter's git_state: in a git worktree .git is a file naming its git folder, and that folder's llm_harness or the main repository's (commondir) counts, or a swarm worker's worktree went unguarded
+// Comment (invariant): the same as the Claude Code adapter's git_state: in a git worktree .git is a file naming its git folder, and that folder's state folder (STATE_DIRS, new name first) or the main repository's (commondir) counts, or a swarm worker's worktree went unguarded
+const STATE_DIRS = ["terminal-only", "llm_harness"];
+const hasState = (gitDir: string) => STATE_DIRS.some((n) => fs.existsSync(path.join(gitDir, n)));
+
 function gitState(cur: string): boolean {
   const g = path.join(cur, ".git");
   try {
-    if (fs.statSync(g).isDirectory()) return fs.existsSync(path.join(g, "llm_harness"));
+    if (fs.statSync(g).isDirectory()) return hasState(g);
     const line = fs.readFileSync(g, "utf8").trim();
     if (!line.startsWith("gitdir:")) return false;
     const gd = path.resolve(cur, line.slice(7).trim());
-    if (fs.existsSync(path.join(gd, "llm_harness"))) return true;
+    if (hasState(gd)) return true;
     const common = path.resolve(gd, fs.readFileSync(path.join(gd, "commondir"), "utf8").trim());
-    return fs.existsSync(path.join(common, "llm_harness"));
+    return hasState(common);
   } catch {
     return false;
   }

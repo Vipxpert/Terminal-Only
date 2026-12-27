@@ -145,7 +145,7 @@ pub fn conformance_host(host: &str, template: &[String]) -> Value {
     // Comment (decision): codex exec is recalled (not yet checked) to refuse a folder that is no git repository unless given --skip-git-repo-check, so the throwaway project is made one when git is installed; the harness there then keeps its state in .git/llm_harness
     let git = which("git").is_some() && Command::new("git").args(["init", "-q"]).current_dir(&proj).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).status().map(|s| s.success()).unwrap_or(false);
     let log = join(&[&proj, "hook_log.jsonl"]);
-    let turns = if git { join(&[&proj, ".git", "llm_harness", "agent_turn.json"]) } else { join(&[&proj, crate::storage::project_dir_name(std::path::Path::new(&proj)), "agent_turn.json"]) };
+    let turns = if git { crate::storage::state_file(&join(&[&proj, ".git"]), &["agent_turn.json"]) } else { join(&[&proj, crate::storage::project_dir_name(std::path::Path::new(&proj)), "agent_turn.json"]) };
     let custom = sys_argv().iter().any(|a| a == "--host-cmd");
     if host == "antigravity" && git && !custom {
         agy_conformance_rules_drop();

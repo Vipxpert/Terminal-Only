@@ -204,7 +204,7 @@ pub fn sandbox_git_mounts(root: &str, mount: Option<&str>) -> Vec<String> {
     let cfile = join(&[&wdir, "commondir"]);
     let rel = if isfile(&cfile) { let r = std::fs::read_to_string(&cfile).unwrap_or_default().trim().to_string(); if r.is_empty() { ".".into() } else { r } } else { ".".to_string() };
     let common = realpath(&join(&[&wdir, &rel]));
-    let shim = join(&[&wdir, "llm_harness", "sandbox.git"]);
+    let shim = crate::storage::state_file(&wdir, &["sandbox.git"]);
     makedirs(&dirname(&shim));
     let _ = std::fs::write(&shim, format!("gitdir: {mount}/{}\n", relpath(&wdir, &common)));
     vec!["-v".into(), format!("{common}:{mount}:ro"), "-v".into(), format!("{shim}:/work/.git:ro")]

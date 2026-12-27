@@ -164,7 +164,7 @@ pub fn hand_over_workers(reg: &Value, me: &str) {
         }
         let mut rec = reg[name].clone();
         // Comment (invariant): a worker's own words live in its worktree's registry, and this checkout's copy still has the reads it was opened with, which it has run
-        let own = vget(&load_json(Path::new(&join(&[&vtext(vget(w, "git_dir")), "llm_harness", "sessions.json"])), json!({})), name).clone();
+        let own = vget(&load_json(Path::new(&crate::storage::state_file(&vtext(vget(w, "git_dir")), &["sessions.json"])), json!({})), name).clone();
         for k in FACTS.iter().chain(&["brief"]) {
             if truthy(vget(&own, k)) {
                 rec[*k] = own[*k].clone();

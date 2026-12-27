@@ -37,7 +37,7 @@ impl Pc {
     }
 
     fn state(&self, f: &str) -> PathBuf {
-        self.ws.join(".git/llm_harness").join(f)
+        self.ws.join(".git/terminal-only").join(f)
     }
 }
 
@@ -85,7 +85,7 @@ fn a_team_goes_home_through_git() {
         git(&a.ws, &["worktree", "add", "-q", "-b", &format!("swarm/lead/{w}"), wt.to_str().unwrap()]);
         let gd = a.ws.join(".git/worktrees").join(w);
         let rec = json!({"aim": "check", "brief": "opened to check", "created_by": "lead", "job": "qa", "skills": ["s1"], "scope": {"aim": "check", "paths": [format!("{w}.txt")]}, "last_active": 1.0});
-        save(&gd.join("llm_harness/sessions.json"), json!({w: rec.clone()}));
+        save(&gd.join("terminal-only/sessions.json"), json!({w: rec.clone()}));
         reg[w] = rec;
         reg[w]["prefetch"] = json!(["@GIT_STATUS"]);
         roster[w] = json!({"leader": "lead", "host": "claude-code", "worktree": wt, "git_dir": gd, "branch": format!("swarm/lead/{w}"), "state": "running", "pid": 0});

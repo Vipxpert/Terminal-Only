@@ -23,9 +23,9 @@ def shared_allow(path, rule, remove=False):
 
 
 def state_rule(root):
-    """The Allow rule for a git project's harness state folder (<root>/.git/llm_harness), or '' when the project has no .git folder."""
+    """The Allow rule for a git project's harness state folder (<root>/.git/terminal-only), or '' when the project has no .git folder."""
     git = os.path.join(root, ".git")
-    return "write_file(%s)" % os.path.join(git, "llm_harness").replace("\\", "/") if os.path.isdir(git) else ""
+    return "write_file(%s)" % os.path.join(git, "terminal-only").replace("\\", "/") if os.path.isdir(git) else ""
 
 
 def state_rules(root):
@@ -38,7 +38,11 @@ def state_rules(root):
         real = root
     if real.replace("\\", "/").startswith("//") and real != root:
         roots.append(real)
-    return [r for r in (state_rule(p) for p in roots) if r]
+    rules = [r for r in (state_rule(p) for p in roots) if r]
+    # Comment (order): the engine renames the state folder from its old name, llm_harness, on its first run; inside the sandbox it may not, and goes on in the old folder, so that one keeps its rule for as long as it is there
+    if os.path.isdir(os.path.join(root, ".git", "llm_harness")):
+        rules += [r.replace("/.git/terminal-only)", "/.git/llm_harness)") for r in rules]
+    return rules
 
 
 def allow_in(path, keys, rule, remove, label):

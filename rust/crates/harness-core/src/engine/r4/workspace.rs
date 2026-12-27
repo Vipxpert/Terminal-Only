@@ -44,7 +44,7 @@ pub fn registered_project(start: &str, session: &str) -> Option<String> {
             return registered_anywhere(session);
         }
         if Path::new(&os_path_join(&[&d, crate::storage::project_dir_name(Path::new(&d))])).is_dir() || Path::new(&os_path_join(&[&d, ".git"])).exists() {
-            for reg in [os_path_join(&[&d, ".git", "llm_harness", "sessions.json"]), os_path_join(&[&d, crate::storage::project_dir_name(Path::new(&d)), "sessions.json"])] {
+            for reg in [crate::storage::state_file(&os_path_join(&[&d, ".git"]), &["sessions.json"]), os_path_join(&[&d, crate::storage::project_dir_name(Path::new(&d)), "sessions.json"])] {
                 if has_session(&reg, session) {
                     return Some(d);
                 }
@@ -71,7 +71,7 @@ pub fn registered_anywhere(session: &str) -> Option<String> {
         if session.is_empty() || !Path::new(&p).is_dir() || is_install_home(&p) {
             continue;
         }
-        if [os_path_join(&[&p, ".git", "llm_harness", "sessions.json"]), os_path_join(&[&p, crate::storage::project_dir_name(Path::new(&p)), "sessions.json"])].iter().any(|r| has_session(r, session)) {
+        if [crate::storage::state_file(&os_path_join(&[&p, ".git"]), &["sessions.json"]), os_path_join(&[&p, crate::storage::project_dir_name(Path::new(&p)), "sessions.json"])].iter().any(|r| has_session(r, session)) {
             let k = normcase(&os_path_abspath(&p));
             match hits.iter_mut().find(|h| h.0 == k) {
                 Some(h) => h.1 = p,

@@ -602,7 +602,7 @@ fn sandbox_worktree_git() {
     let common_canon = std::fs::canonicalize(proj.join(".git")).unwrap();
     let common = common_canon.to_string_lossy();
     let common = common.strip_prefix(r"\\?\").unwrap_or(&common).to_string();
-    let shim = Path::new(&common).join("worktrees").join("w1").join("llm_harness").join("sandbox.git");
+    let shim = Path::new(&common).join("worktrees").join("w1").join("terminal-only").join("sandbox.git");
     let mount_s = mount.to_string_lossy().into_owned();
     let shim_s = shim.to_string_lossy().into_owned();
 

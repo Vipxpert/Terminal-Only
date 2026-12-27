@@ -177,7 +177,7 @@ fn worktree_gitfile() {
         std::fs::create_dir_all(gv(&SHARED_DIR)).unwrap();
         (real(gv(&HARNESS_DIR)), real(gv(&SHARED_DIR)))
     };
-    let want = (own.join("llm_harness"), common.join("llm_harness"));
+    let want = (own.join("terminal-only"), common.join("terminal-only"));
     set_mode("git");
     assert_eq!(dirs(), want, "with git working, a path with spaces stays whole");
     std::fs::remove_file(own.join("HEAD")).unwrap();
@@ -372,7 +372,7 @@ fn swarm_pace() {
     // Comment (constraint): the pace is a whole number of seconds cut down from floats; from a fractional now() the three runs 60s apart came out as 'about 59s each' (1 in 5 full runs, 2026-12-24)
     let t = now().floor();
     let gd = p.dir.join("worker git");
-    let runs = gd.join("llm_harness").join("runs");
+    let runs = gd.join("terminal-only").join("runs");
     std::fs::create_dir_all(&runs).unwrap();
     for (i, ago) in [240u64, 180, 120].iter().enumerate() {
         let f = runs.join(format!("S-{i}.json"));

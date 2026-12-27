@@ -146,19 +146,27 @@ pub const OLD_STATE_DIR: &str = "llm_harness";
 
 /// Resolve `<git_dir>/terminal-only`, safely migrating `<git_dir>/llm_harness` once if it exists and `terminal-only` does not.
 /// If rename fails (e.g. a running process holds a file open on Windows), falls back to `<git_dir>/llm_harness` until unlocked.
+// Comment (constraint): git records a worktree's absolute path, so an old folder that holds worktrees keeps its name: renaming it would break every one of them
 pub fn git_state_subdir(git_dir: &Path) -> PathBuf {
     let new = git_dir.join(STATE_DIR);
     let old = git_dir.join(OLD_STATE_DIR);
     if new.is_dir() {
         return new;
     }
-    if old.is_dir() {
-        if fs::rename(&old, &new).is_ok() || new.is_dir() {
+    // Comment (invariant): an empty git_dir (a record without one) must never rename a folder called llm_harness in the current folder
+    if !git_dir.as_os_str().is_empty() && old.is_dir() {
+        let holds_worktrees = fs::read_dir(old.join("worktrees")).map(|mut d| d.next().is_some()).unwrap_or(false);
+        if (!holds_worktrees && fs::rename(&old, &new).is_ok()) || new.is_dir() {
             return new;
         }
         return old;
     }
     new
+}
+
+/// A file or folder in the state folder of the git folder at git_dir (a worktree's own, or the project's), as text: every place that reads another checkout's state asks here, so none keeps a name of its own.
+pub fn state_file(git_dir: &str, rest: &[&str]) -> String {
+    rest.iter().fold(git_state_subdir(Path::new(git_dir)), |p, r| p.join(r)).to_string_lossy().into_owned()
 }
 
 /// Where a checkout keeps its own state (chats, messages, contract numbers, steward switch): its git folder's terminal-only, or the memory folder without git, as the engine's set_mode has it.
@@ -359,6 +367,17 @@ mod tests {
         assert_eq!(resolved, r.join(".git/terminal-only"));
         assert!(r.join(".git/terminal-only/sessions.json").is_file());
         assert!(!r.join(".git/llm_harness").exists());
+        let _ = fs::remove_dir_all(&r);
+    }
+
+    #[test]
+    fn a_state_folder_with_worktrees_keeps_its_name() {
+        let r = project("statetrees");
+        let git = r.join(".git").to_string_lossy().into_owned();
+        assert_eq!(state_file(&git, &["runs", "x"]), r.join(".git/terminal-only/runs/x").to_string_lossy(), "nothing there yet: the new name");
+        put(&r, ".git/llm_harness/worktrees/trust-a/.git", "gitdir: x\n");
+        assert_eq!(state_file(&git, &["sessions.json"]), r.join(".git/llm_harness/sessions.json").to_string_lossy(), "git knows its worktrees by their path");
+        assert!(r.join(".git/llm_harness/worktrees/trust-a/.git").is_file());
         let _ = fs::remove_dir_all(&r);
     }
 

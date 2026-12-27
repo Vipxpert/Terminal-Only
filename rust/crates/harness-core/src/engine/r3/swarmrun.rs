@@ -64,7 +64,7 @@ pub fn worker_sessions_path(w: &Value) -> String {
             }
         }
     }
-    if gd.is_empty() { sessions_path() } else { join(&[&gd, "llm_harness", "sessions.json"]) }
+    if gd.is_empty() { sessions_path() } else { crate::storage::state_file(&gd, &["sessions.json"]) }
 }
 
 /// Start a worker run detached, its output appended to its log. -> (pid, None) or (None, why).
@@ -119,7 +119,7 @@ pub const SWARM_CONTINUE_MAX: i64 = 60;
 
 /// The run files this worker has saved, in its own worktree's git folder.
 pub fn swarm_runs(w: &Value) -> HashSet<String> {
-    py_glob(&join(&[&vtext(vget(w, "git_dir")), "llm_harness", "runs", "*.json"])).into_iter().collect()
+    py_glob(&crate::storage::state_file(&vtext(vget(w, "git_dir")), &["runs", "*.json"])).into_iter().collect()
 }
 
 /// The harness runs this worker saved that are not among before, oldest first, each a dict with its id, output and payload.
@@ -512,15 +512,15 @@ mod tests {
         assert_eq!(agy_stream_args(&a), (vec!["agy".to_string(), "--log-file".into(), "f".into()], Some("hi".into()), Some("c1".into())));
         assert_eq!(swarm_env("lead", "w")["LLM_HARNESS_SWARM_WORKER"], "lead/w");
         let d = std::env::temp_dir().join(format!("r3run-{}", uuid4_hex()));
-        crate::storage::make_dirs(d.join("llm_harness/runs")).unwrap();
+        crate::storage::make_dirs(d.join("terminal-only/runs")).unwrap();
         let log = d.join("w.log");
         std::fs::write(&log, "a\n\n  b  \nPrint mode: conversation=abc-1, x\nPrint mode: conversation=zz9\n").unwrap();
         let w = json!({"log": log.to_string_lossy(), "host": "antigravity", "git_dir": d.to_string_lossy()});
         assert_eq!(swarm_log_tail(&w, Some(2)), "    | Print mode: conversation=abc-1, x\n    | Print mode: conversation=zz9");
         assert_eq!(swarm_host_conversation(&w).as_deref(), Some("zz9"));
         assert_eq!(swarm_host_conversation(&json!({"host": "codex"})), None);
-        std::fs::write(d.join("llm_harness/runs/0002.json"), "{\"id\": \"S-2\"}").unwrap();
-        std::fs::write(d.join("llm_harness/runs/0001.json"), "{\"id\": \"S-1\"}").unwrap();
+        std::fs::write(d.join("terminal-only/runs/0002.json"), "{\"id\": \"S-2\"}").unwrap();
+        std::fs::write(d.join("terminal-only/runs/0001.json"), "{\"id\": \"S-1\"}").unwrap();
         let ids: Vec<String> = swarm_new_runs(&w, &HashSet::new()).iter().map(|r| vtext(&r["id"])).collect();
         assert_eq!(ids, vec!["S-1", "S-2"]);
         assert!(SWARM_CUT_OFF_RE.is_match("waiting for 2 background tasks"));
@@ -537,8 +537,8 @@ mod compact_move_tests {
         let dir = std::env::temp_dir().join(format!("compact_move_{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let gd = dir.join("gitdir");
-        std::fs::create_dir_all(gd.join("llm_harness")).unwrap();
-        let own = gd.join("llm_harness").join("sessions.json");
+        std::fs::create_dir_all(gd.join("terminal-only")).unwrap();
+        let own = gd.join("terminal-only").join("sessions.json");
         std::fs::write(&own, json!({"w-compact-pm257": {"host_session_id": "old-pm257", "l1_anchor": "x", "turn_seen": 3}}).to_string()).unwrap();
         let w = json!({"worktree": dir.join("wt").to_string_lossy(), "git_dir": gd.to_string_lossy()});
         swarm_compact_move("w-compact-pm257", &w, "old-pm257", "new-pm257");
