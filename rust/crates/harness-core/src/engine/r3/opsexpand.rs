@@ -1005,6 +1005,12 @@ pub fn expand_redo(raw: &str) -> (String, Option<String>) {
     }
     let mut text = payload.split('\n').filter(|l| !HEAD.is_match(l.trim())).collect::<Vec<_>>().join("\n");
     let mut j = i + 1;
+    // Comment (invariant): the refusals that offer @REDO put '@WORKSPACE <path>' on line 2, so header lines right after @REDO belong to the new script and the corrections go on after them; they ended the block, and the corrections were dropped as stray lines while the uncorrected script ran again (2026-12-27)
+    let mut heads: Vec<String> = vec![];
+    while j < lines.len() && (HEAD.is_match(lines[j].trim()) || lines[j].trim().is_empty()) {
+        heads.push(lines[j].to_string());
+        j += 1;
+    }
     // Comment (decision): two chats guessed the closing marker (=== [END REDO] ===, === END ===) because the refusals that offer @REDO named only its first two markers (2026-12-19); any '=== [END <word>] ===' but the hunk's own closes a correction now, and the refusal shows the whole shape
     // Comment (constraint): the bare === OLD === / === NEW === / === END === are a hunk's own markers and appear inside the text a correction quotes, so only the bracketed forms mark a correction
     let opener: Vec<String> = TXT_OLD_MS.iter().filter(|m| **m != TXT_OLD).map(|m| m.to_string()).collect();
@@ -1120,6 +1126,7 @@ pub fn expand_redo(raw: &str) -> (String, Option<String>) {
         j = e + 1;
     }
     let mut outl: Vec<String> = lines[..i].iter().map(|s| s.to_string()).collect();
+    outl.extend(heads);
     outl.push(text);
     outl.extend(lines[j..].iter().map(|s| s.to_string()));
     (outl.join("\n"), None)

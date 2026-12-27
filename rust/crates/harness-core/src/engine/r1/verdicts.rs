@@ -371,6 +371,12 @@ const STALE_CAP: usize = 25;
 /// True when a verdict targets a specific path that no longer exists on disk.
 pub(crate) fn verdict_target_deleted(target: &str, root: &Path) -> bool {
     let base = target.split('#').next().unwrap_or("").trim();
+    // Comment (invariant): 'name::path' lies in an attached folder, never under root; looked up under root every such verdict counted as deleted, so '@VERDICTS stale' hid it and '@VERDICTS prune-deleted' would have removed it; a folder that is not attached now, or cannot be read, says nothing about its files
+    if let Some(am) = ATT_TARGET_RE.captures(base) {
+        let folders = attached_folders();
+        let dir = folders.iter().find(|(k, _)| k.to_lowercase() == am[1].to_lowercase()).and_then(|(_, v)| v.get("path")).and_then(Value::as_str).unwrap_or("");
+        return Path::new(dir).is_dir() && !dir.is_empty() && !Path::new(dir).join(am[2].trim_start_matches('/')).exists();
+    }
     !base.is_empty() && !root.join(base).exists()
 }
 
@@ -759,6 +765,7 @@ mod tests {
         assert!(!verdict_target_deleted("alive.rs", &dir));
         assert!(!verdict_target_deleted("alive.rs#main", &dir));
         assert!(!verdict_target_deleted("", &dir));
+        assert!(!verdict_target_deleted("no-such-attached-folder::/src/a.rs", &dir), "a file of an attached folder is not looked up in this project");
         assert!(verdict_target_deleted("gone.rs", &dir));
         assert!(verdict_target_deleted("gone_dir/file.rs#sym", &dir));
         let _ = std::fs::remove_dir_all(&dir);
@@ -771,7 +778,7 @@ mod tests {
             "times": [0.0, 86399.0, 951782400.0, 1766275200.5, 4102444800.0]
         });
         let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../../..");
-        let py = format!("import sys, json, time; sys.path.insert(0, {:?}); import harness as h\nd = json.load(sys.stdin)\nprint(json.dumps({{'remotes': [h.norm_remote(u) for u in d['urls']], 'dates': [time.strftime('%Y-%m-%d', time.gmtime(t)) for t in d['times']]}}))", root);
+        let py = format!("import sys, json, time; sys.path.insert(0, {:?} + '/archive'); import harness as h\nd = json.load(sys.stdin)\nprint(json.dumps({{'remotes': [h.norm_remote(u) for u in d['urls']], 'dates': [time.strftime('%Y-%m-%d', time.gmtime(t)) for t in d['times']]}}))", root);
         let Ok(mut child) = Command::new("python3").arg("-c").arg(&py).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn() else { return };
         child.stdin.take().unwrap().write_all(d.to_string().as_bytes()).unwrap();
         let out = child.wait_with_output().unwrap();

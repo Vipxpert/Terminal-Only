@@ -13,7 +13,7 @@ use std::sync::LazyLock;
 pub const DIRECTIVES: &str = concat!(
     "@SCRIPT @WORKSPACE @GOAL @FILE @HUNK @NEW_FILE @DELETE_FILE @RENAME @RUN @RUN_ALWAYS @RUN_BLOCK ",
     "@PROBE @XREF @FIND @GREP @LIST_DIR @LIST_RECURSIVE @INIT_DEBUG @TREE @UNDO @GIT_INIT @GIT_STATUS @GIT_COMPARE @GIT_CONFLICTS @GIT_COMMIT @GIT_FOLD @GIT_BRANCH @GIT_WORKTREE @GIT_TAG @GIT_PUSH @GIT_PULL @GIT_MERGE @GIT_PICK @GIT_ACCOUNT @GIT_REMOTE @STEWARD @TAKEOVER @RELEASE @CHAT_LINK @WORK_MODE @KB @PLAYBOOK @SESSIONS @HISTORY @L1_REFRESH @HANDSHAKE @CONTEXT @MORE @UNSEND @MSG_REDIRECT @SIDE ",
-    "@NOTE_ADD @NOTE_EDIT @NOTE_REMOVE @NOTE_PIN @NOTE_BRIEF @NOTE_LIST @RULE_EXPAND @RULE_DISCARD @RULE_GO @DESK @RULES @HELP @SESSION @SCOPE @SCOPE_END @SESSION_END ",
+    "@NOTE_ADD @NOTE_EDIT @NOTE_REMOVE @NOTE_PIN @NOTE_BRIEF @NOTE_LIST @RULE_EXPAND @RULE_DISCARD @RULE_GO @DESK @RULES @HELP @SESSION @SESSION_NAME @SAID @SCOPE @SCOPE_END @SESSION_END ",
     "@PEER @ATTACH @INSPECT @AGENT_ALLOW @MESSAGE @MSG_ACK @WAIT_MSG @PING @SCOPE_REQUEST @DELEGATE @SPLIT @TEAM @GROUP @BORROW @RECLAIM @UNCLAIM @ROLE @DUTY @CONTRACT @CONTRACT_CLOSE @CONTRACTS @ASK_USER @MILESTONE @RETURN @BRAKE @BRAKE_ACK @REPEATABLE @TEXT_REPLACE @VERDICT @VERDICTS @CAMPAIGN @CAMPAIGN_END @PART @REDO @PREFETCH @CONFIRM"
 );
 pub const DEBUG_SKELETON: &str = "# Stage: Symptom & Target Invariant
@@ -952,7 +952,7 @@ mod tests {
     #[test]
     fn parse_matches_python() {
         let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../../..");
-        let script = format!("import sys, json; sys.path.insert(0, {:?}); import harness as h\nP = h.parse_payload(sys.stdin.read())\nP['seen'] = sorted(P['seen'])\nprint(json.dumps(P))", root);
+        let script = format!("import sys, json; sys.path.insert(0, {:?} + '/archive'); import harness as h\nP = h.parse_payload(sys.stdin.read())\nP['seen'] = sorted(P['seen'])\nprint(json.dumps(P))", root);
         let Ok(mut child) = std::process::Command::new("python3").arg("-c").arg(&script).stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped()).spawn() else { return };
         use std::io::Write as _;
         child.stdin.take().unwrap().write_all(sample().as_bytes()).unwrap();
@@ -973,7 +973,7 @@ mod tests {
             if let Some(Value::Array(ws)) = m.get_mut("warnings") {
                 for w in ws.iter_mut() {
                     if let Value::String(s) = w {
-                        *s = s.replace(" @GIT_COMPARE @GIT_CONFLICTS", "").replace(" @TEAM", "").replace(" @GROUP", "").replace(" @DUTY", "").replace(" @RELEASE", "").replace(" @MSG_REDIRECT", "").replace(" @PREFETCH", "").replace(" @CONFIRM", "");
+                        *s = s.replace(" @GIT_COMPARE @GIT_CONFLICTS", "").replace(" @TEAM", "").replace(" @GROUP", "").replace(" @DUTY", "").replace(" @RELEASE", "").replace(" @MSG_REDIRECT", "").replace(" @PREFETCH", "").replace(" @CONFIRM", "").replace(" @SESSION_NAME", "").replace(" @SAID", "");
                     }
                 }
             }

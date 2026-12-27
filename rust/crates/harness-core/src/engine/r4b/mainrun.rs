@@ -413,7 +413,7 @@ fn script_run(mut p: Value, mut raw_txt: String, shell: String) -> Result<i32, S
                 if !d.is_empty() && !is_install_home(&d) {
                     let pat = format!("{num:06}_*.json");
                     let run_dirs = [
-                        join(&[&d, ".git", "llm_harness", "runs"]),
+                        crate::storage::state_file(&join(&[&d, ".git"]), &["runs"]),
                         join(&[&d, crate::storage::project_dir_name(Path::new(&d)), "runs"]),
                     ];
                     if run_dirs.iter().any(|rd| !crate::engine::mainrun::py_glob(&join(&[rd, &pat])).is_empty()) {
@@ -788,7 +788,10 @@ fn script_body(mut p: Value, raw_txt: String, shell: String, mut state: Value, t
     let waiting_msgs = super::steps::take_waiting_messages(&mut p);
     let mut reached = super::steps::Reached { ok: arr(&p, "warnings").is_empty(), ..Default::default() };
     // Comment (order): PM-285: @ROLE runs before messages, @SPLIT and @SCOPE, so a role picked anywhere in this script counts for the role gate right after it
-    if t(&p, "role") && !t(&p, "scope_end") { role_directive(&p)?; }
+    // Comment (order): beside @SCOPE_END the pick waits only when files are held, which a change to a read-only role needs released first; a session that holds none picks here too: its first script with @ROLE, @SCOPE, edits and '@SCOPE_END | if ok' was refused for having no role
+    let holds = truthy(vget(vget(&load_json(Path::new(&sessions_path()), json!({})), &vtext(vget(&p, "session"))), "scope"));
+    let role_early = t(&p, "role") && !(holds && t(&p, "scope_end"));
+    if role_early { role_directive(&p)?; }
     if t(&p, "session_name") { crate::engine::r3::roledirs::session_name_directive(&p)?; }
     {
         let me = vtext(vget(&p, "session"));
@@ -1048,7 +1051,7 @@ fn script_body(mut p: Value, raw_txt: String, shell: String, mut state: Value, t
         apply_scope_change(&mut q)?;
     }
     // Comment (order): owner 2026-12-16: when a script has both @SCOPE_END and @ROLE, run @ROLE after @SCOPE_END so releasing held files and switching roles works in one script
-    if t(&p, "role") && t(&p, "scope_end") {
+    if t(&p, "role") && !role_early {
         role_directive(&p)?;
     }
     // Comment (order): @DUTY checks for uncommitted work, so it runs after this script's own commits, as @SCOPE_END does

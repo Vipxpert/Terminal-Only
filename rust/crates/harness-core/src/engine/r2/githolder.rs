@@ -132,7 +132,7 @@ pub fn may_take(state: &Value, reg: &Value, me: &str, explicit: bool, now_ts: f6
         };
         return Take::Ask(format!("{me} asks for the git duty held by {h}{quiet}. Move it to {me}? [y/N]: "));
     }
-    Take::Refuse(format!("only the git holder runs this, and {h} holds the duty and is active; ask for it with @GIT_HOLDER take (the owner answers one y), or let {h} do it"))
+    Take::Refuse(format!("only the git holder runs this, and {h} holds the duty and is active; ask for it with '@DESK --git-holder {me}' (the owner answers one y), or let {h} do it"))
 }
 
 /// Minutes the holder has been quiet when that is past IDLE_SECS (or unclaimed), else None; a holder this checkout's registry does not know counts as active.
