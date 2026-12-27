@@ -770,12 +770,14 @@ pub fn parse_payload(txt: &str) -> Map<String, Value> {
                 }
                 let closed = j < n && lines[j].trim_end() == "@END_GIT_COMMIT";
                 let paths: Vec<String> = lines[i + 1..j].iter().filter(|x| !x.trim().is_empty() && !x.starts_with('#')).map(|x| x.trim().to_string()).collect();
+                // Comment (invariant): "trailers" is set even when empty: it tells the commit that this parser reads them, which turns the release line rule on (githolder::commit_op_message)
+                let (paths, trailers) = crate::engine::r2::githolder::split_commit_lines(&paths);
                 if !closed {
                     warn(&mut p, format!("@GIT_COMMIT at payload line {} had no @END_GIT_COMMIT; its path list was closed at the {} -> end every path list with @END_GIT_COMMIT", i + 1, if j < n { "next directive" } else { "end of the script" }));
                 }
                 if !paths.is_empty() {
                     let (after_run, after_edit) = (truthy(&p["runs"]), truthy(&p["ops"]));
-                    push(&mut p, "git", json!({"kind": "commit", "msg": arg, "paths": paths, "after_run": after_run, "after_edit": after_edit}));
+                    push(&mut p, "git", json!({"kind": "commit", "msg": arg, "paths": paths, "trailers": trailers, "after_run": after_run, "after_edit": after_edit}));
                 } else {
                     warn(&mut p, format!("@GIT_COMMIT at payload line {} lists no paths; ignored", i + 1));
                 }
@@ -970,6 +972,9 @@ mod tests {
         if let Some(m) = got.as_object_mut() {
             m.remove("git_compare");
             m.remove("git_conflicts");
+            if let Some(Value::Array(ops)) = m.get_mut("git") {
+                ops.iter_mut().filter_map(Value::as_object_mut).for_each(|o| { o.remove("trailers"); });
+            }
             if let Some(Value::Array(ws)) = m.get_mut("warnings") {
                 for w in ws.iter_mut() {
                     if let Value::String(s) = w {

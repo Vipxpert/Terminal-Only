@@ -268,7 +268,7 @@ pub fn run_git_ops(ops: &[Value]) -> bool {
             run_git(&["rev-parse", "--short", "HEAD"]).1
         };
         committed = true;
-        print(&format!("  [COMMITTED] {} {} ({} path(s))", sha, msg, paths.len()));
+        print(&format!("  [COMMITTED] {} {} ({} path(s))", sha, msg.lines().next().unwrap_or(""), paths.len()));
         if trusted() && agent_mode() {
             // Comment (order): owner 2026-12-21: the review showed up in the desk tab before its recommendation and the key guide filled in later; the recommendation is saved first, so the review opens with it already under its keys
             if let Some((p, a)) = COMMIT_RECOMMEND.lock().unwrap().clone() {

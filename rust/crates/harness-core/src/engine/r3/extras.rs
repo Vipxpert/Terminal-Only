@@ -390,6 +390,72 @@ pub fn low_disk_warning_line(entries: &[(&str, f64)]) -> Option<String> {
 
 /// Check the system/Docker drive and current workspace drive (read-only syscall) and return a warning banner if either is <= 0.8 GB free.
 pub fn check_low_disk_warning() -> Option<String> {
+    let checked = drives_free();
+    let refs: Vec<(&str, f64)> = checked.iter().map(|(l, f)| (l.as_str(), *f)).collect();
+    low_disk_warning_line(&refs)
+}
+
+/// True for a command that builds or installs, so it writes a lot: the program stands where a command starts, past variables, time and timeout.
+pub fn heavy_build(cmd: &str) -> bool {
+    static RX: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+        regex::Regex::new(r"(?m)(?:^|[;&|(])\s*(?:(?:\w+=\S*|time|timeout\s+\S+|sudo|env)\s+)*(?:cargo\s+(?:\+\S+\s+)?(?:build|test|run|check|clippy|install|bench|doc|fetch|b|t|r|c)\b|(?:npm|pnpm|yarn)\s+(?:ci|i|install|add|run\s+build|build)\b|docker\s+(?:build|pull|compose\s+(?:up|build)|buildx)\b|dotnet\s+(?:build|publish|restore|test|run)\b|go\s+(?:build|test|install)\b|pip3?\s+install\b|flutter\s+(?:build|pub)\b|(?:\./)?(?:gradlew?|mvnw?)\s|cmake\s+--build\b|make\b|msbuild\b)").unwrap()
+    });
+    RX.is_match(cmd)
+}
+
+/// Build folders under `root` (up to three levels down) that a build makes again, largest first: node_modules, and folders marked with a CACHEDIR.TAG as cargo's target is; measured for at most two seconds.
+pub fn build_folders(root: &std::path::Path) -> Vec<(String, f64)> {
+    let end = std::time::Instant::now() + std::time::Duration::from_secs(2);
+    fn size(dir: &std::path::Path, end: std::time::Instant) -> f64 {
+        let Ok(rd) = std::fs::read_dir(dir) else { return 0.0 };
+        let mut sum = 0.0;
+        for e in rd.flatten() {
+            if std::time::Instant::now() >= end {
+                break;
+            }
+            // Comment (constraint): a link's own type is asked, so a linked folder outside the project is not counted
+            match e.file_type() {
+                Ok(t) if t.is_dir() => sum += size(&e.path(), end),
+                Ok(t) if t.is_file() => sum += e.metadata().map_or(0.0, |m| m.len() as f64),
+                _ => {}
+            }
+        }
+        sum
+    }
+    fn walk(dir: &std::path::Path, depth: usize, found: &mut Vec<std::path::PathBuf>) {
+        let Ok(rd) = std::fs::read_dir(dir) else { return };
+        for e in rd.flatten().filter(|e| e.file_type().is_ok_and(|t| t.is_dir())) {
+            let (p, name) = (e.path(), e.file_name().to_string_lossy().into_owned());
+            if name == "node_modules" || p.join("CACHEDIR.TAG").is_file() {
+                found.push(p);
+            } else if depth > 1 && !name.starts_with('.') {
+                walk(&p, depth - 1, found);
+            }
+        }
+    }
+    let mut found = vec![];
+    walk(root, 3, &mut found);
+    let mut out: Vec<(String, f64)> = found.iter().map(|p| (p.to_string_lossy().replace('\\', "/"), size(p, end))).filter(|(_, s)| *s > 0.0).collect();
+    out.sort_by(|a, b| b.1.total_cmp(&a.1));
+    out
+}
+
+/// Why a build must not start now, or None: a drive is at or under the low-disk line, and what could be cleared.
+pub fn build_refusal(cmd: &str, entries: &[(String, f64)], root: &std::path::Path) -> Option<String> {
+    let low: Vec<String> = entries.iter().filter(|(_, f)| *f >= 0.0 && *f <= LOW_DISK_WARN_BYTES).map(|(l, f)| format!("{l} has {} left", format_disk_bytes(*f))).collect();
+    if low.is_empty() || !heavy_build(cmd) {
+        return None;
+    }
+    let dirs: Vec<String> = build_folders(root).iter().take(3).map(|(p, s)| format!("{p} ({} or more)", format_disk_bytes(*s))).collect();
+    let clear = if dirs.is_empty() { "no build folder of this project was found to clear".to_string() } else { format!("a build makes these again, so they can be cleared: {}", dirs.join(", ")) };
+    Some(format!("{}, under the 0.8 GB line, and a build would fill it, which breaks Docker's own data disk and the sandbox with it; {clear}; old builds in the sandbox's /tmp count too", low.join(", ")))
+}
+
+/// Free bytes of the system drive and of the current folder's drive, each with its label; LLM_HARNESS_DISK_FREE=<bytes> stands in for both, for the tests.
+pub fn drives_free() -> Vec<(String, f64)> {
+    if let Some(f) = env("LLM_HARNESS_DISK_FREE").and_then(|v| v.trim().parse::<f64>().ok()) {
+        return vec![("the test drive".into(), f)];
+    }
     let mut checked: Vec<(String, f64)> = Vec::new();
     #[cfg(windows)]
     let sys_label = format!("{}\\", env("SystemDrive").filter(|v| !v.is_empty()).unwrap_or_else(|| "C:".into()));
@@ -414,8 +480,7 @@ pub fn check_low_disk_warning() -> Option<String> {
             }
         }
     }
-    let refs: Vec<(&str, f64)> = checked.iter().map(|(l, f)| (l.as_str(), *f)).collect();
-    low_disk_warning_line(&refs)
+    checked
 }
 
 /// Docker for --sandbox and its tests, at setup: Docker Desktop installed when docker is missing and started when it does not answer -> None, or why Docker is still not usable.
@@ -518,6 +583,20 @@ mod tests {
         let _ = std::fs::remove_dir_all(&d);
         assert!(docker_disk_free().map(|f| f > 0.0).unwrap_or(true));
         let gib = (1u64 << 30) as f64;
+        for c in ["cargo build -q", "(cd rust; CARGO_TARGET_DIR=/tmp/tb cargo build -q)", "cd x && timeout 60 cargo test", "npm ci", "docker compose up -d", "make"] {
+            assert!(heavy_build(c), "{c}");
+        }
+        for c in ["cargo clean", "rm -rf target", "grep -n 'cargo build' README.md", "python3 -m pytest", "npm run lint", "cat makefile"] {
+            assert!(!heavy_build(c), "{c}");
+        }
+        let root = std::env::temp_dir().join(format!("low-disk-{}", std::process::id()));
+        std::fs::create_dir_all(root.join("rust/target")).unwrap();
+        std::fs::write(root.join("rust/target/CACHEDIR.TAG"), "Signature: 8a477f597d28d172789f06886806bc55").unwrap();
+        let why = build_refusal("cargo build", &[("E:\\".into(), 0.3 * gib)], &root).unwrap();
+        assert!(why.contains("0.30 GB left") && why.contains("rust/target ("), "{why}");
+        assert!(build_refusal("cargo build", &[("E:\\".into(), 2.0 * gib)], &root).is_none(), "enough space");
+        assert!(build_refusal("ls", &[("E:\\".into(), 0.3 * gib)], &root).is_none(), "not a build");
+        std::fs::remove_dir_all(&root).unwrap();
         assert!(low_disk_warning_line(&[("C:\\", 2.0 * gib)]).is_none());
         let w1 = low_disk_warning_line(&[("C:\\", 0.72 * gib)]).unwrap();
         assert!(w1.contains("LOW DISK SPACE") && w1.contains("0.72 GB") && w1.contains("0.8 GB"), "{w1}");

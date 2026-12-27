@@ -463,9 +463,13 @@ mod tests {
         assert!(none.contains("NO ROLE PICKED YET") && none.contains("your aim suggests '@ROLE leader'") && none.contains("ui-advisor: delivers a design") && none.contains("'@ROLE <name> | delivers <what> | ends when <when>'"), "{none}");
         assert!(no_stand_in(|| duty_rule(&json!({"job": "worker"}), &d)).contains("NO ROLE PICKED YET"), "a privilege as job is no role");
         assert_eq!(job_hint("x", "coordinate the workers"), Some("leader"));
-        std::env::set_var("LLM_HARNESS_ROLE", "developer");
-        let (g, r) = (gate_job(&json!({})), recorded_job(&json!({})));
-        std::env::remove_var("LLM_HARNESS_ROLE");
+        // Comment (invariant): the variable is the whole process's, so it is set only under no_stand_in's lock; set outside it, another test cleared it in between and this one failed now and then
+        let (g, r) = no_stand_in(|| {
+            std::env::set_var("LLM_HARNESS_ROLE", "developer");
+            let seen = (gate_job(&json!({})), recorded_job(&json!({})));
+            std::env::remove_var("LLM_HARNESS_ROLE");
+            seen
+        });
         assert!(g == "developer" && r.is_empty(), "the stand-in lets the gate through and is never a pick");
         assert!(no_stand_in(|| desk_role_hold(&json!({"session": "nobody-here-zz"}))), "no role, no @ROLE: nothing reaches the desk");
         assert!(no_stand_in(|| desk_role_hold(&json!({"session": "nobody-here-zz", "role": "list"}))), "@ROLE list picks nothing");

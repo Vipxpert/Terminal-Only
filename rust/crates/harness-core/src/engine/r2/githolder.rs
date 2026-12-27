@@ -543,7 +543,9 @@ pub fn commit_op_message(op: &Value, msg: &str, paths: &[String]) -> Result<Stri
     let Some(arr) = op.get("trailers").and_then(Value::as_array) else { return Ok(msg.to_string()) };
     let tr: Vec<(String, String)> = arr.iter().filter_map(|t| Some((t.get(0)?.as_str()?.to_string(), t.get(1)?.as_str()?.to_string()))).collect();
     let me = super::CURRENT_SESSION.lock().unwrap().clone().unwrap_or_default();
-    if let Some(why) = release_problem(msg, &tr, paths, &me, holder(&load()).as_deref()) {
+    // Comment (constraint): the notes are what the holder writes CHANGELOG.md from, so a project that keeps no changelog needs none, and a second session's plain feat or fix commit lands there as before
+    let h = if std::path::Path::new("CHANGELOG.md").is_file() { holder(&load()) } else { None };
+    if let Some(why) = release_problem(msg, &tr, paths, &me, h.as_deref()) {
         return Err(why);
     }
     Ok(commit_message(msg, &tr, &me))

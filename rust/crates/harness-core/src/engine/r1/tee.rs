@@ -99,10 +99,11 @@ fn page_spool(text: &str, budget: usize, force: bool, part: bool) -> String {
     // Comment (constraint): what a spill kept back is the footer alone, and cut_results would cut nothing from it but still say results were cut; only split_footer_rules below has work there
     let results = footer_start(shown.trim_start_matches('\n')).map_or(true, |at| at > 0);
     // Comment (order): a footer that fills the budget by itself loses rules to the next run anyway; when the run's results are small it loses them first, since cut_results gave such results no room at all: a new chat's first run showed nothing of what it had asked for (2026-12-23)
-    let few = !force && results && footer_start(&shown).is_some_and(|at| shown[..at].chars().count() <= RESULTS_FIRST);
+    let few = !force && results && footer_start(&shown).is_some_and(|at| shown[..at].chars().count() <= RESULTS_FIRST && at + 600 <= budget);
     let (shown, early) = if few { split_rules_keeping(&shown, budget) } else { (shown, String::new()) };
     rest = early + &rest;
-    let (mut shown, more) = if force || !results { (shown, None) } else { cut_results(&shown, Some(cb)) };
+    // Comment (invariant): small results are never cut: when moving rules did not free enough (a refresh's notes and given-back texts stay), the last step below moves the footer's end instead; cutting here held back 186 characters of results behind a 30 KB footer (2026-12-27)
+    let (mut shown, more) = if force || !results || few { (shown, None) } else { cut_results(&shown, Some(cb)) };
     // Comment (decision): PM-184 (2026-12-23): a later cut joined after the unread ones, so a plain @MORE gave 150,000 characters of an earlier day's runs before the end of the run just made; a run's own cut now replaces another run's leftovers and names them, since @MORE S-<n> still prints that run whole
     if let Some(m) = &more {
         crate::engine::r3::glossary::lines_cut(m);
@@ -511,6 +512,15 @@ mod tests {
         fn flush(&mut self) -> std::io::Result<()> {
             Ok(())
         }
+    }
+
+    #[test]
+    fn small_results_come_through_whole_ahead_of_a_footer_no_rule_can_leave() {
+        let note = format!("=== NOTE N001 (the user's): {} ===\n", "word ".repeat(60));
+        let text = format!("=== GREP ===\n  the needle\n=== THIS SESSION: s1 | aim: refresh ===\n{}", note.repeat(60));
+        let shown = page_held(&text, 7000, false, false);
+        assert!(shown.contains("the needle") && !shown.contains("OUTPUT CUT"), "{}", &shown[..400]);
+        assert!(shown.contains("=== FOOTER CONTINUED") && shown.len() <= 7000, "{}", shown.len());
     }
 
     #[test]

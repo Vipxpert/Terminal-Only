@@ -251,6 +251,15 @@ pub fn run_command(cmd: &str, timeout: Option<u64>, shell: &str, explicit: bool)
         RUN_FAILED.store(true, Ordering::SeqCst);
         return None;
     }
+    // Comment (decision): 2026-12-27: builds went on under the LOW DISK SPACE line until Docker lost its data disk; an auto-shell run is refused, while at the user's own terminal (@DESK --run, a manual chat) it is only said, since they can judge it
+    if let Some(why) = crate::engine::r3::extras::build_refusal(cmd, &crate::engine::r3::extras::drives_free(), &std::env::current_dir().unwrap_or_default()) {
+        if agent_mode() {
+            print(&format!("  [REFUSED] no build starts now: {why}. Nothing was run -> free space first (look into a folder before clearing it), or, when it must run anyway, '@DESK --run <command>' lets the user decide."));
+            RUN_FAILED.store(true, Ordering::SeqCst);
+            return None;
+        }
+        print(&format!("  [LOW DISK SPACE] {why}."));
+    }
     let wrote = run_source_writes(cmd);
     if !wrote.is_empty() {
         print(&format!("  [REFUSED] this @RUN writes source files itself ({}), which no journal, undo, scope or tree covers; nothing was run -> change them with @FILE /<path> and @HUNK, or @NEW_FILE /<path>; a file in a folder outside this workspace: open that folder as its own workspace (@WORKSPACE <its path>), or have the user attach it with '@ATTACH <name> normal <path>' and edit <name>::/<path> the same way; output a run needs goes to a temp folder (/tmp, $env:TEMP)", wrote.iter().take(5).cloned().collect::<Vec<_>>().join(", ")));

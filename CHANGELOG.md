@@ -4,6 +4,16 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- `feat(git)`: a `@GIT_COMMIT` block takes `Release-Note: <text>` (and `Docs-Impact:`, `Serves:`) lines beside its paths and writes them as trailers of the commit; in a project with a `CHANGELOG.md`, a `feat`, `fix` or `perf` commit by a session without the git duty is refused until it carries one, with the line to add.
+
+- `feat(run)`: an auto-shell build or install is refused while a drive has 0.8 GB or less left, naming the largest build folders that can be cleared; at the user's own terminal it is only said.
+
+- `fix(output)`: small results of a run are always shown whole, however long the footer after them is.
+
+- `fix(storage)`: every part finds the git state folder under its new name, the guard hooks of Claude Code, OpenCode and Antigravity know a project by the new and the old name, and a folder that still holds worktrees keeps its old name.
+
+- `fix(engine)`: a verdict on a file of an attached folder no longer counts as deleted (`@VERDICTS prune-deleted` would have removed it); a first script may carry `@ROLE`, `@SCOPE`, edits and `@SCOPE_END | if ok` together; `@REDO` applies its corrections when header lines stand after it; the rules card names `@SAID` and `@SESSION_NAME`.
+
 - `refactor(storage)`: migrate local git runtime state folder from `.git/llm_harness/` to `.git/terminal-only/` via `storage::git_state_subdir()` with automatic one-time rename and locked-file fallback.
 
 - `feat(maintenance)`: add `--backup [project|harness|all]`, `--restore <dir>`, `--reset-project [runtime|all]`, `--reset-harness`, and `--uninstall [hooks|all]` (explicitly clarifying project states are untouched) plus Menu 7 `Backup, reset & uninstall`, and align `docs/features.txt` and `README.md`.
