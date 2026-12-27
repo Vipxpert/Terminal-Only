@@ -2518,6 +2518,7 @@
                             ├── swarmext() (L46-L46)
                             ├── switches() (L48-L48)
                             ├── prefetch() (L50-L50)
+                            ├── fallback() (L51-L51)
                             ├── passreads() (L51-L51)
                             ├── groups() (L52-L52)
                             ├── loans() (L51-L51)
@@ -2537,7 +2538,8 @@
                             ├── extras() (L77-L77)
                             ├── trustui() (L79-L79)
                             ├── agentrun() (L81-L81)
-                            └── trustcli() (L83-L83)
+                            ├── trustcli() (L83-L83)
+                            └── said() (L90-L90)
                         ├── messages.rs
                             ├── store_at() (L17-L20)
                             ├── msgs() (L22-L24)
@@ -2738,7 +2740,7 @@
                             ├── release_unfinished() (L417-L428)
                             └── tests() (L431-L448)
                                 └── split_form() (L435-L447)
-                        └── switches.rs
+                        ├── switches.rs
                             ├── cur_session() (L19-L21)
                             ├── hdir() (L23-L25)
                             ├── compact_mode_info() (L28-L48)
@@ -2777,6 +2779,25 @@
                             ├── solo_foreign_commits() (L459-L482)
                             └── tests() (L485-L497)
                                 └── switch_bits() (L489-L496)
+                        └── fallback.rs
+                            ├── own_lines() (L23-L41)
+                            ├── label() (L44-L58)
+                            ├── file_of() (L61-L65)
+                            ├── entry() (L68-L82)
+                            ├── note_run() (L85-L104)
+                            ├── covers() (L107-L113)
+                            ├── cost() (L116-L128)
+                            ├── Pick() (L132-L141)
+                            ├── choose() (L144-L197)
+                            ├── told() (L200-L219)
+                            ├── fallback_run() (L222-L238)
+                            ├── new_chat() (L241-L247)
+                            └── tests() (L250-L304)
+                                ├── root() (L253-L260)
+                                ├── an_entry_takes_directives_and_never_the_text_inside_a_block() (L263-L269)
+                                ├── the_cut_is_the_last_run_that_left_nothing_open() (L272-L283)
+                                ├── landed_work_gives_words_and_no_reads() (L286-L291)
+                                └── room_is_kept_and_what_did_not_fit_is_named() (L294-L303)
                     ├── /r2
                         ├── deskact.rs
                             ├── desk_exit_log() (L23-L29)
@@ -6971,11 +6992,15 @@
         ├── approve_team() (L46-L51)
         ├── move_on() (L54-L63)
         └── project_dir() (L66-L71)
-    └── swarm_read_test.py
+    ├── swarm_read_test.py
         ├── check() (L10-L14)
         ├── snapshot() (L17-L26)
         └── main() (L29-L84)
             └── run() (L47-L50)
+    └── fallback_prefetch_test.py
+        ├── check() (L22-L26)
+        ├── run() (L29-L34)
+        └── git() (L37-L38)
 ├── workflow_commands.txt (Workflow rules the AI follows; its L1 Rule lines are printed by the harness after every run)
     ├── #* Utility setup (Install checklist and session start)
     ├── #* Turn manifest & standing rules (11-label manifest with Talk and the goal line with the session aim; [L1-Harness], [L1-Sessions])

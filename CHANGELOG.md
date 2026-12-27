@@ -4,6 +4,8 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- `feat(sessions)`: fallback prefetch: a session taken up with no reads prepared for it (its chat ended, another chat runs its name, a take-over) gets the reads of its open work from its own record, changed files first, and what its last runs were for; the cut-off is the last run that left nothing uncommitted and no scope held.
+
 - `feat(git)`: a `@GIT_COMMIT` block takes `Release-Note: <text>` (and `Docs-Impact:`, `Serves:`) lines beside its paths and writes them as trailers of the commit; in a project with a `CHANGELOG.md`, a `feat`, `fix` or `perf` commit by a session without the git duty is refused until it carries one, with the line to add.
 
 - `feat(run)`: an auto-shell build or install is refused while a drive has 0.8 GB or less left, naming the largest build folders that can be cleared; at the user's own terminal it is only said.
