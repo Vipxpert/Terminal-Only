@@ -337,6 +337,9 @@ mod tests {
         assert_eq!(json!(kb_format_problems(extra, None, true)), want[4], "kb_format_problems strict");
         assert_eq!(json!(kb_format_problems(extra, Some(&["demo-three".to_string()]), false)), want[5]);
         assert_eq!(json!(kb_blocks(extra)), want[6], "kb_blocks");
-        assert_eq!(json!(GIT_CARD), want[7], "GIT_CARD");
+        // Comment (decision): harness.py is frozen (N035) and pushes no branch by name, so the @GIT_PUSH line is checked on its own and left out of the parity check
+        assert!(GIT_CARD.contains("  @GIT_PUSH [<branch> | tag <name>] "));
+        let rest = |t: &str| t.lines().filter(|l| !l.starts_with("  @GIT_PUSH ")).map(String::from).collect::<Vec<_>>();
+        assert_eq!(rest(GIT_CARD), rest(want[7].as_str().unwrap()), "GIT_CARD");
     }
 }

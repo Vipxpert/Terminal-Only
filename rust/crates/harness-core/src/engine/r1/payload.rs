@@ -975,7 +975,9 @@ mod tests {
         assert_eq!(got.get("git_compare"), Some(&json!([])));
         assert_eq!(got.get("git_conflicts"), Some(&json!(false)));
         assert_eq!(got.get("team"), None);
+        assert!(got["desk_order"].is_array(), "the @DESK lines in their order, in Rust only");
         if let Some(m) = got.as_object_mut() {
+            m.remove("desk_order");
             m.remove("git_compare");
             m.remove("git_conflicts");
             if let Some(Value::Array(ops)) = m.get_mut("git") {

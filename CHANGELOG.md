@@ -4,6 +4,7 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- fix(desk): a git command the harness would refuse is refused before the user is asked, with the directive to use; `@GIT_PUSH <branch>` from the wrong folder names the right one, and the help says it pushes the checkpoint's base branch; each request of a script shows its own recommendation; a chat keeps its role in the project's other worktrees.
 - fix(desk): the desk tab's bottom bar is cut between words, and its last row shows at once: the copy of the output held it back until the next frame.
 - fix(antigravity): setup gives every project whose state folder had an Allow rule under its old name the rule for `.git/terminal-only`; a chat the rule is added for is told that only a new chat is needed; a refused `fetch.json` no longer ends the run in a panic.
 
