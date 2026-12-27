@@ -362,7 +362,11 @@ pub fn touch_session(p: &mut Value) -> Result<(), String> {
     if claimed {
         rec["link_asked"] = json!(false);
         rec["claimed_at"] = json!(now());
-        crate::engine::r3::prefetch::prefetch_run(&mut rec, p);
+        if vget(&rec, "prefetch").is_null() {
+            crate::engine::r3::fallback::fallback_run(&sess, &rec, p);
+        } else {
+            crate::engine::r3::prefetch::prefetch_run(&mut rec, p);
+        }
         // Comment (decision): owner 2026-12-16: when a manual web chat claims a session previously run in an auto-shell host (e.g. Claude Code), clear the sticky host so @L1_REFRESH and footers use chat mode instead of auto-shell rules
         if !agent_mode() {
             vpop(&mut rec, "host");
@@ -398,6 +402,13 @@ pub fn touch_session(p: &mut Value) -> Result<(), String> {
             write_portable_session(&sess, &rec, "active", 0);
             p["portable_session_changed"] = json!(true);
         }
+    }
+    // Comment (decision): owner 2026-12-27: a session is often taken up by surprise (its chat died, or a new window just used its name, or @TAKEOVER), so no chat was there to prepare reads; the record itself gives them then
+    let taken = vpop(&mut rec, "taken_over");
+    if truthy(&taken) {
+        crate::engine::r3::fallback::fallback_run(&vtext(vget(&taken, "name")), &taken, p);
+    } else if known && !claimed && !truthy(vget(p, "unclaimed_now")) && crate::engine::r3::fallback::new_chat(&rec, p) {
+        crate::engine::r3::fallback::fallback_run(&sess, &rec, p);
     }
     rec["last_machine"] = json!(me_machine);
     // Comment (decision): facts wait while the session is unclaimed and print once to the chat that next runs it, whichever handoff stored them (@UNCLAIM, @SPLIT, @BORROW, @TAKEOVER or the user's --merge)

@@ -238,6 +238,7 @@ mod tests {
 
     #[test]
     fn print_more_pages_cut_output_and_drains_spool() {
+        let _g = crate::engine::suite_ports::SERIAL.lock().unwrap_or_else(|e| e.into_inner());
         let base = std::env::temp_dir().join(format!("more_test_{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&base);
         std::fs::create_dir_all(&base).unwrap();

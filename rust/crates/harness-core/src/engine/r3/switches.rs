@@ -353,6 +353,8 @@ mod pace_tests {
 
     #[test]
     fn pace_global_and_project_override() {
+        // Comment (invariant): LLM_HARNESS_HOME is the whole process's; without this lock the test took the home from under another one, and both failed now and then
+        let _g = crate::engine::suite_ports::SERIAL.lock().unwrap_or_else(|e| e.into_inner());
         let base = std::env::temp_dir().join(format!("pace_test_{}", std::process::id()));
         let home = base.join("home");
         let h = base.join("proj_state");

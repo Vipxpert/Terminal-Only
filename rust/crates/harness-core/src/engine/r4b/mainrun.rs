@@ -1142,6 +1142,7 @@ fn script_reads(p: Value, raw_txt: String, shell: String, state: Value, t_start:
     save_state(&state)?;
     let body = tee_text().map(|s| s.get(start..).unwrap_or("").to_string()).unwrap_or_default();
     save_run(&p, &raw_txt, &body);
+    crate::engine::r3::fallback::note_run(&p, &raw_txt);
     let _ = desk_feed_add(&p, &raw_txt, &body);
     desk_track(&p);
     let others = ["ops", "runs", "probes", "xrefs", "greps", "finds", "list_dir", "list_rec", "notes", "helps", "scope_end", "session_end", "msgs"].iter().any(|k| t(&p, k)) || !vget(&p, "scope").is_null();

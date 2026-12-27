@@ -120,6 +120,10 @@ pub fn merge_sessions(src: &str, dst: &str) -> Result<(), String> {
         if let Some(f) = src_facts {
             reg[dst]["handoff"] = f;
         }
+        // Comment (order): the taker's next script runs the reads (r3/fallback.rs), since this one is past its session step
+        if let Some(sr) = src_rec.as_ref().filter(|r| truthy(vget(r, "trail"))) {
+            reg[dst]["taken_over"] = json!({"name": src, "trail": sr["trail"], "scope": vget(sr, "scope")});
+        }
         let mf: BTreeSet<String> = strs(vget(&reg[dst], "merged_from")).into_iter().chain([src.to_string()]).collect();
         reg[dst]["merged_from"] = json!(mf.into_iter().collect::<Vec<_>>());
         if let Some(sr) = &src_rec {

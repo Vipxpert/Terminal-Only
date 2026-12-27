@@ -91,6 +91,10 @@ pub fn prefetch_store(name: &str, rec: &mut Value) {
     if !prefetch_given(name) && rec["scope"]["paths"].as_array().is_some_and(|p| !p.is_empty()) {
         println!("  [NO PREFETCH] {name} starts without the reads this chat already knows it needs: next time put '@PREFETCH {name}', @PROBE/@GREP/@XREF lines and '@END_PREFETCH' in the same script");
     }
+    if prefetch_given(name) {
+        // Comment (invariant): a block, even an empty one, is a choice, so the harness makes no fallback for a record that has the key
+        rec["prefetch"] = json!([]);
+    }
     let mut waiting = WAITING.lock().unwrap();
     let lines: Vec<String> = waiting.iter().filter(|(n, _)| n == name).flat_map(|(_, l)| l.clone()).collect();
     waiting.retain(|(n, _)| n != name);
