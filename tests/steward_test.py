@@ -27,7 +27,8 @@ def steward(ws, *words):
 def main():
     ws = tempfile.mkdtemp(prefix="harness-steward-")
     off = run(ws, "default")
-    check("by default the footer has no steward rule and says nothing about the backlog", "[L1-Steward]" not in off and "docs/backlog.md" not in off, [l[:160] for l in off.split("\n") if "backlog" in l or "L1-Steward" in l])
+    # Comment: the pace rule names docs/backlog.md as the place for gaps found on the way, with or without stewardship
+    check("by default the footer has no steward rule, and only the pace rule names the backlog", "[L1-Steward]" not in off and not any("docs/backlog.md" in l for l in off.split("\n") if not l.startswith("[L1-Pace]")), [l[:160] for l in off.split("\n") if "backlog" in l or "L1-Steward" in l])
     report = steward(ws)
     check("--steward alone reports that it is off and changes nothing", "STEWARDSHIP IS OFF" in report, report)
     switched = steward(ws, "on")

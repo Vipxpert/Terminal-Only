@@ -815,11 +815,11 @@ mod tests {
     #[test]
     fn def_info_matches_python() {
         let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../../..");
-        for f in ["harness.py", "adapters/opencode/terminal-only/index.ts", "rust/crates/harness-core/src/engine/common.rs"] {
+        for f in ["archive/harness.py", "adapters/opencode/terminal-only/index.ts", "rust/crates/harness-core/src/engine/common.rs"] {
             let path = format!("{}/{}", root, f);
             let Ok(text) = std::fs::read_to_string(&path) else { continue };
             let script = format!(
-                "import sys, json; sys.path.insert(0, {r:?}); import harness as h\nL = open({p:?}, encoding='utf-8').read().split('\\n')\nprint(json.dumps([h.def_info(x) for x in L]))\nprint(json.dumps([list(h.block_bounds(L, i, False)) for i, x in enumerate(L) if h.def_info(x)]))",
+                "import sys, json; sys.path.insert(0, {r:?} + '/archive'); import harness as h\nL = open({p:?}, encoding='utf-8').read().split('\\n')\nprint(json.dumps([h.def_info(x) for x in L]))\nprint(json.dumps([list(h.block_bounds(L, i, False)) for i, x in enumerate(L) if h.def_info(x)]))",
                 r = root,
                 p = path
             );

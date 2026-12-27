@@ -35,6 +35,8 @@ def main():
     out = run("@REDO 1", "--- [OLD TEXT] ---", "frist line", "+++ [NEW TEXT] +++", "first line", "=== [END TEXT] ===", "@GREP line")
     check("@REDO runs the saved script with the correction", "[REDO]" in out and "[OK] /a.txt" in out and "line one\nline two\n" in read("a.txt"), out)
     check("extra directives after the @REDO block run too", "=== GREP: line" in out, out)
+    out = run("@REDO 1", "@SCRIPT [C: again]", "--- [OLD TEXT] ---", "line one", "line two", "+++ [NEW TEXT] +++", "uno", "dos", "=== [END TEXT] ===", "--- [OLD TEXT] ---", "frist line", "second line", "+++ [NEW TEXT] +++", "line one", "line two", "=== [END TEXT] ===")
+    check("a header line right after @REDO does not cut the corrections off", "stray line" not in out and "uno\ndos\n" in read("a.txt"), out)
     out = run("@REDO 99")
     check("@REDO of an unknown script is refused", "no saved text for script 99" in out and "Nothing was run" in out, out)
     out = run("@REDO 1", "--- [OLD TEXT] ---", "text that is nowhere", "+++ [NEW TEXT] +++", "x", "=== [END TEXT] ===")

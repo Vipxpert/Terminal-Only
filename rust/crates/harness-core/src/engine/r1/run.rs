@@ -729,7 +729,7 @@ print(json.dumps({"git": [bool(h.GIT_WRITE_RE.search(c)) for c in d["git"]], "wr
             "win": [r"cmd.exe /c .\run.cmd --install-only", r"a ..\x\y b", r"C:\a\b c", r"'C:\a'", r"x\.\y", r"echo $.\a", r"C:\\a\b", r"/c:\x", r"ab..\x", r"\..\x", r"C:\Windows\System32\bash.exe", "C:/Users/x/AppData/Local/Microsoft/WindowsApps/bash.exe"]
         });
         let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../../..");
-        let code = format!("import sys, json, re; sys.path.insert(0, {:?}); import harness as h\n{}", root, PY);
+        let code = format!("import sys, json, re; sys.path.insert(0, {:?} + '/archive'); import harness as h\n{}", root, PY);
         let Ok(mut child) = Command::new("python3").arg("-c").arg(&code).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn() else { return };
         child.stdin.take().unwrap().write_all(d.to_string().as_bytes()).unwrap();
         let out = child.wait_with_output().unwrap();

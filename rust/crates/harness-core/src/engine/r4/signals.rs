@@ -558,7 +558,7 @@ mod tests {
         let rules = std::fs::read_to_string(format!("{}/workflow_commands.txt", root)).unwrap_or_default().replace("\r\n", "\n");
         let sample = format!("{}\n- **L1 Expandable [R-x]` (Sessions, , Dirty)`: `do x`\n- **L1 Expandable [R-x] (a) again\n", rules);
         std::fs::write(std::env::temp_dir().join("r4_catalog.txt"), &sample).unwrap();
-        let py = format!("import sys, json, tempfile, os; sys.path.insert(0, {:?}); import harness as h\nt = open(os.path.join(tempfile.gettempdir(), 'r4_catalog.txt'), encoding='utf-8').read()\nprint(json.dumps([list(h.LAYER_SIGNALS.items()), list(h.SIGNAL_GROUP.items()), list(h.SIGNAL_SECTIONS.items()), [[k, list(v)] for k, v in h.rule_catalog(t).items()], h.CONTEXT_FORMAT]))", root);
+        let py = format!("import sys, json, tempfile, os; sys.path.insert(0, {:?} + '/archive'); import harness as h\nt = open(os.path.join(tempfile.gettempdir(), 'r4_catalog.txt'), encoding='utf-8').read()\nprint(json.dumps([list(h.LAYER_SIGNALS.items()), list(h.SIGNAL_GROUP.items()), list(h.SIGNAL_SECTIONS.items()), [[k, list(v)] for k, v in h.rule_catalog(t).items()], h.CONTEXT_FORMAT]))", root);
         let Ok(out) = Command::new("python3").arg("-c").arg(&py).output() else { return };
         assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
         let want: Value = serde_json::from_slice(&out.stdout).unwrap();

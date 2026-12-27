@@ -322,7 +322,7 @@ mod tests {
         let extra = "# tech: demo\n# detect: Foo, bar\n# stack: rust, py\n## demo-one\ntags: a, high-confidence, Low-Confidence\nsymptom: s\n  more s\nobserverd: typo\nno field here\ntrap: t\nfix: f\nverified: v\nreplaces: demo-two, nope-gone\n## demo-one\ntags: x\n#   detect:   \n## demo-three\n";
         let tmp = std::env::temp_dir().join("r4_kb_extra.txt");
         std::fs::write(&tmp, extra).unwrap();
-        let py = format!("import sys, json; sys.path.insert(0, {:?}); import harness as h\nes = h.kb_entries({:?})\nt = open({:?}, encoding='utf-8').read()\nx = h.kb_parse_text(t, 'demo.txt')\nprint(json.dumps([es, h.kb_lint(es + x), x, h.kb_lint(x), h.kb_format_problems(t), h.kb_format_problems(t, ids={{'demo-three'}}, strict=False), list(h.kb_blocks(t).items()), h.GIT_CARD]))", root, kdir, tmp.to_string_lossy());
+        let py = format!("import sys, json; sys.path.insert(0, {:?} + '/archive'); import harness as h\nes = h.kb_entries({:?})\nt = open({:?}, encoding='utf-8').read()\nx = h.kb_parse_text(t, 'demo.txt')\nprint(json.dumps([es, h.kb_lint(es + x), x, h.kb_lint(x), h.kb_format_problems(t), h.kb_format_problems(t, ids={{'demo-three'}}, strict=False), list(h.kb_blocks(t).items()), h.GIT_CARD]))", root, kdir, tmp.to_string_lossy());
         let Ok(out) = Command::new("python3").arg("-c").arg(&py).output() else { return };
         assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
         let want: Value = serde_json::from_slice(&out.stdout).unwrap();

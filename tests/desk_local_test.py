@@ -1,4 +1,4 @@
-# /llm_harness.swarm-readme-intro-desk-suites/tests/desk_local_test.py
+# /llm_harness/tests/desk_local_test.py
 """Desk local test: the desk records of a project on a network drive live in a folder of their own under the harness home, one per project, and a local project keeps them in its shared folder."""
 import importlib.util
 import os
@@ -25,13 +25,13 @@ def check(name, ok, out=""):
 
 a, b = tempfile.mkdtemp(prefix="proj-a-"), tempfile.mkdtemp(prefix="proj-b-")
 os.environ["LLM_HARNESS_DESK_NETWORK"] = "0"
-h.SHARED_DIR = os.path.join(a, ".git", "llm_harness")
-check("a local project keeps its desk in its shared folder", h.desk_dir() == os.path.join(a, ".git", "llm_harness", "desk"), h.desk_dir())
+h.SHARED_DIR = os.path.join(a, ".git", "terminal-only")
+check("a local project keeps its desk in its shared folder", h.desk_dir() == os.path.join(a, ".git", "terminal-only", "desk"), h.desk_dir())
 os.environ["LLM_HARNESS_DESK_NETWORK"] = "1"
 da = h.desk_dir()
 check("a project on a network drive keeps its desk under the harness home", da.startswith(os.path.join(home, "desk") + os.sep), da)
 check("the same project finds the same folder each time", h.desk_dir() == da)
-h.SHARED_DIR = os.path.join(b, ".git", "llm_harness")
+h.SHARED_DIR = os.path.join(b, ".git", "terminal-only")
 check("another project gets a folder of its own", h.desk_dir() != da, h.desk_dir())
 h.save_json(h.desk_tab_path("x"), {"pid": 1})
 check("tab records are written there", os.path.isfile(os.path.join(h.desk_dir(), "_tab_x.json")))

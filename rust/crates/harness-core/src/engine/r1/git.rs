@@ -513,7 +513,7 @@ mod tests {
         // Comment (constraint): _FOOTER_GIT is one cache for the whole process: while this test has it on, the suite ports' git calls get cached answers and theirs land in it, which failed 6 of them about one run in five
         let _g = crate::engine::suite_ports::SERIAL.lock().unwrap_or_else(|e| e.into_inner());
         let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../../..");
-        let code = format!("import sys, json; sys.path.insert(0, {:?}); import harness as h\nprint(json.dumps([h.GITIGNORE_DEFAULT, h.GITATTRIBUTES_DEFAULT, list(h.MEMORY_FILES), list(h.GIT_READS), list(h.COMMIT_TYPES), list(h.REPO_KINDS), h.ACTIVE_S, h.UPSTREAM]))", root);
+        let code = format!("import sys, json; sys.path.insert(0, {:?} + '/archive'); import harness as h\nprint(json.dumps([h.GITIGNORE_DEFAULT, h.GITATTRIBUTES_DEFAULT, list(h.MEMORY_FILES), list(h.GIT_READS), list(h.COMMIT_TYPES), list(h.REPO_KINDS), h.ACTIVE_S, h.UPSTREAM]))", root);
         if let Ok(mut child) = Command::new("python3").arg("-c").arg(&code).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn() {
             child.stdin.take().unwrap().write_all(b"").unwrap();
             let out = child.wait_with_output().unwrap();

@@ -1,6 +1,6 @@
 # /llm_harness/tests/step_mode_test.py
 """Step mode: by default the rules tell the AI to go on through the backlog by itself ([L1-Pace] for nostep) and stop only for the user's decisions; the user's --step on (kept per project on this machine) swaps in the stop-after-each-request rule, off swaps it back, and a script cannot switch it."""
-import os, subprocess, sys, tempfile
+import os, re, subprocess, sys, tempfile
 
 HARNESS = os.path.abspath(sys.argv[1]) if len(sys.argv) > 1 else os.path.join(os.path.expanduser("~"), ".llm_harness", "harness.py")
 RESULTS = []
@@ -27,18 +27,18 @@ def step(ws, *words):
 
 
 def pace(out):
-    return [l[:200] for l in out.split("\n") if "[L1-Pace]" in l]
+    return [l for l in out.split("\n") if re.match(r"(\[CHANGED\] )?\[L1-Pace\]", l)]
 
 
 def main():
     ws = tempfile.mkdtemp(prefix="harness-step-")
     out = run(ws, "default")
-    check("by default the rules say to go on through the backlog and stop only for the user's decisions", any("go on in the same turn" in l for l in pace(out)) and "Step mode is on" not in out, pace(out))
+    check("by default the rules say to go on through the backlog and stop only for the user's decisions", any("go on in the same turn" in l for l in pace(out)) and "Pace is step" not in out, pace(out))
     check("and [L1-Scope] points to it instead of 'Current request ONLY'", "Current request first, then what [L1-Pace] says" in out and "Current request ONLY" not in out, out[-3000:])
     check("--step alone reports that it is off", "STEP MODE IS OFF" in step(ws))
     check("--step on switches it on and says so", "STEP MODE IS ON" in step(ws, "on"))
     out = run(ws, "step on")
-    check("with step mode on the rules say to stop after the request, and the go-on rule is gone", "Step mode is on" in out and "go on in the same turn" not in out, pace(out))
+    check("with step mode on the rules say to stop after the request, and the go-on rule is gone", any("Pace is step" in l for l in pace(out)) and "go on in the same turn" not in out, pace(out))
     hs = subprocess.run([sys.executable, HARNESS, "--workspace", ws], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=120, env=ENV).stdout.decode("utf-8", "replace")
     check("the handshake's states line names step mode", "step mode ON" in hs, [l for l in hs.split("\n") if "HARNESS STATES" in l])
     step(ws, "off")

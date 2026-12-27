@@ -332,7 +332,7 @@ mod tests {
         let r = json!({"id": "r", "layers": [{"id": "a", "text": "caf\u{e9} \u{2014} x", "exits": [{"when": {"words": "go on"}, "go": "next"}]}, {"id": "b", "exits": [{"when": {"words": "back"}, "go": "first"}]}], "exits": [{"when": {"words": "stop"}, "go": "discard"}]});
         let h = layer_rule_hash(&r);
         let stored = json!([null, {}, {"at": "b", "hash": h, "path": ["a", "b"]}, {"at": "zz", "hash": h}, {"at": "b", "hash": "old"}]);
-        let py = format!("import sys, json; sys.path.insert(0, {:?}); import harness as h\nt = open({:?}, encoding='utf-8').read()\nr = json.loads({:?}); st = json.loads({:?})\nprint(json.dumps([h.layer_core_case_skill(t), h.layer_rule_hash(r), [h.layer_pos_for(r, s) for s in st], h.layer_words_list(h.layer_view(r, None)[1]), h.layer_rule_key({{'id': 'k'}}, r)]))", root, path.to_string_lossy(), r.to_string(), stored.to_string());
+        let py = format!("import sys, json; sys.path.insert(0, {:?} + '/archive'); import harness as h\nt = open({:?}, encoding='utf-8').read()\nr = json.loads({:?}); st = json.loads({:?})\nprint(json.dumps([h.layer_core_case_skill(t), h.layer_rule_hash(r), [h.layer_pos_for(r, s) for s in st], h.layer_words_list(h.layer_view(r, None)[1]), h.layer_rule_key({{'id': 'k'}}, r)]))", root, path.to_string_lossy(), r.to_string(), stored.to_string());
         let Ok(out) = Command::new("python3").arg("-c").arg(&py).output() else { return };
         assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
         let want: Value = serde_json::from_slice(&out.stdout).unwrap();

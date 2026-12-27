@@ -434,7 +434,7 @@ mod tests {
         let policy = json!({"branches": "(feat|release)/", "protected": ["hotfix"]});
         let input = json!({"c": cmdkey, "g": gh, "b": branches, "p": policy}).to_string();
         let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../../..");
-        let code = format!("import sys, json; sys.path.insert(0, {:?}); import harness as h\nd = json.load(sys.stdin)\nprint(json.dumps([h.parse_cmdkey_accounts(d['c'], 'github.com'), h.parse_gh_accounts(d['g'], 'github.com'), h.parse_gh_accounts('nope', 'github.com'), [h.new_branch_problem(b, d['p']) for b in d['b']]]))", root);
+        let code = format!("import sys, json; sys.path.insert(0, {:?} + '/archive'); import harness as h\nd = json.load(sys.stdin)\nprint(json.dumps([h.parse_cmdkey_accounts(d['c'], 'github.com'), h.parse_gh_accounts(d['g'], 'github.com'), h.parse_gh_accounts('nope', 'github.com'), [h.new_branch_problem(b, d['p']) for b in d['b']]]))", root);
         let Ok(mut child) = Command::new("python3").arg("-c").arg(&code).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn() else { return };
         child.stdin.take().unwrap().write_all(input.as_bytes()).unwrap();
         let out = child.wait_with_output().unwrap();

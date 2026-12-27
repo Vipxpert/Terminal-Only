@@ -28,7 +28,7 @@ def main():
     run(plain, "@LIST_DIR /")
     check("a run in a folder without git leaves no .git folder behind", not os.path.exists(os.path.join(plain, ".git")), os.listdir(plain))
     hollow = tempfile.mkdtemp(prefix="harness-hollow-")
-    os.makedirs(os.path.join(hollow, ".git", "llm_harness"))
+    os.makedirs(os.path.join(hollow, ".git", "terminal-only"))
     out = run(hollow, "@LIST_DIR /")
     check("a .git folder with no repository inside is not taken for git: the run says NO GIT HERE", "NO GIT HERE" in out and not real_repo(hollow), [l[:160] for l in out.split("\n") if "Workspace:" in l or "NO GIT HERE" in l])
     out = run(hollow, "@GIT_INIT")

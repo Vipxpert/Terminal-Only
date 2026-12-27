@@ -423,7 +423,7 @@ mod tests {
             std::env::set_var("LLM_HARNESS_SKILLS", &h);
             std::env::set_var("LLM_HARNESS_PERSONAL_SKILLS", &p);
         }
-        let py = format!("import sys, json; sys.path.insert(0, {:?}); import harness as h\nsk, notes = h.skills_all()\nprint(json.dumps([sk, notes, [{{k: sorted(v) for k, v in h.skill_tags(s).items()}} for s in sk], list(h.skill_front('---\\nmetadata:\\nkey: |\\n  a\\n   b\\nx: 1\\n---')), list(h.playbook_files().items())]))", root);
+        let py = format!("import sys, json; sys.path.insert(0, {:?} + '/archive'); import harness as h\nsk, notes = h.skills_all()\nprint(json.dumps([sk, notes, [{{k: sorted(v) for k, v in h.skill_tags(s).items()}} for s in sk], list(h.skill_front('---\\nmetadata:\\nkey: |\\n  a\\n   b\\nx: 1\\n---')), list(h.playbook_files().items())]))", root);
         let Ok(out) = Command::new("python3").arg("-c").arg(&py).env("LLM_HARNESS_SKILLS", &h).env("LLM_HARNESS_PERSONAL_SKILLS", &p).env("LLM_HARNESS_PLAYBOOKS", format!("{}/playbooks", root)).output() else { return };
         assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
         let want: Value = serde_json::from_slice(&out.stdout).unwrap();

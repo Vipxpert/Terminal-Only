@@ -706,7 +706,7 @@ mod tests {
 
     fn py(code: &str, input: &str) -> Option<String> {
         let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../../..");
-        let script = format!("import sys, json; sys.path.insert(0, {:?}); import harness as h\n{}", root, code);
+        let script = format!("import sys, json; sys.path.insert(0, {:?} + '/archive'); import harness as h\n{}", root, code);
         let mut child = Command::new("python3").arg("-c").arg(&script).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().ok()?;
         child.stdin.take().unwrap().write_all(input.as_bytes()).unwrap();
         let out = child.wait_with_output().unwrap();
@@ -730,7 +730,7 @@ mod tests {
 
     #[test]
     fn structure_sig_matches_python() {
-        let text = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../../harness.py")).unwrap();
+        let text = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../../archive/harness.py")).unwrap();
         let Some(want) = py("print(json.dumps(sorted(h.structure_sig(sys.stdin.read()))))", &text) else { return };
         let got: Vec<String> = structure_sig(&text).into_iter().collect();
         assert_eq!(serde_json::to_value(&got).unwrap(), serde_json::from_str::<Value>(&want).unwrap());

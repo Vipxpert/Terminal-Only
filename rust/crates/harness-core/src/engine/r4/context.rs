@@ -232,7 +232,7 @@ mod tests {
         let sample = format!("{}{}", rules, extra);
         let path = std::env::temp_dir().join("r4_layers_core.txt");
         std::fs::write(&path, &sample).unwrap();
-        let py = format!("import sys, json; sys.path.insert(0, {:?}); import harness as h\nt = open({:?}, encoding='utf-8').read()\nr, p = h.layers_core(t)\nc = h.l1_cases(t)\nprint(json.dumps([r, p, c, h.case_signals(t), h.case_index(c), h.layer_skill_core({{'id': 1, 'x': 2, 'rules': []}})]))", root, path.to_string_lossy());
+        let py = format!("import sys, json; sys.path.insert(0, {:?} + '/archive'); import harness as h\nt = open({:?}, encoding='utf-8').read()\nr, p = h.layers_core(t)\nc = h.l1_cases(t)\nprint(json.dumps([r, p, c, h.case_signals(t), h.case_index(c), h.layer_skill_core({{'id': 1, 'x': 2, 'rules': []}})]))", root, path.to_string_lossy());
         let Ok(out) = Command::new("python3").arg("-c").arg(&py).output() else { return };
         assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
         let want: Value = serde_json::from_slice(&out.stdout).unwrap();

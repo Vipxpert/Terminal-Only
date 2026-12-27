@@ -10,7 +10,7 @@ import sys
 import tempfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-SPOTS = [os.environ.get("LLM_HARNESS_ENGINE", ""), os.environ.get("LLM_RUST_BIN", "")] + [os.path.join(d, p, "llm_harness_engine") for d in ("/tmp/cargo-target", os.path.join(ROOT, "rust", "target")) for p in ("debug", "release")]
+SPOTS = [os.environ.get("LLM_HARNESS_ENGINE", ""), os.environ.get("LLM_RUST_BIN", "")] + [os.path.join(d, p, "llm_harness_engine") for d in (os.path.dirname(os.path.dirname(os.environ.get("LLM_RUST_BIN", ""))), "/tmp/cargo-target", os.path.join(ROOT, "rust", "target")) for p in ("debug", "release")]
 ENGINE = next((p for p in SPOTS if p and os.path.isfile(p)), None)
 if not ENGINE or os.name == "nt":
     print("SKIP needs a built rust engine on Linux or macOS")
@@ -52,7 +52,7 @@ def bus():
 
 
 def main_record(name):
-    return json.load(open(os.path.join(proj, ".git", "llm_harness", "sessions.json"))).get(name, {})
+    return json.load(open(os.path.join(proj, ".git", "terminal-only", "sessions.json"))).get(name, {})
 
 
 try:
@@ -72,7 +72,7 @@ try:
     check("a message to a chat still in the main folder waits in its mailbox", "[SENT] message [M-001] to s1" in out, out)
     run(proj, "boss2", "@MESSAGE s1 | answer me later | wait reply 1")
 
-    regp = os.path.join(proj, ".git", "llm_harness", "sessions.json")
+    regp = os.path.join(proj, ".git", "terminal-only", "sessions.json")
     run(proj, "c1", chat=True)
     run(proj, "lead", "@MESSAGE c1 | before the new id | wait none")
     old_chat, CHAT["LLM_HARNESS_HOST_SESSION"] = CHAT["LLM_HARNESS_HOST_SESSION"], "chat-one-continued"
@@ -93,7 +93,7 @@ try:
     out = run(wt, "s1", chat=True)
     check("it moves once: no second redirect and one copy on the bus", "[REDIRECT AUTO]" not in out and sum(1 for m in bus() if m.get("text") == "first while away") == 1, (out, bus()))
     out = run(proj, "lead", "@PING")
-    old = json.load(open(os.path.join(proj, ".git", "llm_harness", "messages.json")))["msgs"][0]["receipts"]["s1"]
+    old = json.load(open(os.path.join(proj, ".git", "terminal-only", "messages.json")))["msgs"][0]["receipts"]["s1"]
     check("the moved message leaves the old mailbox, and its sender sees where it went", old.get("moved_to", "").startswith("PM-") and "s1=delivered(moved to PM-" in out, (old, out))
 
     out = run(proj, "lead", "@MESSAGE s1 | second one | wait none")

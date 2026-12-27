@@ -54,7 +54,7 @@ def git(ws, *a):
 
 def reg_path(ws):
     # Comment (constraint): a git project keeps its sessions in the shared folder under .git, so worktrees see one registry
-    return os.path.join(ws, ".git", "llm_harness", "sessions.json")
+    return os.path.join(ws, ".git", "terminal-only", "sessions.json")
 
 
 def who(ws, name):
@@ -80,15 +80,15 @@ def unclaimed(name, out):
 
 def team(ws, ident):
     try:
-        with open(os.path.join(ws, ".git", "llm_harness", "team.json"), encoding="utf-8") as f:
+        with open(os.path.join(ws, ".git", "terminal-only", "team.json"), encoding="utf-8") as f:
             return json.load(f).get("proposals", {}).get(ident)
     except (OSError, ValueError):
         return None
 
 
 def queued(ws):
-    d = os.path.join(ws, ".git", "llm_harness", "desk")
-    return sorted(f for f in os.listdir(d) if f.endswith(".json") and not f.endswith(".done.json") and not f.startswith("_tab_")) if os.path.isdir(d) else []
+    d = os.path.join(ws, ".git", "terminal-only", "desk")
+    return sorted(f for f in os.listdir(d) if f.endswith(".json") and not f.endswith(".done.json") and not f.startswith("_")) if os.path.isdir(d) else []
 
 
 def edit(name):
@@ -233,7 +233,7 @@ def main():
     new = [f for f in queued(ws) if f not in before]
     approved = ""
     if new:
-        with open(os.path.join(ws, ".git", "llm_harness", "desk", new[0]), encoding="utf-8") as f:
+        with open(os.path.join(ws, ".git", "terminal-only", "desk", new[0]), encoding="utf-8") as f:
             item = json.load(f)
         p = subprocess.run([sys.executable, HARNESS], input=item.get("script", "").encode("utf-8"), stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=120, env=dict(ENV, LLM_HARNESS_DESK_SESSION="tl"))
         approved = p.stdout.decode("utf-8", "replace")

@@ -46,15 +46,18 @@ if os.name == "nt":
         print("SKIP antigravity in-process harness checks (the Rust test suite_ports_skills::antigravity_shared_allow_suite has these checks)")
 proj = os.path.join(tmp, "proj")
 os.makedirs(os.path.join(proj, ".git"))
-check("a git project gets its .git/llm_harness rule", agi.state_rule(proj) == "write_file(%s/.git/llm_harness)" % proj.replace("\\", "/"), agi.state_rule(proj))
+check("a git project gets its .git/terminal-only rule", agi.state_rule(proj) == "write_file(%s/.git/terminal-only)" % proj.replace("\\", "/"), agi.state_rule(proj))
 check("a folder without .git gets none", agi.state_rule(tmp) == "")
 check("a project on a local drive gets the one rule", agi.state_rules(proj) == [agi.state_rule(proj)], agi.state_rules(proj))
+os.makedirs(os.path.join(proj, ".git", "llm_harness"))
+check("a state folder that still has its old name keeps a rule of its own", agi.state_rules(proj) == [agi.state_rule(proj), agi.state_rule(proj).replace("terminal-only", "llm_harness")], agi.state_rules(proj))
+os.rmdir(os.path.join(proj, ".git", "llm_harness"))
 if os.name != "nt":
     real, network = os.path.realpath, "/" + os.path.realpath(proj)
     os.path.realpath = lambda p: network if p == proj else real(p)
     rules = agi.state_rules(proj)
     os.path.realpath = real
-    check("a project on a mapped drive gets a rule for its network path too", rules == [agi.state_rule(proj), "write_file(%s/.git/llm_harness)" % network], rules)
+    check("a project on a mapped drive gets a rule for its network path too", rules == [agi.state_rule(proj), "write_file(%s/.git/terminal-only)" % network], rules)
 if os.name == "nt" and hh is not None:
     import time as _t
     t0, msg = _t.time(), ""

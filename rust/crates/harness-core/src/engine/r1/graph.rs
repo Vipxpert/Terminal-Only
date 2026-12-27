@@ -525,7 +525,7 @@ mod tests {
     fn cbm_text_matches_python() {
         let samples = json!(["level=info x\nreal line\nhint: y\n  Completed index (3s)\n\nlast", "noise\n{\"project\": \"p\",\n \"n\": 1}\ntrailer", "{\"a\": [1]}\n", "x\n[1, 2]\n{not json", "Hello::World.Foo_Bar-9"]);
         let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../../..");
-        let code = format!("import sys, json; sys.path.insert(0, {:?}); import harness as h\nd = json.load(sys.stdin)\nprint(json.dumps([[h.cbm_clean(t), h.cbm_json(t), h.norm_key(t)] for t in d]))", root);
+        let code = format!("import sys, json; sys.path.insert(0, {:?} + '/archive'); import harness as h\nd = json.load(sys.stdin)\nprint(json.dumps([[h.cbm_clean(t), h.cbm_json(t), h.norm_key(t)] for t in d]))", root);
         let Ok(mut child) = Command::new("python3").arg("-c").arg(&code).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn() else { return };
         child.stdin.take().unwrap().write_all(samples.to_string().as_bytes()).unwrap();
         let out = child.wait_with_output().unwrap();

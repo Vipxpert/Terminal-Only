@@ -465,7 +465,7 @@ print(json.dumps({
         let d = json!({"body": body, "anchors": ["setup", "inner", "setup (load)", "missing"], "graph": graph, "files": ["src/a.py", "b.py"],
                        "names": ["foo", "foobar", "$x", "a_b"], "lines": ["foo(1) + foobar + foox", "a_b.foo $x x$x", "xfoo foo"]});
         let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../../..");
-        let pycode = format!("import sys, json; sys.path.insert(0, {:?}); import harness as h\n{}", root, PY);
+        let pycode = format!("import sys, json; sys.path.insert(0, {:?} + '/archive'); import harness as h\n{}", root, PY);
         let Ok(mut child) = Command::new("python3").arg("-c").arg(&pycode).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn() else { return };
         child.stdin.take().unwrap().write_all(d.to_string().as_bytes()).unwrap();
         let out = child.wait_with_output().unwrap();

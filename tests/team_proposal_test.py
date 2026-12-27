@@ -52,7 +52,7 @@ with tempfile.TemporaryDirectory() as base:
     git("init", "-b", "main")
     git("commit", "--allow-empty", "-m", "init")
     git("worktree", "add", "-b", "lead", wt)
-    record = os.path.join(ws, ".git", "llm_harness", "team.json")
+    record = os.path.join(ws, ".git", "terminal-only", "team.json")
 
     out = chat("@HELP TEAM", "@HELP DESK")
     check("@HELP shows the forms of @TEAM and @DESK", "no directive named" not in out and "propose <id> | <request>" in out and "--run <command>" in out, out)

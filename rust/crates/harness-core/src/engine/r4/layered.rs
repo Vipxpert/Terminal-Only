@@ -485,7 +485,7 @@ mod tests {
             "vpos": [null, {"at": "c", "path": ["a", "b", "c"]}, {"at": "q", "path": ["q"]}, {"at": "b", "off": true}],
             "steps": [[[], null], [["dirty"], null], [["dirty"], null], [["dirty"], 2], [["dirty"], 9], [[], null], [["dirty"], null], [[], 1], [[], 1], [["dirty"], null]]});
         let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../../..");
-        let py = format!("import sys, json; sys.path.insert(0, {:?}); import harness as h\nd = json.load(sys.stdin)\nout = {{'check': [h.layer_rule_check(r, 'w/') for r in d['rules']], 'rest': [h.layer_rest_problem(r) for r in d['rules'] if isinstance(r, dict)], 'skill': [h.layer_skill_check(s) for s in d['skills']], 'move': [h.layer_move(d['mrule'], d['mpos'], g) for g in d['gos']], 'view': [list(h.layer_view(d['srule'], p)) for p in d['vpos']], 'brief': h.layer_brief_rule(['a', 'b'], 'B', 'F')}}\nsteps, pos = [], None\nfor now, rep in d['steps']:\n    pos, fired = h.layer_step(d['srule'], pos, now, rep); steps.append([pos, fired])\nout['steps'] = steps\nprint(json.dumps(out))", root);
+        let py = format!("import sys, json; sys.path.insert(0, {:?} + '/archive'); import harness as h\nd = json.load(sys.stdin)\nout = {{'check': [h.layer_rule_check(r, 'w/') for r in d['rules']], 'rest': [h.layer_rest_problem(r) for r in d['rules'] if isinstance(r, dict)], 'skill': [h.layer_skill_check(s) for s in d['skills']], 'move': [h.layer_move(d['mrule'], d['mpos'], g) for g in d['gos']], 'view': [list(h.layer_view(d['srule'], p)) for p in d['vpos']], 'brief': h.layer_brief_rule(['a', 'b'], 'B', 'F')}}\nsteps, pos = [], None\nfor now, rep in d['steps']:\n    pos, fired = h.layer_step(d['srule'], pos, now, rep); steps.append([pos, fired])\nout['steps'] = steps\nprint(json.dumps(out))", root);
         let Ok(mut child) = Command::new("python3").arg("-c").arg(&py).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn() else { return };
         child.stdin.take().unwrap().write_all(d.to_string().as_bytes()).unwrap();
         let out = child.wait_with_output().unwrap();
@@ -494,7 +494,9 @@ mod tests {
         let arr = |k: &str| d[k].as_array().unwrap().clone();
         // Comment (constraint): harness.py is frozen (N035) and knows no combined conditions, so the words that name them are taken out before the comparison
         let more = ", or a combination of them with when.all, when.xor or when.not";
-        assert_eq!(json!(arr("rules").iter().map(|r| layer_rule_check(r, "w/").iter().map(|p| p.replace(more, "")).collect::<Vec<_>>()).collect::<Vec<_>>()), want["check"], "check");
+        // Comment (constraint): nor does it know the three pace levels a rule can ask for
+        let pace = "pace-autonomous, pace-milestone, pace-step, ";
+        assert_eq!(json!(arr("rules").iter().map(|r| layer_rule_check(r, "w/").iter().map(|p| p.replace(more, "").replace(pace, "")).collect::<Vec<_>>()).collect::<Vec<_>>()), want["check"], "check");
         assert_eq!(json!(arr("rules").iter().filter(|r| r.is_object()).map(|r| layer_rest_problem(r, "")).collect::<Vec<_>>()), want["rest"], "rest");
         assert_eq!(json!(arr("skills").iter().map(|s| layer_skill_check(s, None, None)).collect::<Vec<_>>()), want["skill"], "skill");
         assert_eq!(json!(arr("gos").iter().map(|g| layer_move(&d["mrule"], &d["mpos"], g)).collect::<Vec<_>>()), want["move"], "move");

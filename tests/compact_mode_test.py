@@ -1,5 +1,5 @@
 # /llm_harness/tests/compact_mode_test.py
-"""Compaction-mode test: the host comes from the chat address and its mode from the compactor knowledge. A claude.ai chat starts proof mode (a code ends each rule in the full print), a short turn asks for one rule's code, a script title without it prints the full rules again with [L1-PROOF FAILED], the right code passes; a gemini.google.com chat keeps the anchor mode with no codes and no quiz."""
+"""Compaction-mode test: the host comes from the chat address and its mode from the compactor knowledge. A claude.ai chat starts proof mode (a code ends each rule in the full print), a short turn asks for one rule's code, a script title without it prints the full rules again with [L1-PROOF FAILED], the right code passes; a gemini.google.com chat runs proof mode too (since 2026-12-25), and a chat on an unknown host keeps the anchor mode with no codes and no quiz."""
 import json, os, re, subprocess, sys, tempfile
 from harness_source import project_dir
 MEMORY_DIR = project_dir()
@@ -50,9 +50,14 @@ def main():
     ws2 = tempfile.mkdtemp(prefix="harness-mode-gemini-")
     run(ws2, "g1")
     set_link(ws2, "https://gemini.google.com/app/test")
+    out = run(ws2, "g2")
+    check("a gemini.google.com chat starts proof mode too", "L1-PROOF START" in out and len(CODE.findall(out)) >= 5, out)
+    ws2 = tempfile.mkdtemp(prefix="harness-mode-unknown-")
+    run(ws2, "g1")
+    set_link(ws2, "https://chat.example.com/c/test")
     run(ws2, "g2")
     out = run(ws2, "g3")
-    check("a gemini.google.com chat keeps the anchor mode: no codes and no quiz", not CODE.findall(out) and "[L1-Proof]" not in out and "anchor:" in out, out)
+    check("a chat on an unknown host keeps the anchor mode: no codes and no quiz", not CODE.findall(out) and "[L1-Proof]" not in out and "anchor:" in out, out)
     sys.exit(0 if all(RESULTS) else 1)
 
 

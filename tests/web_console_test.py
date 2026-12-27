@@ -38,7 +38,7 @@ def main():
     subprocess.run(["git", "init", "-q", "-b", "main", ws], check=True)
     subprocess.run(["git", "-C", ws, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "--allow-empty", "-m", "start"], check=True)
     subprocess.run(["git", "-C", ws, "worktree", "add", "-q", "-b", "side", tree], check=True)
-    desk = os.path.join(ws, ".git", "llm_harness", "desk")
+    desk = os.path.join(ws, ".git", "terminal-only", "desk")
     os.makedirs(desk)
     with open(os.path.join(home, "projects.json"), "w") as f:
         json.dump({"projects": {ws: {"last_used": 2}, tree: {"last_used": 1}}}, f)
@@ -96,7 +96,7 @@ def main():
         e = shown(one)
         check("the run finishes and the console shows its output", e.get("waiting") is False and e.get("running") is False and "llm_harness" in plain(e["body"] + e["out"]), e)
         rec = ""
-        for top in (home, os.path.join(ws, ".git", "llm_harness")):
+        for top in (home, os.path.join(ws, ".git", "terminal-only")):
             for folder, _, names in os.walk(top):
                 rec += "".join(open(os.path.join(folder, n), errors="replace").read() for n in names if n.endswith((".json", ".jsonl")))
         check("its record says it was answered on the web page", "approved with y on the web page" in rec and "in its desk tab" not in rec, rec)

@@ -1,4 +1,4 @@
-// /port-r1/rust/crates/harness-core/src/engine/r1/tree_sync.rs
+// /llm_harness/rust/crates/harness-core/src/engine/r1/tree_sync.rs
 //! harness.py L5071-5408: repairing a tree file's format, inserting a new file node, and merging a code file's definitions into its tree branch (@TREE fix / @TREE sync).
 
 use super::consts::*;
@@ -567,7 +567,7 @@ print(json.dumps({"fix": list(fix), "ins": list(ins), "syncs": syncs, "close": c
         let d = json!({"proj": proj, "code": code, "tree": tree, "messy": messy, "descs": {"g": "new g", "__file__": "entry"},
                        "words": ["olf", "zzz", "setp"], "poss": ["old", "setup", "x", "ol"]});
         let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../../..");
-        let pycode = format!("import sys, json; sys.path.insert(0, {:?}); import harness as h\n{}", root, PY);
+        let pycode = format!("import sys, json; sys.path.insert(0, {:?} + '/archive'); import harness as h\n{}", root, PY);
         let Ok(mut child) = Command::new("python3").arg("-c").arg(&pycode).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn() else { return };
         child.stdin.take().unwrap().write_all(d.to_string().as_bytes()).unwrap();
         let out = child.wait_with_output().unwrap();

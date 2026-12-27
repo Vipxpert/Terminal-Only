@@ -41,7 +41,7 @@ def main():
     check("an ordinary checkout needs no extra mount", h.sandbox_git_mounts(proj) == [], h.sandbox_git_mounts(proj))
     mount = os.path.join(base, "gitcommon")
     common = os.path.realpath(os.path.join(proj, ".git"))
-    shim = os.path.join(common, "worktrees", "w1", "llm_harness", "sandbox.git")
+    shim = os.path.join(common, "worktrees", "w1", "terminal-only", "sandbox.git")
     args = h.sandbox_git_mounts(wt, mount)
     check("a worktree gets the main git folder read-only at the mount path and a .git file over its own", args == ["-v", "%s:%s:ro" % (common, mount), "-v", "%s:/work/.git:ro" % shim], args)
     text = open(shim).read() if os.path.isfile(shim) else ""

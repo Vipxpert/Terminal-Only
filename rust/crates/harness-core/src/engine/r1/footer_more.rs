@@ -642,7 +642,7 @@ mod tests {
         let _g = crate::engine::suite_ports::SERIAL.lock().unwrap_or_else(|e| e.into_inner());
         let samples = json!(["2026-12-09T10:00:00Z", "", null, "garbage", "2026-02-31T00:00:00", "2024-02-29T23:59:60Z", "1969-12-31t23:59:59", "2026-1-5T1:2:3", "0000-01-01T00:00:00"]);
         let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../../..");
-        let code = format!("import sys, json; sys.path.insert(0, {:?}); import harness as h\nprint(json.dumps([h._iso_time(s) for s in json.load(sys.stdin)]))", root);
+        let code = format!("import sys, json; sys.path.insert(0, {:?} + '/archive'); import harness as h\nprint(json.dumps([h._iso_time(s) for s in json.load(sys.stdin)]))", root);
         if let Ok(mut child) = Command::new("python3").arg("-c").arg(&code).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn() {
             child.stdin.take().unwrap().write_all(samples.to_string().as_bytes()).unwrap();
             let out = child.wait_with_output().unwrap();

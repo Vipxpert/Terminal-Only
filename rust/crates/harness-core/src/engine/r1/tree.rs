@@ -563,7 +563,7 @@ print(json.dumps({
             "around": [[5, 5], [12, 12], [0, 0], [4, 8]]
         });
         let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../../..");
-        let pycode = format!("import sys, json; sys.path.insert(0, {:?}); import harness as h\n{}", root, PY);
+        let pycode = format!("import sys, json; sys.path.insert(0, {:?} + '/archive'); import harness as h\n{}", root, PY);
         // Comment (constraint): the child would start in the process's working folder, which a suite port may have just deleted, and harness.py's project_name() then fails on getcwd
         let Ok(mut child) = Command::new("python3").arg("-c").arg(&pycode).current_dir(root).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn() else { return };
         child.stdin.take().unwrap().write_all(d.to_string().as_bytes()).unwrap();

@@ -123,7 +123,11 @@ def desk_tab(ws, base, chat, edit):
         s.pump(ARM)
         return T.plain(s.since()) if ok else ""
 
-    def answer(s, key, done="nothing waits for your answer", timeout=30):
+    # Comment: the full-screen tab says how each request ended in its own row, and only a tab with no rows yet says that nothing is there
+    ENDED = ("nothing waits for your answer", "you cancelled it", "you ran it with y")
+    IDLE = ("nothing waits for your answer", "nothing here yet")
+
+    def answer(s, key, done=ENDED, timeout=30):
         s.press(key)
         s.wait_for(done, timeout)
         s.pump(0.5)
@@ -138,14 +142,14 @@ def desk_tab(ws, base, chat, edit):
 
     chat(ws, "alpha", edit)
     other = tab("beta")
-    beta_view = T.plain(other.since()) if other.wait_for("nothing waits for your answer", 10) else T.plain(other.since())
+    beta_view = T.plain(other.since()) if other.wait_for(IDLE, 10) else T.plain(other.since())
     other.close()
     s = tab("alpha")
     first = T.plain(s.since()) if s.wait_for("waits for you", 15) else ""
-    check(TAB_CHECKS[0], "WAITS FOR YOU" in first and "WAITS FOR YOU" not in beta_view and "nothing waits for your answer" in beta_view, (first[-500:], beta_view[-500:]))
+    check(TAB_CHECKS[0], "WAITS FOR YOU" in first and "WAITS FOR YOU" not in beta_view and any(t in beta_view for t in IDLE), (first[-500:], beta_view[-500:]))
     s.press("y")
     s.pump(1.0)
-    check(TAB_CHECKS[1], open(a).read() == "one\ntwo\nthree\nfour\n" and "nothing waits for your answer" not in T.plain(s.since()), T.plain(s.since())[-600:])
+    check(TAB_CHECKS[1], open(a).read() == "one\ntwo\nthree\nfour\n" and not any(t in T.plain(s.since()) for t in ENDED), T.plain(s.since())[-600:])
     s.pump(ARM)
     answer(s, "n")
     f = footer()

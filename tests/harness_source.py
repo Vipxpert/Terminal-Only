@@ -46,7 +46,7 @@ def directives(harness):
 
 def approve_team(proj, names, leader="lead"):
     """Records a team the user approved, so a suite's leader may open these workers (each one needs the user's approval by name)."""
-    d = os.path.join(proj, ".git", "llm_harness")
+    d = os.path.join(proj, ".git", "terminal-only")
     os.makedirs(d, exist_ok=True)
     with open(os.path.join(d, "team.json"), "w", encoding="utf-8") as f:
         json.dump({"proposals": {"T": {"leader": leader, "status": "approved", "updated_at": 1.0, "members": [{"name": n} for n in names]}}}, f)

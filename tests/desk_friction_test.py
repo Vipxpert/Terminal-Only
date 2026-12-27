@@ -11,7 +11,7 @@ import tempfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 # Comment: tools/rust_suite.sh names the engine in LLM_RUST_BIN; without it here the suite skipped itself under the runner
-SPOTS = [os.environ.get("LLM_HARNESS_ENGINE", ""), os.environ.get("LLM_RUST_BIN", "")] + [os.path.join(d, p, "llm_harness_engine") for d in ("/tmp/cargo-target", os.path.join(ROOT, "rust", "target")) for p in ("debug", "release")]
+SPOTS = [os.environ.get("LLM_HARNESS_ENGINE", ""), os.environ.get("LLM_RUST_BIN", "")] + [os.path.join(d, p, "llm_harness_engine") for d in (os.path.dirname(os.path.dirname(os.environ.get("LLM_RUST_BIN", ""))), "/tmp/cargo-target", os.path.join(ROOT, "rust", "target")) for p in ("debug", "release")]
 ENGINE = next((p for p in SPOTS if p and os.path.isfile(p)), None)
 if not ENGINE or os.name == "nt":
     print("SKIP needs a built rust engine on Linux or macOS")
@@ -90,6 +90,8 @@ try:
     exe = os.path.join(base, "bin")
     os.makedirs(exe)
     exe = shutil.copy(ENGINE, exe)
+    # Comment: an install from a branch with commits main lacks says so in one NOTE line, which is no warning
+    quiet = lambda r: not [l for l in r.stdout.splitlines() if l.strip() and "NOTE: installing from unmerged branch work" not in l]
     step = lambda name, src: subprocess.run([exe, "--install-step", name, src], cwd=base, env=ENV, capture_output=True, text=True, timeout=60)
     os.makedirs(os.path.join(proj, "rust"))
     write("rust/x.rs", "1\n")
@@ -99,14 +101,14 @@ try:
     commit("fix: the desk tab")
     check("programs from an unknown source are not called current", step("same-source", proj).returncode == 1)
     r = step("record", proj)
-    check("a first install notes its source and warns of nothing", r.returncode == 0 and not r.stdout.strip() and step("same-source", proj).returncode == 0, r.stdout + r.stderr)
+    check("a first install notes its source and warns of nothing", r.returncode == 0 and quiet(r) and step("same-source", proj).returncode == 0, r.stdout + r.stderr)
     git("checkout", "-q", "main")
     check("another branch's programs are not this folder's", step("same-source", proj).returncode == 1)
     r = step("record", proj)
     check("an install that goes back names the commits it loses", "went back" in r.stdout and "fix: the desk tab" in r.stdout and "work" in r.stdout, r.stdout + r.stderr)
     git("checkout", "-q", "work")
     r = step("record", proj)
-    check("going forward again warns of nothing", not r.stdout.strip(), r.stdout)
+    check("going forward again warns of nothing", quiet(r), r.stdout)
     check("a folder that is no git checkout leaves it to file times", step("same-source", inst).returncode == 0)
 
     # Comment (decision): the owner's rule (cli-redesign, PM-267 and PM-274, 2026-12-24): whatever a chat puts in the desk tab names its recommended key in the same script, else [DESK REFUSED] and nothing is queued; these checks need r2/deskreview.rs, deskopen.rs and deskguard.rs with that rule
@@ -126,7 +128,7 @@ try:
         return r.stdout + r.stderr
 
     def items():
-        d = os.path.join(rec, ".git", "llm_harness", "desk")
+        d = os.path.join(rec, ".git", "terminal-only", "desk")
         names = sorted(f for f in os.listdir(d) if f.endswith(".json") and not f.endswith(".done.json") and not f.startswith("_tab_")) if os.path.isdir(d) else []
         return {f: json.load(open(os.path.join(d, f))) for f in names}
 

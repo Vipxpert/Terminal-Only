@@ -152,7 +152,7 @@ def running_section():
             s.pump(ARM)
             s.press("y")
             s.pump(2.0)
-        lives = sorted(glob.glob(os.path.join(m, ".git", "llm_harness", "desk", "*.live")))
+        lives = sorted(glob.glob(os.path.join(m, ".git", "terminal-only", "desk", "*.live")))
         # Comment: SILENT_S is 300s; only the time is simulated, by moving one run's live file back past it, which is the very mtime desk_state_line reads
         if lives:
             os.utime(lives[0], (time.time() - 400, time.time() - 400))

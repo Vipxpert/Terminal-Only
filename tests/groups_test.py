@@ -36,7 +36,7 @@ with tempfile.TemporaryDirectory() as base:
     git("init", "-b", "main")
     git("commit", "--allow-empty", "-m", "init")
     git("worktree", "add", "-b", "lead", wt)
-    record = os.path.join(ws, ".git", "llm_harness", "groups.json")
+    record = os.path.join(ws, ".git", "terminal-only", "groups.json")
     grp = lambda: json.load(open(record)).get("web", {}) if os.path.exists(record) else {}
     names = lambda: [m["session"] for m in grp().get("members", [])]
 

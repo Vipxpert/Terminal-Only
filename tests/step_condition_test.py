@@ -10,7 +10,7 @@ import sys
 import tempfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-SPOTS = [os.environ.get("LLM_HARNESS_ENGINE", "")] + [os.path.join(d, p, "llm_harness_engine") for d in ("/tmp/cargo-target", os.path.join(ROOT, "rust", "target")) for p in ("debug", "release")]
+SPOTS = [os.environ.get("LLM_HARNESS_ENGINE", "")] + [os.path.join(d, p, "llm_harness_engine") for d in (os.path.dirname(os.path.dirname(os.environ.get("LLM_RUST_BIN", ""))), "/tmp/cargo-target", os.path.join(ROOT, "rust", "target")) for p in ("debug", "release")]
 ENGINE = next((p for p in SPOTS if p and os.path.isfile(p)), None)
 if not ENGINE or os.name == "nt":
     print("SKIP needs a built rust engine on Linux or macOS")
@@ -44,7 +44,7 @@ def run(*lines):
 
 
 def state(name):
-    p = os.path.join(proj, ".git", "llm_harness", name)
+    p = os.path.join(proj, ".git", "terminal-only", name)
     return json.load(open(p)) if os.path.isfile(p) else {}
 
 
@@ -73,6 +73,8 @@ git("remote", "add", "origin", bare)
 git("push", "-qu", "origin", "main")
 COMMIT = "@GIT_COMMIT feat: %s\n/a.txt\n@END_GIT_COMMIT"
 try:
+    # Comment (order): the first session holds the git duty, and only its holder pushes main, so a runs before b
+    run("@ROLE maker | delivers the change | ends when it is in", "@LIST_DIR /")
     subprocess.run([ENGINE], cwd=proj, env=ENV, input="@WORKSPACE %s\n@SESSION b | the other chat\n@LIST_DIR /\n" % proj, capture_output=True, text=True, timeout=60)
     out = run("@SCOPE work | a.txt", edit("nothing like this", "x"), "@SCOPE_END | if ok")
     check("a refused edit keeps the scope, and says why", scoped() and "[SKIPPED] @SCOPE_END: requires ok" in out, out)

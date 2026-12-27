@@ -42,7 +42,7 @@ ws, wt, home, bin_dir = (os.path.join(top, n) for n in ("ws", "wt", "home", "bin
 for d in (ws, wt, home, bin_dir):
     os.makedirs(d)
 subprocess.run(["git", "init", "-q"], cwd=ws, check=True)
-state = os.path.join(ws, ".git", "llm_harness")
+state = os.path.join(ws, ".git", "terminal-only")
 swarm = os.path.join(state, "swarm")
 os.makedirs(swarm)
 calls = os.path.join(ws, "calls.txt")
@@ -61,7 +61,7 @@ def fresh(*paths):
 def git_dir(name):
     """A stand-in for the worker's own git folder, where its harness runs are kept."""
     d = os.path.join(top, name)
-    os.makedirs(os.path.join(d, "llm_harness", "runs"))
+    os.makedirs(os.path.join(d, "terminal-only", "runs"))
     return d
 
 
@@ -80,7 +80,7 @@ def loop(*args, **env):
 
 fake = os.path.join(bin_dir, "fake_agy.py")
 LOG_CALL = "import sys, json, os\nopen(sys.argv[1], 'a').write(repr(sys.argv[2:]) + '\\n')\nn = len(open(sys.argv[1]).read().splitlines())\n"
-RUN_FILE = "json.dump({'id': 'P-%%d' %% (80 + n), 'output': %s, 'payload': pay}, open(os.path.join(%r, 'llm_harness', 'runs', '%%06d_P-%%d.json' %% (80 + n, 80 + n)), 'w'))\n"
+RUN_FILE = "json.dump({'id': 'P-%%d' %% (80 + n), 'output': %s, 'payload': pay}, open(os.path.join(%r, 'terminal-only', 'runs', '%%06d_P-%%d.json' %% (80 + n, 80 + n)), 'w'))\n"
 FIRST = [sys.executable, fake, calls, "first"]
 RESUME = {"LLM_HARNESS_SWARM_RESUME_CMD": '"%s" "%s" "%s" resume {session} {prompt}' % (sys.executable, fake, calls)}
 
@@ -107,7 +107,7 @@ check("it stops after 60 automatic continues", len(read_lines(calls)) == 61 and 
 
 fresh(calls)
 gd = git_dir("gd")
-save(os.path.join(gd, "llm_harness", "runs", "000070_P-70.json"), {"id": "P-70", "output": "an older run"})
+save(os.path.join(gd, "terminal-only", "runs", "000070_P-70.json"), {"id": "P-70", "output": "an older run"})
 write(fake, LOG_CALL + "pay = ''\nif n == 1:\n    " + RUN_FILE % (repr("=== DIR LISTING ===\n  README.md"), gd) + "print('root agent idle; waiting for 1 background task(s) to finish' if n == 1 else 'Done.')\n")
 roster(git_dir=gd)
 notes = loop(**RESUME)
@@ -139,14 +139,14 @@ for line in sys.stdin:
     if os.environ.get('FAKE_DIE_FIRST') == '1' and not resumed:
         sys.exit(3)
     pay = '@MESSAGE lead | done | wait none' if n >= 2 else '@HANDSHAKE'
-    json.dump({'id': 'P-%d' % (90 + n), 'output': 'ok', 'payload': pay}, open(os.path.join(gd, 'llm_harness', 'runs', '%06d_P-%d.json' % (90 + n, 90 + n)), 'w'))
+    json.dump({'id': 'P-%d' % (90 + n), 'output': 'ok', 'payload': pay}, open(os.path.join(gd, 'terminal-only', 'runs', '%06d_P-%d.json' % (90 + n, 90 + n)), 'w'))
     print(json.dumps({'event': 'step_update', 'step_update': {'step_type': 'tool', 'state': 'DONE', 'tool_name': 'run_command', 'tool_info': {'parameters': {'CommandLine': 'harness %d' % n}, 'output': 'out %d' % n}}}), flush=True)
     print(json.dumps({'event': 'result', 'result': {'status': 'SUCCESS', 'response': 'turn %d' % n}}), flush=True)
 """)
 
 
 def stream(die):
-    fresh(stream_calls, argv_log, *glob.glob(os.path.join(gd3, "llm_harness", "runs", "*.json")))
+    fresh(stream_calls, argv_log, *glob.glob(os.path.join(gd3, "terminal-only", "runs", "*.json")))
     roster(git_dir=gd3)
     spec([sys.executable, fake_stream, stream_calls, gd3, argv_log, "--log-file", agy_log, "-p", "the task prompt"], stream=True)
     return loop(FAKE_DIE_FIRST="1" if die else "0")

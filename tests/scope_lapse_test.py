@@ -32,7 +32,7 @@ def main():
         return p.stdout.decode("utf-8", "replace")
 
     def age(name, hours):
-        path = (glob.glob(os.path.join(ws, ".git", "llm_harness", "sessions.json")) or glob.glob(os.path.join(ws, "**", "sessions.json"), recursive=True))[0]
+        path = (glob.glob(os.path.join(ws, ".git", "terminal-only", "sessions.json")) or glob.glob(os.path.join(ws, "**", "sessions.json"), recursive=True))[0]
         reg = json.load(open(path))
         reg[name]["last_active"] = time.time() - hours * 3600
         json.dump(reg, open(path, "w"))

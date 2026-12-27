@@ -71,8 +71,8 @@ def main():
         check("an empty search is refused", ask("/api/kb/search", {"query": " "})[0] == 400)
 
         code, r = ask("/api/switches")
-        names = {"compact", "auto", "step", "experimental_context", "session_surgery"}
-        check("all five switches report a value", code == 200 and set(r["result"]) == names, r)
+        names = {"compact", "auto", "pace", "step", "experimental_context", "session_surgery"}
+        check("all six switches report a value", code == 200 and set(r["result"]) == names, r)
         for name, values in [("step", ["on", "off"]), ("compact", ["off", "on"]), ("auto", ["on", "off"]), ("experimental_context", ["on", "off"]), ("session_surgery", ["shadow", "on", "off"])]:
             seen = []
             for v in values:

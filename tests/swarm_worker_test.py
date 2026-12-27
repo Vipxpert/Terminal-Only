@@ -67,7 +67,7 @@ def main():
         p = subprocess.run([sys.executable, HARNESS], input=script.encode(), cwd=proj, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=180)
         return p.stdout.decode("utf-8", "replace")
 
-    state = os.path.join(proj, ".git", "llm_harness")
+    state = os.path.join(proj, ".git", "terminal-only")
     roster = lambda: json.load(open(os.path.join(state, "swarm.json")))
     reg = lambda: json.load(open(os.path.join(state, "sessions.json")))
     run(["@LIST_DIR /"])
@@ -108,7 +108,7 @@ def main():
     lean = argv[argv.index("--mcp-config") + 1] if "--mcp-config" in argv else ""
     check("the worker starts with no MCP server (strict, empty config) and its lean settings, before the prompt", "--strict-mcp-config" in argv and lean and json.load(open(lean)) == {"mcpServers": {}} and "--settings" in argv and argv.index("--settings") < len(argv) - 1, argv)
     check("the worker's worktree gets the host trim too", os.path.isfile(os.path.join(base, "proj.swarm", "w1", ".claude", "settings.local.json")))
-    wreg = json.load(open(os.path.join(proj, ".git", "worktrees", "w1", "llm_harness", "sessions.json")))
+    wreg = json.load(open(os.path.join(proj, ".git", "worktrees", "w1", "terminal-only", "sessions.json")))
     check("the worktree's own registry holds w1 UNCLAIMED for the worker to claim", (wreg.get("w1") or {}).get("unclaimed") is True, wreg)
     check("the brief does not carry the run part", "run claude-code" not in (reg().get("w1") or {}).get("brief", "x"), reg().get("w1"))
     trust = lambda: json.load(open(os.path.join(home, "trust.json")))
@@ -230,7 +230,7 @@ def main():
                 os.killpg(w["pid"], 15)
             except OSError:
                 pass
-    hist = os.path.join(proj, ".git", "llm_harness", "swarm", "w1.history.txt")
+    hist = os.path.join(proj, ".git", "terminal-only", "swarm", "w1.history.txt")
     check("a removed worker's scripts and answers are kept in its history file", os.path.isfile(hist) and "w1 second" in open(hist, encoding="utf-8").read() and "harness answered:" in open(hist, encoding="utf-8").read())
     wenv = {k: v for k, v in os.environ.items() if k not in IDS}
     wenv.update(LLM_HARNESS_HOME=home, LLM_SKIP_DOCKER="1")

@@ -363,7 +363,7 @@ mod tests {
         let (py_out, rs_out) = (base.join("py_out.md"), base.join("rs_out.md"));
         let paths: Vec<String> = [&good, &bad, &dup, &base.join("none.md")].iter().map(|p| p.to_string_lossy().to_string()).collect();
         let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../../..");
-        let py = format!("import sys, json; sys.path.insert(0, {:?}); import harness as h\nps = json.loads({:?})\nr = []\nfor p in ps:\n    try:\n        r.append(list(h.load_workspace_notes(p)))\n    except ValueError as e:\n        r.append(str(e))\nh.write_workspace_notes(r[0][0], r[0][1], {:?})\nprint(json.dumps([r, open({:?}, encoding='utf-8').read(), h.SELF_PATH]))", root, json!(paths).to_string(), py_out.to_string_lossy(), py_out.to_string_lossy());
+        let py = format!("import sys, json; sys.path.insert(0, {:?} + '/archive'); import harness as h\nps = json.loads({:?})\nr = []\nfor p in ps:\n    try:\n        r.append(list(h.load_workspace_notes(p)))\n    except ValueError as e:\n        r.append(str(e))\nh.write_workspace_notes(r[0][0], r[0][1], {:?})\nprint(json.dumps([r, open({:?}, encoding='utf-8').read(), h.SELF_PATH]))", root, json!(paths).to_string(), py_out.to_string_lossy(), py_out.to_string_lossy());
         let Ok(out) = Command::new("python3").arg("-c").arg(&py).output() else { return };
         assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
         let want: Value = serde_json::from_slice(&out.stdout).unwrap();

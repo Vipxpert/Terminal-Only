@@ -184,7 +184,7 @@ mod tests {
         w("Makefile", "all:\n");
         let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../../..");
         let b = base.to_string_lossy().to_string();
-        let py = format!("import sys, json, os; sys.path.insert(0, {:?}); import harness as h\nr = {:?}\nf = h.kb_project_facts(r)\ng = h.kb_file_facts(os.path.join(r, 'a.py'))\nprint(json.dumps([[sorted(f[0]), sorted(f[1]), f[2], f[3]], [sorted(g[0]), sorted(g[1]), g[2], g[3]], [h.kb_import_line(s) for s in ('use x', 'x = require(1)', 'export y', '#include <a>')]]))", root, b);
+        let py = format!("import sys, json, os; sys.path.insert(0, {:?} + '/archive'); import harness as h\nr = {:?}\nf = h.kb_project_facts(r)\ng = h.kb_file_facts(os.path.join(r, 'a.py'))\nprint(json.dumps([[sorted(f[0]), sorted(f[1]), f[2], f[3]], [sorted(g[0]), sorted(g[1]), g[2], g[3]], [h.kb_import_line(s) for s in ('use x', 'x = require(1)', 'export y', '#include <a>')]]))", root, b);
         let Ok(out) = Command::new("python3").arg("-c").arg(&py).output() else { return };
         assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
         let want: Value = serde_json::from_slice(&out.stdout).unwrap();

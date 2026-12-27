@@ -399,7 +399,7 @@ mod tests {
         let positions = json!({"s1/c": {"at": "x", "path": ["w", "x"], "hash": layer_rule_hash_for(&mk("c", None))}});
         let gaps = json!([["S-10", "C-12"], ["P-10", "P-11"], ["1", "5"], [null, "3"], ["x", "y"], ["P-9", "P-11"]]);
         let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../../..");
-        let py = format!("import sys, json; sys.path.insert(0, {:?}); import harness as h\nsks = json.loads({:?}); pos = json.loads({:?}); gaps = json.loads({:?})\ns = h.layer_waiting_snapshot(sks, pos)\nprint(json.dumps([{{a: [[k, i] for k, _, _, i, _ in it] for a, it in s['aspect_groups'].items()}}, sorted([list(g) for g in s['grouped_exits']]), [[k, w] for k, _, _, w in s['by_rule_waiting']], {{k: v[2] for k, v in s['rule_words'].items()}}, [h.script_gap_note(p, n) for p, n in gaps]]))", root, sks.to_string(), positions.to_string(), gaps.to_string());
+        let py = format!("import sys, json; sys.path.insert(0, {:?} + '/archive'); import harness as h\nsks = json.loads({:?}); pos = json.loads({:?}); gaps = json.loads({:?})\ns = h.layer_waiting_snapshot(sks, pos)\nprint(json.dumps([{{a: [[k, i] for k, _, _, i, _ in it] for a, it in s['aspect_groups'].items()}}, sorted([list(g) for g in s['grouped_exits']]), [[k, w] for k, _, _, w in s['by_rule_waiting']], {{k: v[2] for k, v in s['rule_words'].items()}}, [h.script_gap_note(p, n) for p, n in gaps]]))", root, sks.to_string(), positions.to_string(), gaps.to_string());
         let Ok(out) = Command::new("python3").arg("-c").arg(&py).output() else { return };
         assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
         let want: Value = serde_json::from_slice(&out.stdout).unwrap();

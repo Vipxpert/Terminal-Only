@@ -47,7 +47,7 @@ INSTALLED = {"bin", "harness.py", "harness_core.py", "engine.txt", "workflow_com
 def state(base):
     """Every state file the runs wrote, by path relative to the scratch base, with its text normalized."""
     found = {}
-    for top in (os.path.join("proj", ".git", "llm_harness"), os.path.join("proj", MEMORY_DIR), os.path.join("home", ".llm_harness")):
+    for top in (os.path.join("proj", ".git", "terminal-only"), os.path.join("proj", MEMORY_DIR), os.path.join("home", ".llm_harness")):
         start = os.path.join(base, top)
         for d, dirs, files in os.walk(start):
             if os.path.normcase(d) == os.path.normcase(start):

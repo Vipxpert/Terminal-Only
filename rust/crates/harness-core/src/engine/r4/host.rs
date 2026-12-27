@@ -621,7 +621,7 @@ mod tests {
                      {"data": {"a": 3}, "spec": {"keys": {"a.b": 1}, "lists": {"p.q": [1]}}, "mine": {}, "off": false}]
         });
         let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../../..");
-        let py = format!("import sys, json; sys.path.insert(0, {:?}); import harness as h\nd = json.load(sys.stdin)\nh.codex_mcp_ids = lambda: d['ids']\nout = {{'toml': [h.trim_toml(t, off) for t, off in d['toml']], 'json': []}}\nfor c in d['json']:\n    data = c['data']; ch, rec = h.trim_json(data, c['spec'], c['mine'], c['off']); out['json'].append([ch, rec, data])\nprint(json.dumps(out))", root);
+        let py = format!("import sys, json; sys.path.insert(0, {:?} + '/archive'); import harness as h\nd = json.load(sys.stdin)\nh.codex_mcp_ids = lambda: d['ids']\nout = {{'toml': [h.trim_toml(t, off) for t, off in d['toml']], 'json': []}}\nfor c in d['json']:\n    data = c['data']; ch, rec = h.trim_json(data, c['spec'], c['mine'], c['off']); out['json'].append([ch, rec, data])\nprint(json.dumps(out))", root);
         let Ok(mut child) = Command::new("python3").arg("-c").arg(&py).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn() else { return };
         child.stdin.take().unwrap().write_all(d.to_string().as_bytes()).unwrap();
         let out = child.wait_with_output().unwrap();

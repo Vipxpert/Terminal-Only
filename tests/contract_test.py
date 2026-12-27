@@ -16,7 +16,8 @@ if HARNESS.endswith(".py"):
         hh = None
 
 RESULTS = []
-ENV = {k: v for k, v in os.environ.items() if not k.startswith(("LLM_HARNESS_AGENT", "LLM_HARNESS_HOST", "CLAUDE_CODE", "CODEX", "OPENCODE"))}
+# Comment: the sessions here pick their roles with @ROLE and @SPLIT ... as, and a pick over the runner's stand-in LLM_HARNESS_ROLE is a change of role (PM-363), which waits for the user; so the stand-in is dropped
+ENV = {k: v for k, v in os.environ.items() if not k.startswith(("LLM_HARNESS_ROLE", "LLM_HARNESS_AGENT", "LLM_HARNESS_HOST", "CLAUDE_CODE", "CODEX", "OPENCODE"))}
 BRIEF = "brief; Decisions: none yet; Left: all"
 
 
@@ -90,7 +91,7 @@ def main():
     subprocess.run(["git", "init", "-q", ws2], stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
     run(ws2, "root", "@ROLE leader", "@SPLIT ba as ba on src/** | x | | ba " + BRIEF)
     out = run(ws2, "ba", "@CONTRACT src/a/** | d1", "@CONTRACT standing src/b/** | s1")
-    standing, delivery = load(os.path.join(ws2, mem(ws2), "contracts.json")), load(os.path.join(ws2, ".git", "llm_harness", "contracts.json"))
+    standing, delivery = load(os.path.join(ws2, mem(ws2), "contracts.json")), load(os.path.join(ws2, ".git", "terminal-only", "contracts.json"))
     check("in git a standing contract goes in the project memory and a delivery one stays on this machine", list(standing) == ["C002"] and list(delivery) == ["C001"], [standing, delivery, out[:1500]])
     print("contracts: %d/%d checks passed" % (sum(RESULTS), len(RESULTS)))
     sys.exit(0 if all(RESULTS) else 1)

@@ -90,7 +90,7 @@ def main():
     lead("@LIST_DIR /")
     env = {k: v for k, v in os.environ.items() if k not in IDS}
     subprocess.run([sys.executable, HARNESS, "--workspace", proj, "--session-role", "lead", "leader+worker"], cwd=proj, env=dict(env, LLM_HARNESS_HOME=home, LLM_SKIP_DOCKER="1"), stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=60)
-    shared = os.path.join(proj, ".git", "llm_harness")
+    shared = os.path.join(proj, ".git", "terminal-only")
     os.makedirs(shared, exist_ok=True)
     with open(os.path.join(shared, "team.json"), "w") as f:
         json.dump({"proposals": {"T1": {"leader": "lead", "status": "approved", "updated_at": time.time(), "members": [

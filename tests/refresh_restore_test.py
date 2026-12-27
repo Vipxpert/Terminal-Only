@@ -129,7 +129,7 @@ def judge(where, out, note, case, rule, skipped=True):
 
 os.makedirs(INST)
 os.makedirs(LIB)
-for name in ("harness.py", "workflow_commands.txt"):
+for name in (os.path.join("archive", "harness.py"), "workflow_commands.txt"):
     shutil.copy(os.path.join(ROOT, name), INST)
 with open(os.path.join(LIB, "demo.txt"), "w") as f:
     f.write("# tech: demo\n# detect: demolib\n\n## demo-sentinel\ntags: demo, high-confidence\nsymptom: %s\ntrap: %s\nfix: %s\nobserved: o\nvariables: v\nverified: tested\n" % KB)

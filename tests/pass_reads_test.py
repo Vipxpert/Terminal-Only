@@ -39,7 +39,7 @@ def write(ws, name, text):
 
 
 def store(ws, name):
-    for base in (os.path.join(ws, MEMORY_DIR), os.path.join(ws, ".git", "llm_harness")):
+    for base in (os.path.join(ws, MEMORY_DIR), os.path.join(ws, ".git", "terminal-only")):
         for root, _, files in os.walk(base):
             if name in files:
                 return os.path.join(root, name)

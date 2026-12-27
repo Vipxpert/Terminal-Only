@@ -1,4 +1,4 @@
-# /llm_harness.swarm-readme-intro-integrate/tests/tool_reachability_test.py
+# /llm_harness/tests/tool_reachability_test.py
 """Tool reachability test for llm_harness: every directive is named where a chat reads when a situation comes up (a standing rule, a case, an expandable rule or a playbook), or by a harness output that appears when it is needed (whose text must still be in harness.py), or is script grammar or the user's own switch; a directive with none of these fails, so no tool ships that no chat is ever led to."""
 import glob, importlib.util, os, re, sys
 
@@ -15,7 +15,10 @@ HINTS = {
     "@RULE_EXPAND": "send @RULE_EXPAND <id> | <why>",
     "@RULE_DISCARD": "@RULE_DISCARD <id> | <why> drops it",
     "@RULES": "(@RULES lists them)",
-    "@RULE_GO": "send @RULE_GO <rule or aspect> <n[, ...]> | <why> and the harness moves it",
+    "@REDO": "send @REDO <this script's number>",
+    "@SAID": "@SAID shows every one in full",
+    "@SESSION_NAME": "put '@SESSION_NAME {new} | <why>' in your next script",
+    "@RULE_GO": "send @RULE_GO <item or aspect> <n[, ...]> | <why> and the harness moves it",
     "@MSG_ACK": "@MSG_ACK <id> to acknowledge",
     "@VERDICTS": "@VERDICTS all lists them",
     "@MILESTONE": "record it with @MILESTONE <what is done>",

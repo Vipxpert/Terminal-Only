@@ -1,4 +1,4 @@
-# /llm_harness.swarm-readme-intro-integrate/tests/case_index_test.py
+# /llm_harness/tests/case_index_test.py
 """Situational rules as cases: the footer's [L1-Cases] line names each top-level case by its trigger, @HELP CASE <name> prints one case with the triggers of its sub-cases (expansion in stages), @HELP CASE lists them, and an unknown name says so; the rare session situations live in the coordination case, not in [L1-Sessions]."""
 import importlib.util, os, subprocess, sys, tempfile
 
@@ -55,7 +55,7 @@ def main():
         out = run(ws, "@HELP L1-Notes")
         check("[L1-Notes] no longer carries the planning triggers", "@NOTE_ADD" in out and "plan-project" not in out, out[:3000])
         out = run(ws, "@HELP L1-Sessions")
-        check("[L1-Sessions] keeps the everyday rules and no longer carries @BORROW or @PEER", "@SCOPE <aim>" in out and "@SCOPE_REQUEST" in out and "@BORROW <session>" not in out and "@PEER <alias>" not in out, out[:3000])
+        check("[L1-Sessions] keeps the everyday rules and no longer carries @BORROW", "@SCOPE <aim>" in out and "@SCOPE_REQUEST" in out and "@BORROW <session>" not in out, out[:3000])
         out = run(ws, "@HELP CASE")
         check("@HELP CASE alone lists the top-level cases", "=== CASES ===" in out and "knowledge:" in out, out[:2500])
         out = run(ws, "@HELP CASE nope")
