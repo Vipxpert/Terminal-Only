@@ -1,4 +1,4 @@
-// /llm_harness.swarm-readme-intro-integrate/rust/crates/harness-core/src/engine/r2/state.rs
+// /llm_harness/rust/crates/harness-core/src/engine/r2/state.rs
 // harness.py 6772-6990: saved runs, cross-process locks, script numbers, the state file, live processes and in-flight scripts.
 
 use super::pyutil::*;
@@ -13,7 +13,8 @@ use std::sync::atomic::Ordering;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
-pub const RUNS_KEEP: usize = 50;
+// Comment (decision): owner 2026-12-27: the context view reads what a chat was given from these, and a long chat runs well over 50 scripts before it is compacted
+pub const RUNS_KEEP: usize = 200;
 
 fn harness_dir() -> String {
     crate::engine::r2::pyutil::g(&HARNESS_DIR)

@@ -213,6 +213,7 @@ impl<'a, R: BufRead, W: Write, F: FnMut(&Path) -> Result<(), String>> Menu<'a, R
             "team" => Self::team,
             "sessions" => Self::sessions,
             "unfinished" => Self::unfinished,
+            "context" => Self::context,
             "message" => Self::message,
             "messages" => Self::messages,
             "session-new" => Self::session_new,
@@ -336,6 +337,17 @@ impl<'a, R: BufRead, W: Write, F: FnMut(&Path) -> Result<(), String>> Menu<'a, R
         self.with_engine(|| {
             engine::r4b::menus::menu_unfinished();
         });
+    }
+
+    fn context(&mut self) {
+        let Some(name) = self.pick_session("What does which chat remember?") else { return };
+        let mut what = String::new();
+        loop {
+            self.page(&format!("What {name} remembers"));
+            self.with_engine(|| engine::r3::ctxview::print_held(&what, &name));
+            let Some(next) = self.ui.ask_text("kind or piece to open (Enter goes back)") else { return };
+            what = next;
+        }
     }
 
     fn message(&mut self) {

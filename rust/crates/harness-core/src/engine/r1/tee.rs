@@ -20,6 +20,8 @@ struct TeeState {
     // the footer a spill found and kept back for release(), which pages it with the cut
     kept: String,
     pending: String,
+    // everything the chat was given so far, to tell what of the run's results reached it (r3/ctxview.rs)
+    seen: String,
     // Python's self.lock exists once hold() ran
     locked: bool,
     held: bool,
@@ -173,7 +175,7 @@ impl OutputTee {
                     && std::io::IsTerminal::is_terminal(&std::io::stdout())
             }
         };
-        let st = TeeState { parts: Vec::new(), sent: 0, spent: 0, kept: String::new(), pending: String::new(), locked: false, held: false, hold_s: HOLD_MAX_S, cut: false };
+        let st = TeeState { parts: Vec::new(), sent: 0, spent: 0, kept: String::new(), pending: String::new(), locked: false, held: false, hold_s: HOLD_MAX_S, cut: false, seen: String::new() };
         OutputTee { stream: Mutex::new(stream), st: Mutex::new(st), color }
     }
 
@@ -252,6 +254,13 @@ impl OutputTee {
         {
             let mut st = self.st.lock().unwrap();
             if !st.locked {
+                // Comment (invariant): never held means never cut (a manual chat's terminal): the whole text is what the chat gets
+                let seen = st.parts.concat();
+                drop(st);
+                let run: String = RUN_ID.lock().unwrap().clone();
+                if !run.is_empty() {
+                    crate::engine::r3::ctxview::note_sent(&run, &seen);
+                }
                 return;
             }
             if st.held {
@@ -259,6 +268,11 @@ impl OutputTee {
                 // Comment (decision): 2026-12-23 (PM-157): with a short hold every run spills once, so a part rode on no run and standing rules a cut moved to the spool never came; page_output measures its room against the budget left, which already counts what a spill wrote
                 self._page(&mut st, false, true);
             }
+        }
+        let run: String = RUN_ID.lock().unwrap().clone();
+        let seen: String = std::mem::take(&mut self.st.lock().unwrap().seen);
+        if !run.is_empty() {
+            crate::engine::r3::ctxview::note_sent(&run, &seen);
         }
         // Comment (order): only now is it known what the cuts kept from the chat: the footer marks were saved before the output was paged, and the messages it showed wait to be marked delivered
         let cut = crate::engine::r3::glossary::settle_cut_lines();
@@ -302,6 +316,7 @@ impl OutputTee {
             }
         }
         st.spent += shown.len();
+        st.seen.push_str(&shown);
         self.out(&shown);
         let _ = self.stream.lock().unwrap().flush();
     }

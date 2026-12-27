@@ -578,6 +578,8 @@ fn mark_compacted(reg: &mut Value, names: &[String], reason: &str) {
             o.insert("l1_compact_turns".into(), json!(0));
             o.insert("compacted_reason".into(), json!(reason));
             o.insert("compacted_at".into(), json!(now()));
+            o.insert("context_from".into(), json!(now()));
+            o.insert("compacted_by_hook".into(), json!(true));
         }
     }
 }

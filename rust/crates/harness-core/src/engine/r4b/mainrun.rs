@@ -208,6 +208,7 @@ fn main_run() -> Result<i32, String> {
     if has(&argv, "--pick") { pick_cli(); return Ok(0); }
     if has(&argv, "--tell") { tell_cli(); return Ok(0); }
     if has(&argv, "--unfinished") { unfinished_cli(); return Ok(0); }
+    if has(&argv, "--context-view") { return Ok(crate::engine::r3::ctxview::context_view_cli()); }
     if has(&argv, "--peer") { peer_cli(); return Ok(0); }
     if has(&argv, "--merge") { merge_session_cli()?; return Ok(0); }
     for flag in ["--release", "--unbrake"] {
@@ -1124,6 +1125,9 @@ fn script_reads(p: Value, raw_txt: String, shell: String, state: Value, t_start:
         }
     }
     let st_shell = opt_str(&state, "shell").unwrap_or_else(|| shell.clone());
+    if let Some(what) = vget(&p, "context_held").as_str() {
+        crate::engine::r3::ctxview::print_held(what, &session_of(&p));
+    }
     for h in strs(vget(&p, "helps")) {
         print_help(&h, &machine_shell(Some(&st_shell)));
     }

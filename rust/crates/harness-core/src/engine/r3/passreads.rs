@@ -150,6 +150,10 @@ pub fn take(p: &mut Value) -> Result<(), String> {
         let mut reg = load_json(Path::new(&sessions_path()), json!({}));
         if reg.get(&me).is_some_and(|r| r.is_object()) {
             reg[&me]["compacted_at"] = json!(now());
+            // Comment (order): the host's hook already noted when the compaction was; the refresh the chat sends for it comes some runs later, and what those runs gave the chat is still in its context (r3/ctxview.rs)
+            if !truthy(&vpop(&mut reg[&me], "compacted_by_hook")) {
+                reg[&me]["context_from"] = json!(now());
+            }
             let _ = save_json(Path::new(&sessions_path()), &reg);
         }
     }

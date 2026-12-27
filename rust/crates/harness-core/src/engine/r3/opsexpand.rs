@@ -1163,7 +1163,11 @@ pub fn save_run(p: &Value, raw_txt: &str, body: &str) {
     }
     static BAD: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"[^A-Za-z0-9_-]").unwrap());
     let name = format!("{num:06}_{}.json", BAD.replace_all(&id, "_"));
-    let _ = save_json(Path::new(&join(&[&d, &name])), &json!({"id": id, "key": payload_key(raw_txt), "output": body, "payload": raw_txt}));
+    let mut file = crate::engine::r3::ctxview::run_facts(&vtext(vget(p, "session")));
+    for (k, v) in [("id", json!(id)), ("key", json!(payload_key(raw_txt))), ("output", json!(body)), ("payload", json!(raw_txt))] {
+        file[k] = v;
+    }
+    let _ = save_json(Path::new(&join(&[&d, &name])), &file);
     // Comment (constraint): numbered runs and side runs are pruned separately; sorted together, every name that starts with a digit sorts before "side_" and a flood of side runs would delete all the numbered runs first, breaking @REDO and replay
     prune_runs(&d, "[0-9]*_*.json", false);
 }

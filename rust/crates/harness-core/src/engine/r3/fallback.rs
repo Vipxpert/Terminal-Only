@@ -20,7 +20,7 @@ const MAX_CHARS: u64 = 14000;
 const LABELS: usize = 6;
 
 /// A script's own directive lines: what stands inside a block (@NEW_FILE, @RUN_BLOCK, a hunk's text ...) is content, not a directive.
-fn own_lines(raw: &str) -> Vec<&str> {
+pub fn own_lines(raw: &str) -> Vec<&str> {
     let lines: Vec<&str> = raw.lines().map(str::trim_end).collect();
     let mut out = vec![];
     let mut i = 0;

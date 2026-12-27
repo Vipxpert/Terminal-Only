@@ -10,6 +10,8 @@ What is known to be missing, deferred, unverified or worth doing, so that nothin
 
 ## The full test run on 717d8b0d (2026-12-27)
 
+- **The page's own suite is behind the page (found 2026-12-27):** tests/web_page_test.py needs a JavaScript engine, which the sandbox lacks, so it was skipped while the page moved on. With one built there (rquickjs) and its stand-in page repaired, it runs again: the context view and the settings checks pass, five console checks look for the old console markup (now drawn by syncParts and drawCard) and the run then stops at askFirst, whose dialog the stand-in lacks. Bring those checks up to the page, and keep an engine in the sandbox so it is never skipped.
+- **Context view (2026-12-27):** seen by script only, never looked at in a browser; @SIDE and @REPEATABLE runs and refused scripts are not in it.
 - **Not run on Windows:** the 16 suites the Linux sandbox skips (install*, launcher*, menu*, cmd_front, unblock, web_page, ps_inline_program, run_cmd_python, auto_shell_launcher), and the changed auto_shell_hook.cmd, auto_shell_hook.ps1 and OpenCode's index.ts.
 
 ## The roles and refresh round (handover, 2026-12-24)

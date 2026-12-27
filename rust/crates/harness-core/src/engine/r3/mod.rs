@@ -49,6 +49,7 @@ pub mod switches;
 pub use switches::*;
 pub mod prefetch;
 pub mod fallback;
+pub mod ctxview;
 pub mod passreads;
 pub mod groups;
 pub mod loans;

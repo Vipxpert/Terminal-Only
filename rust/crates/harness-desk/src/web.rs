@@ -4431,6 +4431,32 @@ fn run_engine_command(workspace: &Path, words: &[&str]) -> Result<String, String
     Ok(text)
 }
 
+#[derive(serde::Deserialize)]
+struct ContextRequest {
+    session: String,
+    /// 1 is the newest context, 2 the one before it.
+    #[serde(default)]
+    window: usize,
+    /// One piece's id, to get its text.
+    #[serde(default)]
+    piece: String,
+}
+
+/// What a chat's context is expected to hold (the engine's --context-view), or one piece's text.
+fn chat_context(workspace: &Path, req: &ContextRequest) -> Result<serde_json::Value, String> {
+    let (session, piece) = (req.session.trim(), req.piece.trim());
+    if session.is_empty() || session.starts_with('-') || piece.starts_with('-') {
+        return Err("name a session".into());
+    }
+    let word = if piece.is_empty() { req.window.max(1).to_string() } else { piece.to_string() };
+    let text = run_engine_command(workspace, &["--context-view", session, &word, "--json"])?;
+    let v: serde_json::Value = serde_json::from_str(text.trim()).map_err(|e| format!("the context could not be read: {e}"))?;
+    match v.get("error").and_then(|e| e.as_str()) {
+        Some(e) => Err(e.to_string()),
+        None => Ok(v),
+    }
+}
+
 /// The switches the page offers: name, the engine's option, and its values.
 const ENGINE_SWITCHES: &[(&str, &str, &[&str])] = &[
     ("compact", "--compact", &["on", "off"]),
@@ -5266,6 +5292,11 @@ pub fn handle_connection_with_mode(
                 ("GET", "/api/unfinished") => {
                     let res = run_engine_command(workspace, &["--unfinished"]).map(|t| t.trim_end().into());
                     send_result(&mut stream, res);
+                }
+                ("POST", "/api/context") => {
+                    if let Some(req) = json_request::<ContextRequest>(&mut reader, content_len, &mut stream) {
+                        send_result(&mut stream, chat_context(workspace, &req));
+                    }
                 }
                 ("GET", "/api/tree-check") => send_result(&mut stream, tree_check(workspace)),
                 ("POST", "/api/kb/search") => {
