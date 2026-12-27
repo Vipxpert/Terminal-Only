@@ -8,6 +8,13 @@ What is really left, sorted 2026-12-23 (the lines below hold the details):
 
 What is known to be missing, deferred, unverified or worth doing, so that nothing lives only in a chat. The AI adds a line in the same script that leaves something undone; whoever finishes an item removes it in the commit that finishes it. The owner reorders, rewrites or deletes lines at will. Kinds: unverified (built but never proven where it matters), question (waiting on someone), gap (a known shortcoming), friction (the same manual step, workaround or reminder more than once), deferred (decided to do later), idea (speculative: no evidence yet).
 
+## The full test run on 717d8b0d (2026-12-27)
+
+- **Not run on Windows:** the 16 suites the Linux sandbox skips (install*, launcher*, menu*, cmd_front, unblock, web_page, ps_inline_program, run_cmd_python, auto_shell_launcher), and the changed auto_shell_hook.cmd, auto_shell_hook.ps1 and OpenCode's index.ts.
+- **`Release-Note:` in a commit block does not work yet:** [L1-Git Gate] tells every session but the git holder to send it, and the engine takes the line for a path and refuses the whole commit; the parser is on git-developer's unmerged branch (the commit trailers). Until it lands the holder writes these lines for 505f3be5 and 4e9d1747: the guard hooks recognise projects by the new and the old state folder name; a state folder that holds worktrees keeps its old name; a verdict on a file of an attached folder no longer counts as deleted; a first script may carry @ROLE, @SCOPE, edits and '@SCOPE_END | if ok' together; @REDO applies its corrections when header lines stand after it; the rules card names @SAID and @SESSION_NAME.
+- **A full drive breaks the sandbox:** builds went on under the LOW DISK SPACE line until E: had 9 MB left, and Docker lost its data disk (WSL and Docker had to be restarted). The harness should refuse a build in the sandbox below the threshold and name the largest build folders it could clear.
+- **Small results behind OUTPUT CUT:** a run with 186 characters of results held them back behind a long refresh footer, though RESULTS_FIRST in r1/tee.rs is meant to show them first.
+
 ## The roles and refresh round (handover, 2026-12-24)
 
 Written by the leader (session cli-redesign) from its own handover summary after a compaction, not from a fresh read of the code: check a path, a line number or a test count before relying on it. The commits, the branches they are on, and the merge with main were checked in git the same afternoon. Everything here is on the owner's main machine only, not pushed. The five workers are paused ('@BRAKE <worker> | resume').
