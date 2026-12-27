@@ -387,6 +387,32 @@ pub fn sibling_checkouts() -> Vec<(String, String)> {
     out
 }
 
+/// A chat that has no role in this folder keeps the one it has under the same session name in another checkout of this repository. -> the line that says so.
+// Comment (decision): 2026-12-28: each checkout keeps its own sessions, so one chat was told to pick a role again in the project's other folder and its push was refused; only the very same host chat counts, since a role is its session's own
+pub fn carry_role(me: &str) -> Option<String> {
+    use crate::engine::r3::duty::{duty_closed, gate_job, recorded_job};
+    let host_id = host_session_id();
+    if me.is_empty() || host_id.is_empty() || !gate_job(vget(&load_json(Path::new(&sessions_path()), json!({})), me)).is_empty() {
+        return None;
+    }
+    let (folder, theirs) = sibling_checkouts().into_iter().find_map(|(folder, state)| {
+        let r = vget(&load_json(Path::new(&join(&[&state, "sessions.json"])), json!({})), me).clone();
+        (vtext(vget(&r, "host_session_id")) == host_id && !recorded_job(&r).is_empty() && !duty_closed(&r)).then_some((folder, r))
+    })?;
+    let _lock = state_lock("carry_role").ok()?;
+    let mut own = load_json(Path::new(&sessions_path()), json!({}));
+    if !own[me].is_object() {
+        own[me] = json!({"host_session_id": host_id, "aim": vget(&theirs, "aim")});
+    }
+    for k in ["job", "job_text"] {
+        if !vget(&theirs, k).is_null() {
+            own[me][k] = vget(&theirs, k).clone();
+        }
+    }
+    save_json(Path::new(&sessions_path()), &own).ok()?;
+    Some(format!("  [ROLE] {me} keeps the role {} here, which this same chat has in {folder}", recorded_job(&theirs)))
+}
+
 /// How long another checkout's record must be quiet before a chat with a new host id counts as its continuation.
 const CONTINUED_QUIET_S: f64 = 1800.0;
 

@@ -241,6 +241,31 @@ def main():
     out = run(ws, "qa9", "@LIST_DIR /")
     check("an approved team member's first run shows its role's description, and no other's", "[TEAM APPROVED]" in approved and describes(out, "qa", qa, dev), (approved, opened, out))
 
+    # Comment (decision): 2026-12-28: the owner's chat pushed main from the project's other folder: its role there counted as none, a plain git push was refused only after their y, and two requests in one script showed one reason
+    wt = ws + "-wt"
+    git(ws, "worktree", "add", "-q", "-b", "wtb", wt)
+    for name in ("cr", "cx"):
+        run(ws, name, "@ROLE qa", env=agent(name))
+    out = run(wt, "cr", "@SCOPE cr | cr.txt", env=agent("cr"))
+    check("the same chat keeps its role in another checkout of the project", GATE not in out and "keeps the role qa here" in out and not unclaimed("cr", out), out)
+    out = run(wt, "cr", "@LIST_DIR /", env=agent("cr"))
+    check("and it is said once", "keeps the role" not in out, out)
+    out = run(wt, "cx", "@SCOPE cx | cx.txt", env=agent("someone-else"))
+    check("another chat under the same session name does not get it", GATE in out and unclaimed("cx", out), out)
+    before = queued(ws)
+    out = run(ws, "cr", "@DESK --recommend y | x", "@DESK --run git push origin wtb", env=agent("cr"))
+    check("a plain git push is refused before the user is asked, with the directive and the folder", queued(ws) == before and "were not asked" in out and "@GIT_PUSH wtb" in out and wt in out, out)
+    out = run(ws, "cr", "@DESK --recommend y | x", "@DESK", "@GIT_PUSH wtb", env=agent("cr"))
+    check("so is @GIT_PUSH of a branch this folder cannot push", queued(ws) == before and "[REFUSED]" in out and "@WORKSPACE " + wt in out, out)
+    run(ws, "cr", "@DESK --recommend y | the first why", "@DESK --run echo one", "@DESK --recommend n | the second why", "@DESK --run echo two", env=agent("cr"))
+    whys = {}
+    for f in queued(ws):
+        if f not in before:
+            with open(os.path.join(ws, ".git", "terminal-only", "desk", f), encoding="utf-8") as fh:
+                item = json.load(fh)
+            whys["one" if "echo one" in item.get("script", "") else "two"] = item.get("recommend")
+    check("two requests in one script each show their own recommendation", whys == {"one": {"key": "y", "why": "the first why"}, "two": {"key": "n", "why": "the second why"}}, str(whys))
+
     # Comment: the runner's stand-in (PM-317): it lets a suite's session through and is never written to its record
     out = run(ws, "sx", *edit("sx"), env=dict(ENV, LLM_HARNESS_ROLE="developer"))
     check("LLM_HARNESS_ROLE stands in for a role and is never recorded", GATE not in out and made(ws, "sx") and not reg(ws).get("sx", {}).get("job"), (out, who(ws, "sx")))

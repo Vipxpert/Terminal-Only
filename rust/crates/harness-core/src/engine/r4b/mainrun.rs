@@ -304,7 +304,7 @@ fn main_run() -> Result<i32, String> {
 }
 
 /// The branch HEAD names, read from the repository's HEAD file as 'git rev-parse --abbrev-ref HEAD' prints it ("HEAD" when detached); None when there is no readable HEAD file.
-fn head_file_branch(root: &Path) -> Option<String> {
+pub(crate) fn head_file_branch(root: &Path) -> Option<String> {
     let dot = root.join(".git");
     let git_dir = if dot.is_dir() {
         dot
@@ -517,6 +517,11 @@ fn script_run(mut p: Value, mut raw_txt: String, shell: String) -> Result<i32, S
         println!("  [REDO] runs the saved text of an earlier script, with its corrections");
     }
     // Comment (decision): PM-335 (rename-qa, 2026-12-24): the desk path ran before the role gate, so the owner was asked to approve the work of a session with no role; before a role is picked only the owner's answer about the role itself reaches the desk
+    if agent_mode() && !t(&p, "role") && !t(&p, "side") {
+        if let Some(line) = crate::engine::r3::messages::carry_role(&vtext(vget(&p, "session"))) {
+            println!("{line}");
+        }
+    }
     let role_hold = agent_mode() && crate::engine::r3::duty::desk_role_hold(&p);
     if role_hold {
         let (keep, drop): (Vec<String>, Vec<String>) = strs(vget(&p, "desk_cmds")).into_iter().partition(|a| a.starts_with("--session-role") || a.starts_with("--recommend"));

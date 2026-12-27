@@ -43,6 +43,12 @@ pub fn doomed_repo_op(git: &[Value], settles: bool) -> String {
     for op in git {
         let kind = op.get("kind").and_then(Value::as_str).unwrap_or("");
         let arg = op.get("arg").and_then(Value::as_str).unwrap_or("").trim();
+        if kind == "push" {
+            let why = super::repo_ops::push_target_problem(op.get("what").and_then(Value::as_str).unwrap_or(""));
+            if !why.is_empty() {
+                return why;
+            }
+        }
         if !["pull", "merge"].contains(&kind) || arg.starts_with("--") {
             continue;
         }

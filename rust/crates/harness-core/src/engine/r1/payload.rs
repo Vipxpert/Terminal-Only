@@ -546,6 +546,9 @@ pub fn parse_payload(txt: &str) -> Map<String, Value> {
             }
             "DESK" => {
                 let a = arg.trim();
+                // Comment (order): the @DESK lines as they stand, so each request finds the recommendation written for it (recommendation_for)
+                let line = if a.starts_with("--run ") { format!("--run {}", a[6..].trim()) } else { a.to_string() };
+                push(&mut p, "desk_order", json!(line));
                 if a.starts_with("--run ") && !a[6..].trim().is_empty() {
                     push(&mut p, "desk_runs", json!(a[6..].trim()));
                 } else if a.split(' ').next() == Some("--take-back") {

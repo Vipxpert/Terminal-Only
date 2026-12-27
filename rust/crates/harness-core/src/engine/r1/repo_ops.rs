@@ -284,6 +284,27 @@ pub fn is_checkpoint_base_push(what: &str) -> bool {
     !base.is_empty() && valid_branch_name(w) && w == base
 }
 
+/// Where a branch that this folder cannot push by name can be pushed from: another checkout of this repository that is on it, or whose trust checkpoint started from it (None when there is none).
+pub fn push_folder_hint(branch: &str) -> Option<String> {
+    if !valid_branch_name(branch) || branch == checkpoint_base_branch() {
+        return None;
+    }
+    let all = load_json(&trust_path(), json!({}));
+    let base = |f: &str| all.get(crate::engine::r2::deskact::norm_real_path(f).as_str()).and_then(|t| t.get("checkpoint")).and_then(|c| c.get("base_branch")).and_then(Value::as_str).unwrap_or("").to_string();
+    let on = |f: &str| crate::engine::mainrun::head_file_branch(std::path::Path::new(f)).unwrap_or_default();
+    let folder = crate::engine::r3::messages::sibling_checkouts().into_iter().map(|(f, _)| f).find(|f| on(f) == branch || base(f) == branch)?;
+    Some(format!("; '{branch}' is pushed from the folder {folder}: send '@GIT_PUSH {branch}' with '@WORKSPACE {folder}'"))
+}
+
+/// Why this `@GIT_PUSH` can only be refused, known before the user is asked ('' when it may go).
+pub fn push_target_problem(what: &str) -> String {
+    let branch = run_git(&["rev-parse", "--abbrev-ref", "HEAD"]).1;
+    match parse_push_target(what, &branch, &checkpoint_base_branch()) {
+        Err(msg) => format!("{msg}{}", push_folder_hint(what.trim()).unwrap_or_default()),
+        Ok(_) => String::new(),
+    }
+}
+
 /// Parsed target of `@GIT_PUSH [tag <name> | <branch>]`.
 #[derive(Debug, PartialEq, Eq)]
 pub enum PushTarget {
@@ -332,7 +353,7 @@ pub fn repo_op_push(op: &Value, policy: &Value) -> bool {
     let remote = if rc_up == 0 { up.split('/').next().unwrap_or("").to_string() } else if remotes.iter().any(|r| r == "origin") { "origin".to_string() } else if remotes.len() == 1 { remotes[0].clone() } else { String::new() };
     let mut why = String::new();
     if let Err(msg) = parsed {
-        why = msg;
+        why = format!("{msg}{}", push_folder_hint(&what).unwrap_or_default());
     } else if remote.is_empty() {
         why = "there is no remote to push to (git remote add origin <url>)".into();
     } else if !tag.is_empty() {

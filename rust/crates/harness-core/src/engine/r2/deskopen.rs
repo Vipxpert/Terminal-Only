@@ -324,7 +324,7 @@ pub fn desk_send(p: &mut Value, raw_txt: &str) -> bool {
         }
     };
     let mut item = item;
-    keep_recommendation(&mut item, p);
+    keep_recommendation(&mut item, p, "");
     if !opened && vget(&item, "unseen").as_bool() != Some(true) {
         item["unseen"] = json!(true);
         let _ = save_json(Path::new(&desk_item_path(&item)), &item);
