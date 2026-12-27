@@ -45,6 +45,21 @@ def state_rules(root):
     return rules
 
 
+def renamed_rules(path, keys, label):
+    """Give each project whose state folder has a rule under its old name (.git/llm_harness) the rule for its new one (.git/terminal-only) as well. -> lines to print."""
+    # Comment (decision): owner 2026-12-27: the first Antigravity chat in a project after the folder's rename was refused: the hook adds the new rule as that chat starts, which is too late for its sandbox; setup adds them all beforehand
+    try:
+        with open(path, encoding="utf-8") as f:
+            node = json.load(f)
+        for k in keys + ("allow",):
+            node = node[k]
+        old = [r for r in node if isinstance(r, str) and r.startswith("write_file(") and r.endswith("/.git/llm_harness)")]
+    except (ValueError, OSError, KeyError, TypeError):
+        return []
+    new = [r[:-len("llm_harness)")] + "terminal-only)" for r in old]
+    return [allow_in(path, keys, r, False, label) for r in new if r not in node]
+
+
 def allow_in(path, keys, rule, remove, label):
     """Add rule to the allow list under keys in the JSON file path (with remove, take it out), keeping everything else and a backup; a file that cannot be read as JSON is left untouched. -> a line to print."""
     data, existed = {}, os.path.exists(path)
@@ -132,7 +147,10 @@ def main(argv):
     cli = os.path.join(gemini, "antigravity-cli", "settings.json")
     note = cli_allow(cli, rule, uninstall) if os.path.isdir(os.path.dirname(cli)) else ""
     shared = shared_allow(os.path.join(os.path.dirname(target), "config.json"), rule, uninstall)
-    note = "\n  ".join(n for n in (note, shared) if n)
+    more = []
+    if not uninstall:
+        more = renamed_rules(cli, ("permissions",), "Antigravity CLI") + renamed_rules(os.path.join(os.path.dirname(target), "config.json"), ("userSettings", "globalPermissionGrants"), "Antigravity app")
+    note = "\n  ".join(n for n in [note, shared] + more if n)
     if uninstall:
         print("Antigravity auto-shell: hooks removed from %s." % target)
     else:

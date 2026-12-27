@@ -101,6 +101,25 @@ pub fn desk_header(session: &str, st: &Value, width: usize) -> Vec<String> {
     out
 }
 
+/// The bottom bar cut into rows between words, each row in the bar's own colour; a word wider than a row is cut as any line is.
+pub fn bar_wrap(bar: &str, width: usize) -> Vec<String> {
+    let style = ANSI_RE.find(bar).filter(|m| m.start() == 0).map_or("", |m| m.as_str());
+    let plain = ANSI_RE.replace_all(bar, "");
+    let (mut rows, mut cur): (Vec<String>, Option<String>) = (vec![], None);
+    for w in plain.split(' ') {
+        cur = Some(match cur {
+            None => w.to_string(),
+            Some(c) if c.trim().is_empty() || w.is_empty() && c.chars().count() < width || c.chars().count() + 1 + w.chars().count() <= width => format!("{c} {w}"),
+            Some(c) => {
+                rows.push(c);
+                format!(" {w}")
+            }
+        });
+    }
+    rows.extend(cur.filter(|c| rows.is_empty() || !c.trim().is_empty()));
+    rows.iter().flat_map(|r| ansi_wrap(&format!("{style}{r}\x1b[0m"), width)).collect()
+}
+
 pub type Anchor = (String, usize, usize, f64);
 pub type Rows = Vec<(String, usize, String)>;
 
@@ -130,6 +149,8 @@ pub struct DeskFrame {
     pub body: Vec<String>,
     pub header: Vec<String>,
     pub bar: String,
+    /// The rows under the body: the pinned prompt when it is out of view, then the bar.
+    pub foot: Vec<String>,
     pub ends: HashMap<String, usize>,
     pub win: HashSet<String>,
     pub target: Option<DeskEntry>,
@@ -249,7 +270,7 @@ pub fn desk_frame(st: &Value, lay: &mut Option<(u64, Rows)>, session: &str, entr
     };
     // Comment (decision): truncating the bottom bar with [0] hid keys like 'n cancels it' on narrow windows (2026-12-11); wrap it and shrink body height to keep the pinned header fixed
     let mut bar_rows = panel;
-    bar_rows.extend(ansi_wrap(&bar, width));
+    bar_rows.extend(bar_wrap(&bar, width));
     if bar_rows.len() > 1 {
         height = lines.saturating_sub(header.len() + bar_rows.len()).max(3);
         (maxtop, top) = place(height);
@@ -261,7 +282,7 @@ pub fn desk_frame(st: &Value, lay: &mut Option<(u64, Rows)>, session: &str, entr
         text.push_str(&format!("{l}\x1b[0m\x1b[K\r\n"));
     }
     text.push_str(&format!("{}\x1b[0m\x1b[K\x1b[J", bar_rows[bar_rows.len() - 1]));
-    DeskFrame { text, rows, top, height, maxtop, shown, waiting, body, header, bar, ends, win, target }
+    DeskFrame { text, rows, top, height, maxtop, shown, waiting, body, header, bar, foot: bar_rows, ends, win, target }
 }
 
 /// Plain-text (ANSI-stripped) representation of one desk entry (title, body, and full output) for one-key clipboard copy.
@@ -443,6 +464,19 @@ mod tests {
     }
 
     #[test]
+    fn the_bar_is_cut_between_words_and_keeps_every_word() {
+        let said = " the harness command --trust review waits for you: k, c, p or d answers it here, y opens the whole review | THE CHAT RECOMMENDS c | n cancels it ";
+        for width in [20, 40, 62, 63, 80, 200] {
+            let rows = bar_wrap(&paint(said, "1;7;33"), width);
+            let plain: Vec<String> = rows.iter().map(|r| ANSI_RE.replace_all(r, "").into_owned()).collect();
+            assert!(plain.iter().all(|r| r.chars().count() <= width), "{width}: {plain:?}");
+            assert_eq!(plain.join(" ").split_whitespace().collect::<Vec<_>>(), said.split_whitespace().collect::<Vec<_>>(), "no word is lost or cut at {width}");
+            assert!(rows.iter().all(|r| r.starts_with("\x1b[1;7;33m")), "each row has the bar's colour");
+        }
+        assert!(bar_wrap(&"x".repeat(50), 20).iter().all(|r| ANSI_RE.replace_all(r, "").chars().count() <= 20), "a word wider than a row is still cut");
+    }
+
+    #[test]
     fn keys_and_frames() {
         assert_eq!(desk_key_decode("\u{e0}H").as_deref(), Some("up"));
         assert_eq!(desk_key_decode("\x1b[5~").as_deref(), Some("pgup"));
@@ -459,7 +493,7 @@ mod tests {
         let st = json!({"view": "both", "outputs": true, "follow": true, "guide": false, "focus": true});
         let es = vec![entry("a", 1.0, false), entry("b", 2.0, true)];
         let rows = desk_layout(&es, true, 79);
-        let f = DeskFrame { text: String::new(), maxtop: rows.len().saturating_sub(3), top: rows.len().saturating_sub(3), height: 3, rows, shown: es.clone(), waiting: vec![es[1].clone()], body: vec![], header: vec![], bar: String::new(), ends: HashMap::new(), win: HashSet::new(), target: None };
+        let f = DeskFrame { text: String::new(), maxtop: rows.len().saturating_sub(3), top: rows.len().saturating_sub(3), height: 3, rows, shown: es.clone(), waiting: vec![es[1].clone()], body: vec![], header: vec![], bar: String::new(), foot: vec![], ends: HashMap::new(), win: HashSet::new(), target: None };
         let mut st2 = st.clone();
         desk_step(&mut st2, "g", &f);
         assert_eq!(anchor_of(&st2["anchor"]).map(|a| a.0), Some("b".to_string()));

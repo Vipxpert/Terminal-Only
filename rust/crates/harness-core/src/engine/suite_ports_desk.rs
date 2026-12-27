@@ -1226,6 +1226,7 @@ fn desk_tui_suite() {
     // Repeated arrow cap (_mul)
     let big_rows: Vec<(String, usize, String)> = (0..520).map(|i| ("e".to_string(), i, "x".to_string())).collect();
     let fr_big = DeskFrame {
+        foot: vec![],
         text: String::new(),
         rows: big_rows,
         top: 50,
@@ -1388,6 +1389,14 @@ fn desk_tui_suite() {
         let _ = desk_tui("s1", &ws_s, Some(&mut rk), Some(&mut buf));
         let txt = String::from_utf8_lossy(&buf).into_owned();
         assert!(!txt.contains("\x1b[2J") && txt.contains("\x1b[K\x1b[J"), "first frame does not clear screen and clears below last row");
+
+        let mut looks = 0;
+        let mut rk = |_t: f64| { looks += 1; (looks > 4).then(|| "q".to_string()) };
+        let mut buf: Vec<u8> = vec![];
+        let _ = desk_tui("s_idle", &ws_s, Some(&mut rk), Some(&mut buf));
+        let txt = String::from_utf8_lossy(&buf).into_owned();
+        let again: Vec<&str> = txt.split("\x1b[20;1H").skip(1).collect();
+        assert!(again.len() == 1 && again[0].contains("nothing waits for your answer"), "a new frame's bar is drawn once more, at the window's last row, and then left alone: {again:?}");
 
         {
             let _par = EnvGuard::set("LLM_HARNESS_DESK_PARENT", "1");

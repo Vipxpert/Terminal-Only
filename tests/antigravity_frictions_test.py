@@ -70,6 +70,16 @@ def main():
     a = hook("new_turn_hook.py", {"conversationId": "ag1", "lastUserInput": "hello", "cwd": proj, "workspacePaths": [proj]}, proj)
     msg = (((a.get("injectSteps") or [{}])[0] or {}).get("systemMessage") or {}).get("systemMessage", "")
     check("the turn briefing names the Errno 13 fix, output.txt, and redirects todos from update_steps to Terminal-Only", "Errno 13" in msg and "write_file(" in msg and "output.txt" in msg and "@NOTE_ADD own | Todo:" in msg and "update_steps (your checklist) is allowed" not in msg, msg[-800:] or a)
+    gproj = os.path.join(base, "gproj")
+    os.makedirs(os.path.join(gproj, MEMORY_DIR))
+    subprocess.run(["git", "init", "-q", gproj], timeout=60)
+    with open(os.path.join(gemini, "config", "config.json"), "w", encoding="utf-8") as f:
+        json.dump({"userSettings": {}}, f)
+    said = []
+    for chat in ("ag2", "ag3"):
+        a = hook("new_turn_hook.py", {"conversationId": chat, "lastUserInput": "hello", "cwd": gproj, "workspacePaths": [gproj]}, gproj, PYTHONPATH=os.path.dirname(INSTALLER), **home)  # setup puts both adapters' files in one folder
+        said.append((((a.get("injectSteps") or [{}])[0] or {}).get("systemMessage") or {}).get("systemMessage", "") or str(a))
+    check("the chat a state folder's rule is added for is told only a new chat is needed, and the next one is not", "was added just now" in said[0] and "Errno 13" in said[1] and "was added just now" not in said[1], [s[-1500:] for s in said])
     print("\n%d/%d passed" % (sum(RESULTS), len(RESULTS)))
     sys.exit(0 if all(RESULTS) else 1)
 

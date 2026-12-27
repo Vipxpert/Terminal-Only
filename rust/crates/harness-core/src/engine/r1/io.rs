@@ -30,7 +30,9 @@ pub fn load_json(path: &str, default: Value) -> Value {
 // Comment (decision): Python raises the OSError a failed write gives, which ends the run; the port panics the same way
 pub fn save_json(path: &str, obj: &Value) {
     if let Err(e) = common::save_json(Path::new(path), obj) {
-        panic!("OSError: {}", e);
+        let said = e.to_string();
+        let denied = ["(os error 5)", "(os error 13)"].iter().any(|c| said.contains(c));
+        panic!("OSError: {}{}", said, if denied { ". The harness may not write there: in an AI app's terminal sandbox (Antigravity), its folder needs an Allow rule, and a chat opened before the rule was added has to be started again" } else { "" });
     }
 }
 

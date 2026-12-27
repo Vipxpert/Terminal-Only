@@ -114,7 +114,8 @@ pub fn upstream_fresh() -> Option<Value> {
             let (rc_f, out_f, err_f) = run_git_network(&["fetch", "--quiet", &remote], 8, true);
             seen["_signin"] = json!(rc_f != 0 && SIGNIN_RE.is_match(&format!("{} {}", out_f, err_f)));
             seen[up.as_str()] = json!(now());
-            save_json(&stamp, &seen);
+            // Comment (decision): owner 2026-12-27: Antigravity's sandbox refused this file and the run ended in a panic before it could say what to allow; it is only the time of the last fetch, so a refused write is let go, and the state lock after it says which folder to allow
+            let _ = crate::engine::common::save_json(std::path::Path::new(&stamp), &seen);
         }
     }
     let reference = if cp.is_some() { up.clone() } else { "@{u}".to_string() };
@@ -178,6 +179,10 @@ mod early_tests {
         git(&a, &["remote", "set-url", "origin", root.join("gone.git").to_str().unwrap()]);
         let _ = std::fs::remove_file(root.join("shared").join("fetch.json"));
         assert_eq!(upstream_early(), None, "an unreachable remote changes nothing and says nothing");
+        let _ = std::fs::remove_file(root.join("shared").join("fetch.json"));
+        std::fs::create_dir_all(root.join("shared").join("fetch.json").join("in-the-way")).unwrap();
+        upstream_forget();
+        assert_eq!(upstream_early(), None, "a fetch time that cannot be written does not end the run");
         drop(back);
         let _ = std::fs::remove_dir_all(&root);
     }

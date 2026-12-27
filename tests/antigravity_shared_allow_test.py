@@ -52,6 +52,15 @@ check("a project on a local drive gets the one rule", agi.state_rules(proj) == [
 os.makedirs(os.path.join(proj, ".git", "llm_harness"))
 check("a state folder that still has its old name keeps a rule of its own", agi.state_rules(proj) == [agi.state_rule(proj), agi.state_rule(proj).replace("terminal-only", "llm_harness")], agi.state_rules(proj))
 os.rmdir(os.path.join(proj, ".git", "llm_harness"))
+keys = ("userSettings", "globalPermissionGrants")
+agi.shared_allow(cfg, "write_file(E:/a/.git/llm_harness)")
+agi.shared_allow(cfg, "write_file(E:/b/.git/llm_harness)")
+agi.shared_allow(cfg, "write_file(E:/b/.git/terminal-only)")
+first = agi.renamed_rules(cfg, keys, "app")
+second = agi.renamed_rules(cfg, keys, "app")
+g = json.load(open(cfg))["userSettings"]["globalPermissionGrants"]["allow"]
+check("setup gives a project whose state folder has a rule under its old name the rule for the new one, once", len(first) == 1 and second == [] and sorted(g) == sorted(["command(git)"] + ["write_file(E:/%s/.git/%s)" % (p, n) for p in "ab" for n in ("llm_harness", "terminal-only")]), (first, second, g))
+check("a missing or odd settings file gives none", agi.renamed_rules(os.path.join(tmp, "none.json"), keys, "app") == [] and agi.renamed_rules(cli, keys, "app") == [])
 if os.name != "nt":
     real, network = os.path.realpath, "/" + os.path.realpath(proj)
     os.path.realpath = lambda p: network if p == proj else real(p)
