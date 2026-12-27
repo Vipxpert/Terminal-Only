@@ -4,6 +4,8 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- `feat(context)`: see what a chat's context is expected to hold since its last compaction: code read and written, test and command output, searches and rules, each piece with its size and whether its file changed since; the Context button in a session's drawer, "What a chat remembers" in the menu, `--context-view`, and `@CONTEXT held` for the chat itself. The newest 200 runs of a project folder are kept instead of 50.
+
 - `feat(sessions)`: fallback prefetch: a session taken up with no reads prepared for it (its chat ended, another chat runs its name, a take-over) gets the reads of its open work from its own record, changed files first, and what its last runs were for; the cut-off is the last run that left nothing uncommitted and no scope held.
 
 - `feat(git)`: a `@GIT_COMMIT` block takes `Release-Note: <text>` (and `Docs-Impact:`, `Serves:`) lines beside its paths and writes them as trailers of the commit; in a project with a `CHANGELOG.md`, a `feat`, `fix` or `perf` commit by a session without the git duty is refused until it carries one, with the line to add.
