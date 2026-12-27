@@ -67,12 +67,12 @@ mod posix {
 
 static ANSI_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\x1b\[[0-9;?]*[A-Za-z]").unwrap());
 
-/// sys.stdout as a Write: every byte goes through write_out, so a capture or a swapped stdout sees it (PM-030).
+/// The terminal as a Write: a capture sees what is written (PM-030), else it goes to the screen at once.
 pub struct OutStream;
 
 impl Write for OutStream {
     fn write(&mut self, b: &[u8]) -> std::io::Result<usize> {
-        write_out(&String::from_utf8_lossy(b));
+        crate::engine::r1::tee::screen_write(&String::from_utf8_lossy(b));
         Ok(b.len())
     }
     fn flush(&mut self) -> std::io::Result<()> {
@@ -367,7 +367,7 @@ fn full_screen(session: &str, ws: &str, mut watch: Option<&mut dyn FnMut(&mut De
     let mut base_font: Option<i64> = None;
     let win_group = desk_window_group(ws);
     let (mut lay, mut last_frame, mut next_key): (Option<(u64, Rows)>, Option<String>, Option<String>) = (None, None, None);
-    let (mut rep, mut geo_at, mut restart, mut again) = (None, 0.0, false, false);
+    let (mut rep, mut geo_at, mut restart) = (None, 0.0, false);
     term.screen(out, true);
     let result = loop {
         if real && desk_code_stamp() != stamp {
@@ -425,16 +425,7 @@ fn full_screen(session: &str, ws: &str, mut watch: Option<&mut dyn FnMut(&mut De
             frame.text = format!("\x1b[H\x1b[2J{}", frame.text);
         }
         // Comment (decision): writing rows without synchronized output caused a visible flash on y confirmation in Windows Terminal (2026-12-11); DEC Mode 2026 (?2026h/?2026l) swaps the frame atomically and unchanged frames skip redraw
-        // Comment (workaround): owner 2026-12-27: a review's bar stood without its last row, the row of the frame before ("nothing waits for your answer") in its place, and stayed so, since an unchanged frame is never drawn again; what lost the row in Windows Terminal is not known, so the bar of each new frame is drawn once more at the next look, each row at its own place on the screen
-        let changed = cleared || last_frame.as_deref() != Some(frame.text.as_str());
-        if !changed && std::mem::take(&mut again) {
-            let first = frame.header.len() + frame.body.len() + 1;
-            let bar: String = frame.foot.iter().enumerate().filter(|(i, _)| first + i <= lines).map(|(i, r)| format!("\x1b[{};1H{r}\x1b[0m\x1b[K", first + i)).collect();
-            let _ = write!(out, "\x1b[?2026h{bar}\x1b[?2026l");
-            let _ = out.flush();
-        }
-        if changed {
-            again = true;
+        if cleared || last_frame.as_deref() != Some(frame.text.as_str()) {
             let _ = write!(out, "\x1b[?2026h{}\x1b[?2026l", frame.text);
             let _ = out.flush();
             last_frame = Some(frame.text.clone());

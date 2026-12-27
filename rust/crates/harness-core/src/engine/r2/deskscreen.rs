@@ -149,8 +149,6 @@ pub struct DeskFrame {
     pub body: Vec<String>,
     pub header: Vec<String>,
     pub bar: String,
-    /// The rows under the body: the pinned prompt when it is out of view, then the bar.
-    pub foot: Vec<String>,
     pub ends: HashMap<String, usize>,
     pub win: HashSet<String>,
     pub target: Option<DeskEntry>,
@@ -282,7 +280,7 @@ pub fn desk_frame(st: &Value, lay: &mut Option<(u64, Rows)>, session: &str, entr
         text.push_str(&format!("{l}\x1b[0m\x1b[K\r\n"));
     }
     text.push_str(&format!("{}\x1b[0m\x1b[K\x1b[J", bar_rows[bar_rows.len() - 1]));
-    DeskFrame { text, rows, top, height, maxtop, shown, waiting, body, header, bar, foot: bar_rows, ends, win, target }
+    DeskFrame { text, rows, top, height, maxtop, shown, waiting, body, header, bar, ends, win, target }
 }
 
 /// Plain-text (ANSI-stripped) representation of one desk entry (title, body, and full output) for one-key clipboard copy.
@@ -493,7 +491,7 @@ mod tests {
         let st = json!({"view": "both", "outputs": true, "follow": true, "guide": false, "focus": true});
         let es = vec![entry("a", 1.0, false), entry("b", 2.0, true)];
         let rows = desk_layout(&es, true, 79);
-        let f = DeskFrame { text: String::new(), maxtop: rows.len().saturating_sub(3), top: rows.len().saturating_sub(3), height: 3, rows, shown: es.clone(), waiting: vec![es[1].clone()], body: vec![], header: vec![], bar: String::new(), foot: vec![], ends: HashMap::new(), win: HashSet::new(), target: None };
+        let f = DeskFrame { text: String::new(), maxtop: rows.len().saturating_sub(3), top: rows.len().saturating_sub(3), height: 3, rows, shown: es.clone(), waiting: vec![es[1].clone()], body: vec![], header: vec![], bar: String::new(), ends: HashMap::new(), win: HashSet::new(), target: None };
         let mut st2 = st.clone();
         desk_step(&mut st2, "g", &f);
         assert_eq!(anchor_of(&st2["anchor"]).map(|a| a.0), Some("b".to_string()));

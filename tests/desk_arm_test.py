@@ -10,7 +10,7 @@ import tty_answer as T  # noqa: E402
 RESULTS = []
 # Comment (constraint): the tab ignores a key within DESK_ARM_S (1.5s) of a script showing and within DESK_BURST_S (0.8s) of another key; the test waits longer than both instead of shortening them
 ARM = 2.2
-TAB_CHECKS = ["a terminal's mode report that ends in $y, read after the arm delay, is no answer", "a y typed right after another key is no answer", "a y pressed on its own after a pause is an answer, and the record says how its key came"]
+TAB_CHECKS = ["a terminal's mode report that ends in $y, read after the arm delay, is no answer", "a y typed right after another key is no answer", "a y pressed on its own after a pause is an answer, and the record says how its key came", "a frame reaches the terminal whole, its last row too"]
 
 
 def check(name, ok, out=""):
@@ -42,6 +42,8 @@ def tab_keys():
             s.press("n")
         shown = s.wait_for("waits for you", 15)
         s.pump(ARM)
+        # Comment (constraint): each frame ends with the bar's last row and this mark, with no newline after them; a copy of the output that waits for a line to end kept both back, so the tab showed the last row of the frame before
+        check(TAB_CHECKS[3], s.since().endswith("\x1b[?2026l"), repr(s.since()[-300:]))
         s.press("\x1b[?2026;2$y")
         s.pump(ARM)
         check(TAB_CHECKS[0], shown and open(a).read() == "one\ntwo\n" and "nothing waits for your answer" not in T.plain(s.since()), T.plain(s.since())[-600:])

@@ -458,6 +458,18 @@ fn put_tee(tee: Option<Arc<OutputTee>>) -> Option<Arc<OutputTee>> {
     old
 }
 
+/// Write a full-screen view's text (the desk tab) to the terminal at once, past the tee.
+pub fn screen_write(s: &str) {
+    // Comment (constraint): at a terminal the tee keeps the text after the last newline until the line ends, to colour whole lines; a screen's last row has no newline, so the desk tab showed the last row of the frame before (seen twice on 2026-12-27: "nothing waits for your answer", then an earlier bar's end); the tee also kept every frame for as long as the tab was open
+    if crate::engine::common::write_captured(s) {
+        return;
+    }
+    if let Some(t) = current_tee() {
+        t.flush();
+    }
+    crate::engine::common::real_write(s);
+}
+
 fn current_tee() -> Option<Arc<OutputTee>> {
     STDOUT_TEE.lock().unwrap().clone()
 }
