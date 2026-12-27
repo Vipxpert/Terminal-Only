@@ -4,7 +4,7 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
-- fix(desk): the desk tab's bottom bar is cut between words, and each new frame's bar is drawn a second time at its own rows, so a row the terminal lost comes back.
+- fix(desk): the desk tab's bottom bar is cut between words, and its last row shows at once: the copy of the output held it back until the next frame.
 - fix(antigravity): setup gives every project whose state folder had an Allow rule under its old name the rule for `.git/terminal-only`; a chat the rule is added for is told that only a new chat is needed; a refused `fetch.json` no longer ends the run in a panic.
 
 - `feat(context)`: see what a chat's context is expected to hold since its last compaction: code read and written, test and command output, searches and rules, each piece with its size and whether its file changed since; the Context button in a session's drawer, "What a chat remembers" in the menu, `--context-view`, and `@CONTEXT held` for the chat itself. The newest 200 runs of a project folder are kept instead of 50.
