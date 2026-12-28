@@ -272,7 +272,7 @@ pub fn create_session(reg: &mut Value, me: &str, kind: &str, arg: &str) {
         }
     }
     let cur = CURRENT_SCRIPT.lock().unwrap().clone();
-    reg[&name] = json!({"aim": aim, "unclaimed": true, "brief": brief, "created_by": me, "last_active": now(), "last_script": cur});
+    reg[&name] = json!({"aim": aim, "unclaimed": true, "brief": brief, "created_by": me, "last_active": now(), "last_script": cur, "split_untold": cur});
     if let Some(m) = &member {
         crate::engine::r2::team::member_facts(m, &mut reg[&name]);
     }
@@ -368,6 +368,85 @@ pub fn create_session(reg: &mut Value, me: &str, kind: &str, arg: &str) {
         println!("  [BRIEF THIN] the brief names no {}; the new chat sees nothing else: send @MESSAGE {name} | Decisions: ... Left: ... | wait none", gaps.join(" and no "));
     }
     let _ = kind;
+}
+
+/// The sessions split off from `me` in an earlier script than `cur` that it was not told of yet.
+fn untold_splits(reg: &Value, me: &str, cur: &Value) -> Vec<String> {
+    let all = reg.as_object().into_iter().flatten();
+    all.filter(|(n, r)| *n != me && vtext(vget(r, "created_by")) == me && r.get("split_untold").is_some_and(|s| s != cur)).map(|(n, _)| n.clone()).collect()
+}
+
+/// The announcement of one session split off from `me`, with the notes of `me` that it can not see.
+fn split_line(me: &str, name: &str, rec: &Value, notes: &[Value]) -> String {
+    use crate::engine::r4::notes::note_for;
+    const SHOWN: usize = 12;
+    let state = if truthy(vget(rec, "unclaimed")) { "UNCLAIMED, waiting for its chat" } else { "taken by its chat" };
+    let lacks: Vec<&Value> = notes.iter().filter(|n| note_for(n, Some(me)) && !note_for(n, Some(name))).collect();
+    let mut say = format!("SPLIT OFF (told once): {name} was split from this session ({state}) | its aim: {}", vtext(vget(rec, "aim")));
+    if lacks.is_empty() {
+        say += " | it sees every note this chat sees";
+    } else {
+        let one = |n: &&Value| {
+            let text = vtext(vget(n, "text"));
+            let head: String = text.split(" || ").next().unwrap_or("").chars().take(110).collect();
+            // Comment (constraint): a pin replaces the note's whole audience, so a note others see is pinned to them and the new session; an own to-do has one holder, so it moves
+            let to = if truthy(vget(n, "own")) { name.to_string() } else { strs(vget(n, "for")).into_iter().chain([name.to_string()]).collect::<Vec<_>>().join(", ") };
+            format!("{head} -> '@NOTE_PIN {} {to}'", vtext(vget(n, "id")))
+        };
+        let mut items: Vec<String> = lacks.iter().take(SHOWN).map(one).collect();
+        if lacks.len() > SHOWN {
+            items.push(format!("and {}", lacks[SHOWN..].iter().map(|n| vtext(vget(n, "id"))).collect::<Vec<_>>().join(", ")));
+        }
+        say += &format!(" | NOTES IT DOES NOT SEE: {} | send the line of each note its work needs, without asking the user (your own to-do moves there with it)", items.join("; "));
+    }
+    say + &format!(" | then send what only this conversation holds and its work needs (the user's decisions in their words, findings, open questions) with '@MESSAGE {name} | ... | wait none', and tell the user in one line what you handed over")
+}
+
+/// The announcements of the sessions split off from `me` since its last output, each given once.
+// Comment (decision): owner 2026-12-28: "Annouce to the original session that the new session is splitted on its next output"; a chat had split off mcp-catalog-vi with a short brief, and only the user's question "Did you hand it over essential notes?" made it pin the note that held the work
+pub fn split_announce(me: &str) -> Vec<String> {
+    let path = crate::engine::r2::sessions::sessions_path();
+    let cur = CURRENT_SCRIPT.lock().map(|c| json!(*c)).unwrap_or(Value::Null);
+    if me.is_empty() || untold_splits(&load_json(Path::new(&path), json!({})), me, &cur).is_empty() {
+        return Vec::new();
+    }
+    let Ok(_lock) = crate::engine::state_lock("split_told") else { return Vec::new() };
+    let mut reg = load_json(Path::new(&path), json!({}));
+    let names = untold_splits(&reg, me, &cur);
+    let notes = crate::engine::r4::notes_store::load_workspace_notes(None).map(|n| n.0).unwrap_or_default();
+    let lines = names.iter().map(|n| split_line(me, n, &reg[n.as_str()], &notes)).collect();
+    for n in &names {
+        if let Some(r) = reg[n.as_str()].as_object_mut() {
+            r.remove("split_untold");
+        }
+    }
+    if save_json(Path::new(&path), &reg).is_err() {
+        return Vec::new();
+    }
+    lines
+}
+
+#[cfg(test)]
+mod announce_tests {
+    use super::*;
+
+    #[test]
+    fn a_split_is_announced_in_a_later_script_with_the_notes_the_new_session_lacks() {
+        let reg = json!({"lead": {}, "kid": {"created_by": "lead", "split_untold": 7, "unclaimed": true, "aim": "the catalog"}, "old": {"created_by": "lead"}, "other": {"created_by": "x", "split_untold": 7}});
+        assert!(untold_splits(&reg, "lead", &json!(7)).is_empty(), "not in the split's own output");
+        assert_eq!(untold_splits(&reg, "lead", &json!(8)), ["kid"]);
+        let notes = [
+            json!({"id": "N001", "text": "for all", "for": null, "own": false}),
+            json!({"id": "N042", "text": "Todo: the catalog || long detail", "for": ["lead"], "own": true}),
+            json!({"id": "N041", "text": "how it is built", "for": ["lead", "qa"], "own": false}),
+            json!({"id": "N050", "text": "not the lead's", "for": ["qa"], "own": true}),
+        ];
+        let say = split_line("lead", "kid", &reg["kid"], &notes);
+        assert!(say.contains("Todo: the catalog -> '@NOTE_PIN N042 kid'") && !say.contains("long detail"), "{say}");
+        assert!(say.contains("'@NOTE_PIN N041 lead, qa, kid'"), "those who saw it still do: {say}");
+        assert!(!say.contains("N001") && !say.contains("N050"), "{say}");
+        assert!(split_line("lead", "kid", &reg["kid"], &notes[..1]).contains("it sees every note this chat sees"));
+    }
 }
 
 /// What the user pastes into a new chat that takes session name: which of the two chats does what, and the first script for this shell.

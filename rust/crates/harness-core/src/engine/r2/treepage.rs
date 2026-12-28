@@ -182,6 +182,9 @@ pub fn print_sessions(current: Option<&str>, full: bool) {
         footer_rules_print(&["UNSETTLED CLASH"]);
     }
     footer_rules_print(&["INHERITED", "DELEGATED", "YOU ARE THE PROJECT'S ADVISOR", "ADVISOR", "SPLIT FROM", "CONTRACTS", "LENT", "BORROWING", "MILESTONES"]);
+    for line in current.map(crate::engine::r3::split::split_announce).unwrap_or_default() {
+        println!("=== {line} ===");
+    }
     let mine = current.map(|c| vget(&reg, c).clone()).filter(truthy).unwrap_or_else(|| json!({}));
     let older = vget(&mine, "milestones").as_array().map(|a| a.len()).unwrap_or(0) as i64 - recent_milestones(&mine).len() as i64;
     if older > 0 {
