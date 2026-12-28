@@ -11,8 +11,8 @@
 [Setup Checklist]:
 1. Once per machine: get the harness folder (clone the repository, or download and unpack it) and run `run.cmd` from it on Windows (double-click) or `sh run.sh` on Linux and macOS: it installs the harness, its launcher, the knowledge library, the playbooks and the agent hooks into `~/.llm_harness`, and sets up Git, Docker Desktop and CBM where it can.
 2. Once per chat session: initialize the project folder (menu option 1 of run.cmd or run.sh, or the command below). Git is optional: a folder without `.git` runs in no-git mode, which keeps undo but has no git directives until a script starts with `@GIT_INIT [Name <email>]`, which makes it a repository and keeps its numbering and undo history.
-   Windows: `python $HOME\.llm_harness\harness.py --workspace "D:\path\to\project"`
-   Linux: `python3 ~/.llm_harness/harness.py --workspace ~/path/to/project`
+   Windows: `& "$HOME\.llm_harness\bin\llm_harness.exe" --engine --workspace "D:\path\to\project"`
+   Linux: `~/.llm_harness/bin/llm_harness --engine --workspace ~/path/to/project`
    (Git Bash or WSL on Windows: add `--shell bash`.)
 3. First message of the chat: this file, the initialize-project output, and the task.
 4. Call-graph searches use codebase-memory-mcp, which setup installs or updates; the harness falls back to text search without it.

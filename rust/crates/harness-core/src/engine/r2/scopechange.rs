@@ -53,7 +53,7 @@ pub fn role_refusal_recovery_hint(me: &str, ws: &str, allowed: &[String], reject
     if is_agent {
         format!("  -> to change role: send '@DESK --session-role {me} {suggest}' in a script (opens in your desk tab for one y)")
     } else {
-        format!("  -> to change role: put '@ROLE {suggest}' above @SCOPE in this script (confirms [y/N] at the terminal), or run: python \"$HOME\\.llm_harness\\harness.py\" --workspace \"{ws}\" --session-role {me} {suggest}")
+        format!("  -> to change role: put '@ROLE {suggest}' above @SCOPE in this script (confirms [y/N] at the terminal), or run: {} --workspace \"{ws}\" --session-role {me} {suggest}", super::delegate::harness_runner(&super::delegate::installed_harness()))
     }
 }
 

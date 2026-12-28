@@ -347,6 +347,8 @@ for /f "skip=2 delims=" %%B in ('dir /b /ad /o-n "%TARGET_DIR%\.setup-tmp-*" 2^>
 copy /y "%SOURCE_DIR%run.cmd" "%TARGET_DIR%\run.cmd" >nul && echo Start the menu with: %TARGET_DIR%\run.cmd (its u updates the harness from %SOURCE_DIR%)
 call :sync_rust_bin
 echo [%TIME%] the programs are up to date
+:: Comment (decision): older chats still pipe into python harness.py, whose launcher runs the frozen Python when engine.txt is missing (2026-12-28); a choice the user made with --engine stays
+if not exist "%TARGET_DIR%\engine.txt" if exist "%TARGET_DIR%\bin\llm_harness_engine.exe" >"%TARGET_DIR%\engine.txt" echo rust
 :: Comment (order): the CBM check runs beside the build, and only what is left of it is waited for here (2026-12-28: an install took 418 s, a whole build 65 s)
 if defined CBM_STARTED call :waitcbm
 if not defined CBM_RUNNING rd /s /q "%TEMP_DIR%" 2>nul
