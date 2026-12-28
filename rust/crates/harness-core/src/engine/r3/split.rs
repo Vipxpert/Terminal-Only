@@ -44,6 +44,16 @@ pub fn wake_held(name: &str, what: &str, behind_ok: bool) -> Option<String> {
     crate::engine::r1::footer_git::upstream_status().map(|st| held_line(name, what, &st))
 }
 
+/// What a wake answers before it tries a start: Some(true) when the worker's run is already going, Some(false) when it is not running at all, None when a start is needed.
+// Comment (decision): leader PM-482: a message woke an ended worker, then the same run's swarm_resume_due woke it again, found the new run alive and got false, so the leader read 'could not be resumed' about a worker that had started; a run already going is a wake done
+pub fn wake_before(state: &str, alive: bool) -> Option<bool> {
+    match (state, alive) {
+        ("running", true) => Some(true),
+        ("running", false) => None,
+        _ => Some(false),
+    }
+}
+
 /// After the leader messages a worker, or resumes a paused one (with its own prompt): a worker whose run has ended is resumed on its own host session. -> True when a run was started. `behind_ok` skips the hold on a folder that lacks upstream commits (callers that checked it themselves pass true).
 pub fn swarm_wake(me: &str, name: &str, prompt: Option<&str>, behind_ok: bool) -> bool {
     // Comment (decision): a headless run answers one prompt and exits (docs/plan.md open question, settled here), so the leader's message would wait unread until the worker ran again; the harness resumes the worker's own host session instead of keeping a process alive
@@ -53,8 +63,8 @@ pub fn swarm_wake(me: &str, name: &str, prompt: Option<&str>, behind_ok: bool) -
         println!("  [WORKER PAUSED] {name} reads this once you resume it with @BRAKE {name} | resume");
         return false;
     }
-    if w["state"] != "running" || pid_alive(py_int(vget(&w, "pid"))) {
-        return false;
+    if let Some(done) = wake_before(w["state"].as_str().unwrap_or(""), pid_alive(py_int(vget(&w, "pid")))) {
+        return done;
     }
     if let Some(l) = wake_held(name, "the message is stored, but its ended run is not resumed", behind_ok) {
         println!("{l}");
@@ -505,6 +515,14 @@ mod held_tests {
         let mut p = v("w1 | we are behind ok then");
         assert!(!take_behind_ok(&mut p));
         assert_eq!(p, v("w1 | we are behind ok then"));
+    }
+
+    #[test]
+    fn a_worker_whose_run_is_already_going_counts_as_woken() {
+        assert_eq!(wake_before("running", true), Some(true), "a second wake in one run finds the first one's process: no 'could not be resumed'");
+        assert_eq!(wake_before("running", false), None, "an ended run is started");
+        assert_eq!(wake_before("closed", true), Some(false));
+        assert_eq!(wake_before("paused", false), Some(false));
     }
 
     #[test]

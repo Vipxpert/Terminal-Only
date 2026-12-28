@@ -373,6 +373,13 @@ pub fn send_messages(p: &mut Value) -> Result<(), String> {
                 text = parts[1..parts.len() - 1].join(" | ").trim().to_string();
             }
         }
+        // Comment (decision): leader PM-431: a message's text arrives as written, bars and lines kept; the split above stays for the other directives, whose bars are fields
+        let (raw_to, mut text, behind_ok, wait_rule) = if kind == "message" {
+            let m = super::msgtext::message_parts(&arg);
+            (m.to, m.text, m.behind_ok, m.wait)
+        } else {
+            (raw_to, text, behind_ok, wait_rule)
+        };
         let wr = wait_rule.as_ref().map(|(r, s)| (r.as_str(), s.as_deref()));
         let mut to_clean = clean(&raw_to);
         // Comment (decision): a renamed session keeps its old name as an alias (docs/specs/team-and-roles.md 1c), so a message to the old name goes to the session that holds it

@@ -151,7 +151,12 @@ pub fn wait_inbox(me: &str, secs: f64) {
                             // Comment (decision): owner 2026-12-16: a clean k/c/p keep in --trust review needs no LLM reaction; waking an idle chat just to say "merged" burns a full context turn
                             let is_clean_keep = out_lines.iter().any(|l| l.starts_with("KEPT:")) && !out_lines.iter().any(|l| l.contains("[FAILED]"));
                             if !is_clean_keep {
-                                ran.push(f[pre.len()..f.len() - ".done.json".len()].to_string());
+                                // Comment (decision): leader PM-482: the chat woken by a desk run (an install) is told how it ended and its last lines, so it need not spend a script to learn whether it installed
+                                let exit = vget(&d, "exit").as_i64().unwrap_or(0);
+                                let tail: Vec<&str> = out_lines.iter().map(|l| l.trim()).filter(|l| !l.is_empty()).collect();
+                                let tail = tail[tail.len().saturating_sub(3)..].join(" / ");
+                                let how = if exit == 0 { "exit 0".to_string() } else { format!("FAILED, exit {exit}") };
+                                ran.push(format!("{} ({how}{})", &f[pre.len()..f.len() - ".done.json".len()], if tail.is_empty() { String::new() } else { format!("; last lines: {}", cprefix(&tail, 300)) }));
                             }
                         }
                     }

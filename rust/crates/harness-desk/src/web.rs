@@ -650,7 +650,8 @@ fn load_desk_done(workspace: &Path) -> Vec<UiDeskDone> {
             let id = req_val
                 .as_ref()
                 .and_then(|r| r.get("id").and_then(|x| x.as_str()))
-                .unwrap_or(stem)
+                // Comment (invariant): a done file is named <session>.<id>, so with no request file its id is the part after the first dot, the id desk_done.jsonl keeps for the same run
+                .unwrap_or_else(|| stem.split_once('.').map_or(stem, |(_, i)| i))
                 .to_string();
             if !seen_ids.insert(id.clone()) {
                 continue;
@@ -4717,6 +4718,11 @@ fn approve_desk_item(
         };
 
         let _ = fs::remove_file(&p);
+        // Comment (decision): leader PM-482: an install approved from the page's queue ran and was logged, but left no <session>.<id>.done.json, the one desk event a chat's '@WAIT_MSG inbox' watches, so the waiting chat never woke; the result goes there too, with its last lines
+        let lines: Vec<&str> = output.lines().collect();
+        let at = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs_f64()).unwrap_or(0.0);
+        let done = shared_state_dir(workspace).join("desk").join(format!("{}.{}.done.json", harness_core::engine::r2::desk::desk_name(&item.session), item.id));
+        let _ = write_atomic(&done, serde_json::json!({"state": "ran", "exit": code, "at": at, "output": lines[lines.len().saturating_sub(40)..]}).to_string().as_bytes());
         let _ = append_desk_done(workspace, Some(&item.session), &item.id, &item.command, true, code);
         return Ok((code, output));
     }
@@ -5889,6 +5895,18 @@ mod tests {
     }
 
     #[test]
+    fn a_message_of_several_lines_shows_its_lines_as_text_and_says_what_is_folded() {
+        let f = include_str!("ui.html");
+        for rule in [".m-txt{font:500 11.1px/1.36 var(--font-sans);color:var(--ink-body);white-space:pre-wrap;", ".msg-body{font-size:12.2px;color:var(--ink-body);line-height:1.42;white-space:pre-wrap;"] {
+            assert!(f.contains(rule), "indentation and empty lines stay: {rule}");
+        }
+        assert!(f.contains("<div class=\"m-txt\">'+esc(m.body)+'</div>'+foldNote(m.body,2,") && f.contains("<div class=\"msg-body\">'+esc(m.body)+'</div>'+foldNote(m.body,3,"), "the text goes through esc, and a fold says so");
+        assert!(f.contains("function foldNote(body,shown,how){var k=String(body||'').split('\\n').length-shown;"), "the note counts the hidden lines");
+        // Comment: '+m.body+' alone also appears in the bubble's cache key (rk), which is no markup; these are the forms that would put the text into the page as HTML
+        assert!(!f.contains(">'+m.body+'") && !f.contains("'+m.body+'<") && !f.contains("innerHTML=m.body"), "a message's text is never markup");
+    }
+
+    #[test]
     fn a_card_reads_a_rename_request_and_answers_it_only_yes_or_no_through_the_engine() {
         let nanos = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
         let dir = std::env::temp_dir().join(format!("harness-card-rename-{nanos}"));
@@ -6488,6 +6506,22 @@ mod tests {
         assert!(!st.sessions.iter().any(|s| s.name == "w1"), "no session takes the worker's name");
         assert!(st.messages.iter().any(|m| m.to == "lead" && m.body.contains("@TEAM show t")));
         let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn an_approved_desk_run_leaves_the_result_the_waiting_chat_wakes_on_and_shows_once() {
+        let nanos = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
+        let dir = std::env::temp_dir().join(format!("harness-web-run-done-{nanos}"));
+        fs::create_dir_all(&dir).unwrap();
+        let item = enqueue_item(&dir, "s1", "--run echo installed", false).unwrap();
+        let (code, _) = approve_desk_item(&dir, &item.id, None, None).unwrap();
+        assert_eq!(code, 0);
+        let done = shared_state_dir(&dir).join("desk").join(format!("s1.{}.done.json", item.id));
+        let d: serde_json::Value = serde_json::from_str(&fs::read_to_string(&done).expect("the done file the inbox wait watches")).unwrap();
+        assert_eq!((d["state"].as_str(), d["exit"].as_i64()), (Some("ran"), Some(0)), "{d}");
+        assert!(d["at"].as_f64().unwrap_or(0.0) > 0.0 && d["output"].to_string().contains("installed"), "{d}");
+        assert_eq!(load_desk_done(&dir).iter().filter(|x| x.id == item.id).count(), 1, "the page lists the run once");
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]

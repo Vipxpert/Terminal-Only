@@ -246,6 +246,13 @@ pub fn desk_preview(script: &str, ws: &str) -> Vec<String> {
             out.extend(sl(i, j + 1).iter().map(|l| paint(&format!("  {l}"), "1;35")));
             i = j + 1;
             continue;
+        } else if let Some(j) = (word == "@MESSAGE" && crate::engine::r3::msgtext::block_opener(rest).is_some()).then(|| crate::engine::r3::msgtext::block_end(&lines, i)).flatten() {
+            // Comment (decision): leader PM-463: a message block's lines are its text, so an @RUN or @GIT_PUSH quoted in it shows as text, never as something that runs
+            out.push(paint(&format!("{ln}   <- a message of {} line(s), shown as written; nothing in it runs", j - i - 1), "36"));
+            out.extend(sl(i + 1, j).iter().map(|l| format!("    {l}")));
+            out.extend(sl(j, j + 1).iter().map(|l| paint(l, "36")));
+            i = j + 1;
+            continue;
         } else if word.starts_with("@GIT_") {
             let push = word == "@GIT_PUSH";
             out.push(paint(&format!("{}{}", ln, if push { "   <- publishes to the remote" } else { "" }), if push { "1;31" } else { "1;34" }));

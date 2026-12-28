@@ -103,6 +103,24 @@ pub fn swarm_pace_line(w: &Value, now_t: Option<f64>) -> String {
     format!("{}; {} script(s) finished, about {}s each including its thinking, the last {}s ago: before calling it stuck, wait at least {}s with no new script", status, marks.len(), each as i64, (t - last) as i64, f64::max(120.0, 3.0 * each) as i64)
 }
 
+/// When a worker last finished a script, and that script's id: the newest run record in its own worktree, where its runs are kept (the same records @PING reads).
+// Comment (decision): leader PM-467: a leader's OTHER SESSIONS said 'last S-8560, 3h ago' for a worker that @PING showed active seconds ago, since a worker records its runs in its own worktree and the leader's registry only knows when it last reported
+pub fn worker_last_run(w: &Value) -> Option<(f64, String)> {
+    let rd = join(&[&or_empty(vget(w, "git_dir")), "llm_harness", "runs"]);
+    if !isdir(&rd) {
+        return None;
+    }
+    listdir_sorted(&rd)
+        .into_iter()
+        .filter(|f| f.ends_with(".json") && !f.starts_with("side_"))
+        // Comment (invariant): a run record is named <script number, six digits>_<key>.json (opsexpand find_run); its letters are not in the name, so the id is S-<number>, as '@MORE runs' names it
+        .map(|f| (mtime(&join(&[&rd, &f])), f.split('_').next().and_then(|n| n.parse::<i64>().ok()).map_or(String::new(), |n| format!("S-{n}"))))
+        .fold(None, |best: Option<(f64, String)>, cur| match best {
+            Some(b) if b.0 >= cur.0 => Some(b),
+            _ => Some(cur),
+        })
+}
+
 /// The combined watcher window, opened once two or more workers are open; one per project, reused while it runs.
 pub fn swarm_watch_all_open(roster: &Value) -> Option<Launch> {
     // Comment (decision): the owner asked for one window that combines every worker's watch once there are two or more (2026-12-09)
