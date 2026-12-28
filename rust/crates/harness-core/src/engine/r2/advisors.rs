@@ -218,7 +218,7 @@ pub fn wait_inbox_for(me: &str, secs: f64, desk: bool) {
             for m in vget(&um, &trust_key()).as_array().cloned().unwrap_or_default() {
                 let seen: Vec<String> = vget(&m, "seen").as_array().map(|a| a.iter().map(vstr).collect()).unwrap_or_default();
                 if m.is_object() && vget(&m, "session").as_str() == Some(me) && py_float(vget(&m, "at")) > started && (host.is_empty() || !seen.contains(&host)) {
-                    user_said.push(cprefix(&vtext(vget(&m, "text")), 80).to_string());
+                    user_said.push(cprefix(&vtext(vget(&m, "text")).split_whitespace().collect::<Vec<_>>().join(" "), 80).to_string());
                 }
             }
         }

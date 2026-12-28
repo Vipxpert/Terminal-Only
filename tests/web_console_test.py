@@ -122,6 +122,44 @@ def main():
         check("a line for the chat is kept for its next run", code == 200 and "--look at b.txt first" in told, (out, told))
         code, out = api("/api/desk/tell", {"session": "chat", "text": "  "})
         check("an empty line is refused", code == 400, out)
+
+        def chat(*lines):
+            text = "\n".join(["@SESSION kid | kid work", "@WORKSPACE " + tree] + list(lines)) + "\n"
+            r = subprocess.run([program, "--engine"], input=text, env=dict(env, LLM_HARNESS_AGENT="claude-code", LLM_HARNESS_HOST_SESSION="host-kid"), cwd=tree, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=60)
+            return r.stdout
+
+        def messages():
+            req = urllib.request.Request("http://127.0.0.1:%s/api/state" % got["port"], headers={"X-Harness-Token": got["token"], "X-Harness-Workspace": ws})
+            with urllib.request.urlopen(req, timeout=60) as r:
+                s = json.loads(r.read())
+            return [m for m in s.get("messages", s.get("result", {}).get("messages", [])) if "line one" in m["body"]]
+
+        chat("@LIST_DIR /")
+        words = "line one\nline two\n\nline four"
+        code, out = api("/api/messages/send", {"from": "you", "to": "kid", "body": words})
+        shown_now = messages()
+        check("the main folder's page shows a message to a worktree's session once, with its lines", code == 200 and [m["body"] for m in shown_now] == [words] and shown_now[0]["stage"] == "sent", (out, shown_now))
+        said = chat("@FIND nothing_here")
+        check("and that session gets it at its next run, with its lines, once, as the user's words", "THE USER SAYS" in said and said.count(words) == 1 and "THE USER WROTE THIS" in said and "not from the user" not in said, said)
+        again = chat("@FIND nothing_there")
+        check("later runs still name it as the user's until it is acknowledged", "THE USER WROTE THIS" in again and "THE USER SAYS" not in again and "not from the user" not in again, again)
+        store = os.path.join(ws, ".git", "worktrees", "tree", "terminal-only", "messages.json")
+        with open(store) as f:
+            doc = json.load(f)
+        doc["msgs"].append(dict(doc["msgs"][-1], id="M-900", text="words the user never wrote", receipts={"kid": {"state": "queued"}}))
+        with open(store, "w") as f:
+            json.dump(doc, f)
+        fake = chat("@MSG_ACK M-001", "@FIND nothing_else")
+        check("a chat that calls itself 'you' is not taken for the user", "not from the user" in fake and "THE USER WROTE THIS" not in fake and "words the user never wrote" in fake, fake)
+        after = messages()
+        check("then the page says it was acknowledged", len(after) == 1 and after[0]["stage"] == "acked" and after[0]["acked"], after)
+        code, out = api("/api/messages/send", {"from": "you", "to": "kid", "body": "line one again"})
+        chat("@FIND nothing_more")
+        after = [m for m in messages() if m["body"] == "line one again"]
+        check("a second one shows as delivered once read", len(after) == 1 and after[0]["stage"] == "delivered", after)
+        code, out = api("/api/messages/ack", {"id": after[0]["id"] if after else "none"})
+        after = [m for m in messages() if m["body"] == "line one again"]
+        check("the main folder's page can mark it handled", code == 200 and after and after[0]["acked"], (out, after))
     finally:
         srv.terminate()
         srv.wait(10)

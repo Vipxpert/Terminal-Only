@@ -246,7 +246,7 @@ pub fn desk_act(item: &Value, key: &str, stdout_piped: bool, choice: Option<&str
 static ANSI_STRIP: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\x1b\[[0-9;?]*[A-Za-z]").unwrap());
 
 /// os.path.normcase(os.path.realpath(p)).
-pub(crate) fn norm_real_path(p: &str) -> String {
+pub fn norm_real_path(p: &str) -> String {
     let r = std::fs::canonicalize(p).map(|x| x.to_string_lossy().into_owned()).unwrap_or_else(|_| abspath(p));
     let r = r.strip_prefix(r"\\?\").map(String::from).unwrap_or(r);
     if cfg!(windows) { r.to_lowercase().replace('/', "\\") } else { r }

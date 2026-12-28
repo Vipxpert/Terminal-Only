@@ -842,20 +842,55 @@ fn load_merged_contracts(workspace: &Path) -> Vec<UiContract> {
     by_id.into_values().collect()
 }
 
+/// What a message id gets on a page of another checkout that has a message by the same id; the folder's name in the letters valid_id allows.
+fn checkout_mark(folder: &Path) -> String {
+    let name = folder.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    format!("_in_{}", name.chars().map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' { c } else { '-' }).collect::<String>())
+}
+
+/// This checkout's messages, with what the user and the sessions of the repository's other checkouts wrote each other.
 fn load_merged_messages(workspace: &Path) -> Vec<UiMessage> {
+    let mut out = checkout_messages(workspace);
+    for (folder, _) in sibling_checkouts(workspace) {
+        for mut m in checkout_messages(&folder) {
+            if (m.from != "you" && m.to != "you") || m.id.starts_with("PM-") {
+                continue;
+            }
+            // Comment (constraint): each checkout numbers its messages itself, so two can share an id
+            if out.iter().any(|x| x.id == m.id) {
+                m.id += &checkout_mark(&folder);
+            }
+            out.push(m);
+        }
+    }
+    out
+}
+
+/// The same words, however their lines are broken.
+fn same_words(a: &str, b: &str) -> bool {
+    a.split_whitespace().eq(b.split_whitespace())
+}
+
+fn checkout_messages(workspace: &Path) -> Vec<UiMessage> {
     let mut out: Vec<UiMessage> = Vec::new();
     let mut seen: BTreeSet<String> = BTreeSet::new();
 
+    // Comment (constraint): the reading chat marks only the engine's copy (messages.json), so how far a message sent here got is read there; the page's own copy said "sent" for ever
+    let engine: serde_json::Value = fs::read_to_string(own_state_dir(workspace).join("messages.json")).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default();
+    let engine_copy = |id: &str| engine["msgs"].as_array().into_iter().flatten().find(|m| m["id"] == id);
     let rs_q = MessageQueue::load(&messages_store_path(workspace));
     for m in rs_q.messages {
         seen.insert(m.id.clone());
+        let copy = engine_copy(&m.id);
+        let acked = m.acked || copy.is_some_and(py_msg_is_acked);
+        let stage = msg_stage(acked, copy.and_then(|c| c["receipts"].as_object()).into_iter().flat_map(|rc| rc.values()));
         out.push(UiMessage {
             id: m.id,
             from: m.from,
             to: m.to,
             body: m.body,
-            acked: m.acked,
-            stage: msg_stage(m.acked, []),
+            acked,
+            stage,
         });
     }
 
@@ -1028,7 +1063,7 @@ fn load_merged_messages(workspace: &Path) -> Vec<UiMessage> {
                                 if to.is_empty() || body.is_empty() {
                                     continue;
                                 }
-                                if out.iter().any(|m| m.from == "you" && m.to == to && m.body == body) {
+                                if out.iter().any(|m| m.from == "you" && m.to == to && same_words(&m.body, &body)) {
                                     continue;
                                 }
                                 let at_ms = (item.get("at").and_then(|x| x.as_f64()).unwrap_or(0.0) * 1000.0) as u64;
@@ -3414,7 +3449,8 @@ fn sync_user_terminal_message(workspace: &Path, to: &str, body: &str) {
         .ok()
         .and_then(|s| serde_json::from_str(&s).ok())
         .unwrap_or_default();
-    let key = norm_ws_key(workspace);
+    // Comment (constraint): the chat looks under the engine's own key for its folder; any other spelling of the folder is never read
+    let key = harness_core::engine::r2::deskact::norm_real_path(&workspace.to_string_lossy());
     let mut arr: Vec<serde_json::Value> = doc
         .remove(&key)
         .and_then(|v| v.as_array().cloned())
@@ -3427,7 +3463,7 @@ fn sync_user_terminal_message(workspace: &Path, to: &str, body: &str) {
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_secs_f64())
         .unwrap_or(0.0);
-    let clipped: String = body.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(2000).collect();
+    let clipped: String = body.trim().replace("\r\n", "\n").chars().take(2000).collect();
     arr.push(serde_json::json!({
         "at": now,
         "session": to,
@@ -3440,7 +3476,26 @@ fn sync_user_terminal_message(workspace: &Path, to: &str, body: &str) {
     }
 }
 
-pub fn send_merged_message(
+/// Send a message from any page of the repository: it is stored in the checkout each reader works in.
+// Comment (decision): owner 2026-12-28: "That message send doesn't work?"; the page was open on the main folder and kept the message there, while the session it showed works in a worktree and reads only its own folder
+pub fn send_merged_message(workspace: &Path, from: &str, to: &str, msg_body: &str) -> Result<harness_git::messages::Message, String> {
+    let mut homes: Vec<(PathBuf, Vec<&str>)> = Vec::new();
+    for t in to.split(',').map(str::trim).filter(|t| !t.is_empty()) {
+        let home = if t == "*" { workspace.to_path_buf() } else { session_home(workspace, t) };
+        match homes.iter_mut().find(|(h, _)| *h == home) {
+            Some((_, names)) => names.push(t),
+            None => homes.push((home, vec![t])),
+        }
+    }
+    let mut first = None;
+    for (home, names) in &homes {
+        let sent = send_in_checkout(home, from, &names.join(", "), msg_body)?;
+        first.get_or_insert(sent);
+    }
+    first.ok_or_else(|| "no reader is named".to_string())
+}
+
+fn send_in_checkout(
     workspace: &Path,
     from: &str,
     to: &str,
@@ -3544,7 +3599,23 @@ pub fn delete_merged_message(workspace: &Path, id: &str) -> Result<(), String> {
     ack_or_delete_message(workspace, id, true).map_err(|(_, e)| e.to_string())
 }
 
-fn ack_or_delete_message(
+fn ack_or_delete_message(workspace: &Path, id: &str, delete: bool) -> Result<(), (&'static str, &'static str)> {
+    let id = id.trim();
+    let others = sibling_checkouts(workspace);
+    if let Some((folder, plain)) = others.iter().find_map(|(f, _)| Some((f, id.strip_suffix(checkout_mark(f).as_str())?))) {
+        return ack_or_delete_in(folder, plain, delete);
+    }
+    let here = ack_or_delete_in(workspace, id, delete);
+    if !matches!(here, Err(("404 Not Found", _))) {
+        return here;
+    }
+    match others.iter().find(|(f, _)| checkout_messages(f).iter().any(|m| m.id.eq_ignore_ascii_case(id))) {
+        Some((folder, _)) => ack_or_delete_in(folder, id, delete),
+        None => here,
+    }
+}
+
+fn ack_or_delete_in(
     workspace: &Path,
     id: &str,
     delete: bool,

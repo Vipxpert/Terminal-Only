@@ -199,6 +199,9 @@ pub fn print_footer_body(state: Option<&Value>) {
         footer_rules_print(&["CAMPAIGN"]);
         footer_rules_print(&["LINK"]);
     }
+    // Comment (invariant): what the user said or ran is shown before the rules are read, since a missing rules file ends this function
+    // Comment (constraint): a background inbox wait prints where its chat cannot read, so what the user ran or said stays unshown there and comes with the chat's next run (2026-12-28: an install's whole output was lost this way)
+    user_runs_line(!crate::engine::r2::advisors::INBOX_WAITED.load(std::sync::atomic::Ordering::SeqCst));
     let rules_text = match std::fs::read_to_string(&*RULES_PATH) {
         Ok(t) => t.replace("\r\n", "\n").replace('\r', "\n"),
         Err(_) => {
@@ -259,8 +262,6 @@ pub fn print_footer_body(state: Option<&Value>) {
     }
     footer_rules_print(&["NO GIT HERE", "GIT POLICY"]);
     if !rules.is_empty() {
-        // Comment (constraint): a background inbox wait prints where its chat cannot read, so what the user ran or said stays unshown there and comes with the chat's next run (2026-12-28: an install's whole output was lost this way)
-    user_runs_line(!crate::engine::r2::advisors::INBOX_WAITED.load(std::sync::atomic::Ordering::SeqCst));
         footer_rules_print(&["UPSTREAM", "PARKED", "SHARED PROJECT?", "WORK MODE NOT SET"]);
         let mut trust = vec!["INSTALL STALE"];
         trust.extend(TRUST_FOOTER.iter().copied());
