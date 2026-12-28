@@ -1,5 +1,6 @@
 # /llm_harness/tests/inbox_wake_filter_test.py
 """@WAIT_MSG inbox wake filtering: ignore other sessions' terminal scripts and clean k/c/p --trust review keeps; still wake on --trust <me>, messages, and discard/rollback; LISTEN only fires for active sibling sessions or open waits. The first part runs the given harness (a host chat's background wait, the user's runs and --trust at the same time); the made-up run records and the stale sibling are checked in Rust (engine::suite_ports_left::inbox_wake_filter)."""
+import json
 import os
 import subprocess
 import sys
@@ -31,10 +32,10 @@ def program():
     def run(s, line, env):
         return subprocess.run([sys.executable, HARNESS], input=text(s, line), stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=env, cwd=ws, timeout=120).stdout.decode("utf-8", "replace")
 
-    def waiting(secs, during):
+    def waiting(secs, during, extra=""):
         """worker-a's background inbox wait, as its host runs it, while during() happens; the wait's output."""
         p = subprocess.Popen([sys.executable, HARNESS], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=chat("worker-a"), cwd=ws)
-        p.stdin.write(text("worker-a", "@WAIT_MSG inbox | %d" % secs))
+        p.stdin.write(text("worker-a", "@WAIT_MSG inbox %s| %d" % (extra, secs)))
         p.stdin.close()
         time.sleep(1.5)
         during()
@@ -48,6 +49,30 @@ def program():
     t0 = time.time()
     out = waiting(20, lambda: subprocess.run([sys.executable, HARNESS, "--workspace", ws, "--trust", "worker-a"], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=base, timeout=120))
     check("--trust worker-a, typed by the user, wakes the wait at once", time.time() - t0 < 15 and "--trust worker-a" in out and "no message for" not in out, out[-900:])
+    # Comment (constraint): the keep is a made-up record in the user's run list, since a real review needs their key at a terminal
+    where = [os.path.join(d, "user_runs.json") for d, _, names in os.walk(base["LLM_HARNESS_HOME"]) if "user_runs.json" in names]
+    check("the user's run list is on disk", len(where) == 1, where)
+
+    def keep():
+        with open(where[0], encoding="utf-8") as f:
+            data = json.load(f)
+        data.setdefault(os.path.realpath(ws), []).append({"at": time.time(), "what": "the chat's script 1-ab (--trust review), answered with c in its desk tab", "lines": ["KEPT: merged"], "seen": [], "session": "worker-a"})
+        with open(where[0], "w", encoding="utf-8") as f:
+            json.dump(data, f)
+
+    out = waiting(5, keep)
+    check("a clean keep does not wake a chat that did not ask for the key", "no message for worker-a within" in out, out[-900:])
+    run("worker-a", "@LIST_DIR /", chat("worker-a"))
+    t0 = time.time()
+    out = waiting(20, keep, "| desk ")
+    check("with desk, a clean keep wakes the chat that asked for it", time.time() - t0 < 15 and "answered with c" in out and "no message for" not in out, out[-900:])
+    run("worker-a", "@LIST_DIR /", chat("worker-a"))
+    out = waiting(4, lambda: None, "| desk ")
+    check("an answer the chat was already shown does not wake it again", "no message for worker-a within" in out, out[-900:])
+    keep()
+    t0 = time.time()
+    out = waiting(20, lambda: None, "| desk ")
+    check("a key pressed just before the listener began still wakes the chat", time.time() - t0 < 15 and "answered with c" in out, out[-900:])
     # Comment: worker-a has just waited on its inbox and counts as listening, so LISTEN is read from a chat that never waited, beside active siblings
     run("active-peer", "@LIST_DIR /", chat("active-peer"))
     out = run("worker-b", "@LIST_DIR /", chat("worker-b"))

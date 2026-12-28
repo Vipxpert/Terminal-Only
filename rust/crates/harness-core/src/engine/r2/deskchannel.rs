@@ -191,7 +191,9 @@ pub fn desk_state_line(session: &str, ws: &str) -> Option<String> {
             None => format!("WAITS FOR THE USER {what}, for {}", age(now() - vget(&o.item, "at").as_f64().unwrap_or_else(now))),
         }
     }).collect();
-    Some(format!("DESK TAB NOW (ask the user for a key only for WAITS FOR THE USER; REVIEW READY is non-blocking so keep going; what is not named here is not in the tab): {}", bits.join(" | ")))
+    // Comment (decision): owner 2026-12-28: a chat asked for a key, ended its turn, and nothing would have woken it on that key; the line that names the request says so until a listener runs
+    let deaf = if super::advisors::inbox_wakes_on_desk(session) { "" } else { "; NO LISTENER: no key pressed here wakes you, so before your turn ends start '@WAIT_MSG inbox | desk' alone as a background command" };
+    Some(format!("DESK TAB NOW (ask the user for a key only for WAITS FOR THE USER; REVIEW READY is non-blocking so keep going; what is not named here is not in the tab{deaf}): {}", bits.join(" | ")))
 }
 
 /// A review the chat's own uncommitted edits hold back, in words.

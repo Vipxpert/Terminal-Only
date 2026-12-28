@@ -97,6 +97,8 @@ def main():
     shutil.rmtree(OUT, ignore_errors=True)
     os.makedirs(OUT)
     t = time.time()
+    # Comment (constraint): one Rust test at a time, since some of them change the process's folder and environment and break each other side by side (2026-12-28); the whole run goes beside the suites, which are other processes
+    cargo = subprocess.Popen(["cargo", "test", "--workspace", "--no-fail-fast", "--", "--test-threads=1"], cwd=COPY + "/rust", env=env, stdout=open(OUT + "/rust.log", "wb"), stderr=subprocess.STDOUT) if rust else None
     with cf.ThreadPoolExecutor(min(12, os.cpu_count() or 4)) as ex:
         got = list(ex.map(suite, names or every))
     count = {}
@@ -108,12 +110,11 @@ def main():
         print("## " + line)
         print("\n".join(l[:300] for l in "\n".join(re.findall(r"(?m)^ +FAIL .*(?:\n(?! +(?:PASS|FAIL) ).*){0,6}|^.*(?:Error|timed out).*$", text)).split("\n")[:16]))
     if rust:
-        t = time.time()
-        # Comment (constraint): one at a time, since some of these tests change the process's folder and environment and break each other side by side (2026-12-28)
-        r = subprocess.run(["cargo", "test", "--workspace", "--", "--test-threads=1"], cwd=COPY + "/rust", env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
-        text = r.stdout.decode("utf-8", "replace")
+        cargo.wait()
+        with open(OUT + "/rust.log", encoding="utf-8", errors="replace") as f:
+            text = f.read()
         print("rust: %d passed, %d failed, %.0f s" % (sum(map(int, re.findall(r"(\d+) passed", text))), sum(map(int, re.findall(r"(\d+) failed", text))), time.time() - t))
-        if r.returncode:
+        if cargo.returncode:
             print("\n".join(re.findall(r"(?m)^test .* FAILED$|^thread .*panicked.*(?:\n.+){0,3}|^error.*$", text)[:12]))
             bad.append("rust")
     return 1 if bad else 0

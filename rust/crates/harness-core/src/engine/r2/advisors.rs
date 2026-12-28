@@ -75,8 +75,23 @@ fn beat(beat_path: &str) {
     let _ = save_json(Path::new(beat_path), &json!({"at": now(), "pid": std::process::id()}));
 }
 
-/// @WAIT_MSG inbox [| <sec>]: ends as soon as a message to this session is waiting, so a chat that started it in the background is woken by its end.
+/// The file that says session <me>'s inbox wait also ends on a clean keep ('@WAIT_MSG inbox | desk'); it is there while such a wait runs.
+fn inbox_desk_path(me: &str) -> String {
+    inbox_listener_path(me) + ".desk"
+}
+
+/// Whether any key the user presses for session <me> wakes it now.
+pub fn inbox_wakes_on_desk(me: &str) -> bool {
+    inbox_listening(me) && isfile(&inbox_desk_path(me))
+}
+
 pub fn wait_inbox(me: &str, secs: f64) {
+    wait_inbox_for(me, secs, false);
+}
+
+/// @WAIT_MSG inbox [| desk] [| <sec>]: ends as soon as a message to this session is waiting, so a chat that started it in the background is woken by its end; with desk, any answer in the desk tab ends it too.
+// Comment (decision): owner 2026-12-28, after a chat asked for a c on a review and ended its turn: "You ask me if I want to press c but didn't put a listener and wait for my manual input?"; a clean keep still wakes no chat that did not ask for the key (2026-12-16), so the chat that asks says so with desk
+pub fn wait_inbox_for(me: &str, secs: f64, desk: bool) {
     INBOX_WAITED.store(true, std::sync::atomic::Ordering::SeqCst);
     // Comment (decision): owner 2026-12-15: a message should wake the other chat when it is an auto-shell chat too; the only wake a host offers an idle chat is the end of a background command, so the inbox wait beats while it runs, and a sender and the footer (LISTEN) can tell a chat that can be woken from one that cannot
     let deadline = now() + secs;
@@ -91,12 +106,20 @@ pub fn wait_inbox(me: &str, secs: f64) {
     let mut answered: Vec<String> = vec![];
     let host = host_session_id();
     let beat_path = inbox_listener_path(me);
+    let desk_path = inbox_desk_path(me);
+    if desk {
+        makedirs(&dirname(&desk_path));
+        let _ = std::fs::write(&desk_path, "");
+    }
     // Comment (decision): owner 2026-12-15: a chat started a second listener while the first still ran, and each later woke it for the same event; a listener that finds a live one for its session ends at once (still inside the chat's turn, so its end wakes nothing) and leaves no WOKE reason
     let rec = load_json(Path::new(&beat_path), json!({}));
     let pid = py_int(vget(&rec, "pid"));
     if inbox_listening(me) && truthy(vget(&rec, "pid")) && pid != std::process::id() as i64 && pid_alive(pid) {
-        println!("\n=== INBOX: a listener already runs for {} (process {}), so this one ends at once; that one wakes the chat ===", me, vstr(&rec["pid"]));
+        println!("\n=== INBOX: a listener already runs for {} (process {}), so this one ends at once; that one wakes the chat{} ===", me, vstr(&rec["pid"]), if desk { ", now also on any key in the desk tab" } else { "" });
         return;
+    }
+    if !desk {
+        let _ = std::fs::remove_file(&desk_path);
     }
     beat(&beat_path);
     let here_norm = _norm_ws(&std::env::current_dir().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default());
@@ -126,6 +149,9 @@ pub fn wait_inbox(me: &str, secs: f64) {
         }
         if now() - met_checked > 2.0 {
             met_checked = now();
+            let any_key = isfile(&desk_path);
+            // Comment (order): a key pressed after the chat's last run and before this wait began is still news to the chat; 'seen' leaves out what a footer already showed
+            let ran_since = if any_key && !host.is_empty() { started - 3600.0 } else { started };
             let reg = load_json(Path::new(&sessions_path()), json!({}));
             let w = vget(vget(&reg, me), "waiting_msg").clone();
             met = vec![];
@@ -150,7 +176,7 @@ pub fn wait_inbox(me: &str, secs: f64) {
                             let out_lines: Vec<String> = vget(&d, "output").as_array().map(|a| a.iter().map(vstr).collect()).unwrap_or_default();
                             // Comment (decision): owner 2026-12-16: a clean k/c/p keep in --trust review needs no LLM reaction; waking an idle chat just to say "merged" burns a full context turn
                             let is_clean_keep = out_lines.iter().any(|l| l.starts_with("KEPT:")) && !out_lines.iter().any(|l| l.contains("[FAILED]"));
-                            if !is_clean_keep {
+                            if any_key || !is_clean_keep {
                                 // Comment (decision): leader PM-482: the chat woken by a desk run (an install) is told how it ended and its last lines, so it need not spend a script to learn whether it installed
                                 let exit = vget(&d, "exit").as_i64().unwrap_or(0);
                                 let tail: Vec<&str> = out_lines.iter().map(|l| l.trim()).filter(|l| !l.is_empty()).collect();
@@ -172,14 +198,14 @@ pub fn wait_inbox(me: &str, secs: f64) {
             for k in &keys {
                 for r in vget(&ur, k).as_array().cloned().unwrap_or_default() {
                     let seen: Vec<String> = vget(&r, "seen").as_array().map(|a| a.iter().map(vstr).collect()).unwrap_or_default();
-                    if !(r.is_object() && py_float(vget(&r, "at")) > started && (host.is_empty() || !seen.contains(&host))) {
+                    if !(r.is_object() && py_float(vget(&r, "at")) > ran_since && (host.is_empty() || !seen.contains(&host))) {
                         continue;
                     }
                     let rsess = vget(&r, "session");
                     let what = if truthy(vget(&r, "what")) { vstr(&r["what"]) } else { "a terminal command".to_string() };
                     // Comment (decision): owner 2026-12-16: never wake session <me> on another session's terminal script (session=None generic script) or on a clean k/c/p --trust review keep
                     if rsess.as_str() == Some(me) {
-                        if what.contains("--trust review") && ["answered with k", "answered with c", "answered with p"].iter().any(|a| what.contains(a)) {
+                        if !any_key && what.contains("--trust review") && ["answered with k", "answered with c", "answered with p"].iter().any(|a| what.contains(a)) {
                             continue;
                         }
                         user_ran.push(what);
@@ -202,6 +228,7 @@ pub fn wait_inbox(me: &str, secs: f64) {
         std::thread::sleep(std::time::Duration::from_millis(500));
     }
     let _ = std::fs::remove_file(&beat_path);
+    let _ = std::fs::remove_file(&desk_path);
     let why = if gone && waiting.is_empty() {
         format!("session {me} has ended, so the wait stops")
     } else if !answered.is_empty() && waiting.is_empty() {

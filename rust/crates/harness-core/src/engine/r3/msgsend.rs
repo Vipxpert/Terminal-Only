@@ -73,7 +73,8 @@ pub fn wait_for_messages(p: &Value) -> Result<(), String> {
         }
         // Comment (decision): owner 2026-12-15: a background inbox wait that ended every ten minutes woke the chat for nothing each time ("such waste of turns"); with no number it now lasts until a message comes or the session ends
         let secs = x.split('|').skip(1).find(|p| SECS.is_match(p)).and_then(|p| p.trim().trim_end_matches('s').parse::<f64>().ok()).unwrap_or(INBOX_WAIT_S);
-        wait_inbox(&me, secs);
+        let desk = x.split('|').skip(1).any(|p| p.trim().eq_ignore_ascii_case("desk"));
+        crate::engine::r2::advisors::wait_inbox_for(&me, secs, desk);
     }
     let drops: Vec<String> = explicit.iter().filter(|x| x.trim().to_lowercase().starts_with("drop ")).cloned().collect();
     for x in drops {
