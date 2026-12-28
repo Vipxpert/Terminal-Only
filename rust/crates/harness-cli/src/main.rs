@@ -519,6 +519,31 @@ fn main() -> ExitCode {
         }
     }
 
+    // Comment (decision): PM-445 G1-G4: Claude Code and Codex hooks run the engine's own --new-turn, --turn-end and --compacted in this process and answer as adapters/claude-code/*_hook.py do; Antigravity keeps the path below until its payload (toolCall, lastUserInput, --last-only) is ported
+    for (flag, which) in [("--hook-stop", 0), ("--hook-compact", 1), ("--hook-turn", 2), ("--hook-pretool", 3)] {
+        let agent = args.get(1).map(|s| s.as_str()).unwrap_or("antigravity");
+        if args.first().map(|s| s.as_str()) != Some(flag) || (which >= 2 && agent == "antigravity") {
+            continue;
+        }
+        let mut raw = String::new();
+        let _ = io::stdin().read_to_string(&mut raw);
+        let v: serde_json::Value = serde_json::from_str(&raw).ok().filter(|v: &serde_json::Value| v.is_object()).unwrap_or_else(|| serde_json::json!({}));
+        let here = env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+        let o = match which {
+            0 => harness_core::engine::r2::hookturn::stop_hook(agent, &v, &here),
+            1 => harness_core::engine::r2::hookturn::compact_hook(agent, &v, &here),
+            3 => harness_core::engine::r2::hookpretool::pretool_hook(agent, &v, &here),
+            _ => harness_core::engine::r2::hookturn::prompt_hook(agent, &v, &here),
+        };
+        if !o.stdout.is_empty() {
+            println!("{}", o.stdout);
+        }
+        if !o.stderr.is_empty() {
+            eprint!("{}", o.stderr);
+        }
+        return ExitCode::from(o.code.clamp(0, 255) as u8);
+    }
+
     if args.first().map(|s| s.as_str()) == Some("--hook-turn") {
         let agent = args.get(1).map(|s| s.as_str()).unwrap_or("antigravity");
         let mut raw = String::new();
@@ -638,6 +663,13 @@ fn main() -> ExitCode {
         let cwd_path = env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
         let ws_path = harness_desk::hooks::resolve_hook_workspace(&v, &cwd_path);
         if !harness_desk::hooks::is_terminal_only_project(&ws_path) {
+            // Comment (invariant): PM-445 G6: a chat outside every project is not guarded by any project, so a call that reaches into one is refused here, as pretooluse_hook.py reached_project refuses it
+            let tin = if v["tool_input"].is_null() { &v["toolCall"]["args"] } else { &v["tool_input"] };
+            let tname = v["toolCall"]["name"].as_str().or_else(|| v["tool_name"].as_str()).unwrap_or("");
+            if let Some(why) = harness_core::engine::r2::hookreach::outside_decision(&ws_path, tname, tin) {
+                println!("{}", harness_desk::hooks::format_hook_json(agent, &harness_desk::hooks::HookDecision::Deny(why)));
+                return ExitCode::SUCCESS;
+            }
             println!("{{}}");
             return ExitCode::SUCCESS;
         }

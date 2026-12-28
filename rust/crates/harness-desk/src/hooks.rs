@@ -338,29 +338,11 @@ fn user_home() -> Option<PathBuf> {
 }
 
 
-fn same_dir(a: &Path, b: &Path) -> bool {
-    let norm = |p: &Path| {
-        let s = p.to_string_lossy().replace('\\', "/").trim_end_matches('/').to_string();
-        if cfg!(windows) { s.to_lowercase() } else { s }
-    };
-    norm(a) == norm(b)
-}
 
 /// The nearest folder at or above dir with a memory folder under either name, leaving out the home folder itself and an install.
 fn root_below(dir: &Path, home: Option<&Path>) -> Option<PathBuf> {
-    for anc in dir.ancestors() {
-        if home.is_some_and(|h| same_dir(anc, h)) {
-            continue;
-        }
-        // Comment (invariant): ~/.llm_harness is the install and sits in the home folder, so without this every folder under home was one project rooted at home; the Python, PowerShell and TypeScript finders leave it out the same way
-        if harness_core::storage::MEMORY_DIRS.iter().any(|n| {
-            let mem = anc.join(n);
-            mem.is_dir() && !harness_core::storage::is_install(&mem)
-        }) {
-            return Some(anc.to_path_buf());
-        }
-    }
-    None
+    // Comment (decision): PM-445: the one root finder of the hooks, harness_project.py harness_root's port, which also counts a folder whose git repository holds the harness's state (.git/llm_harness, a worktree's own or its main one); this one did not, so in such a folder the Antigravity hooks let every tool through
+    harness_core::engine::r2::hookreach::project_root(dir, home.unwrap_or(Path::new("")))
 }
 
 /// Resolve the real workspace path for host hook invocations (`--hook-turn`, `--hook-pretool`):
