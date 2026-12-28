@@ -260,7 +260,7 @@ if not defined LLM_SKIP_CBM if exist "%SOURCE_DIR%install_cbm.ps1" (
     start "" /b powershell -NoProfile -ExecutionPolicy Bypass -File "%SOURCE_DIR%install_cbm.ps1" "%TEMP_DIR%" >nul 2>&1 <nul
 )
 :: Comment (decision): an install's slow step could only be guessed at from its total, so each long step prints the time (2026-12-28)
-echo [%TIME%] checking git and Docker
+call :step "checking git and Docker"
 :: Comment (decision): trusted chats keep their checkpoints in git, so setup installs git when it is missing (winget on Windows); a failure is only a warning, since the harness itself runs without git
 if defined ENGINE_BIN (
     "%ENGINE_BIN%" --install-step ensure-git 2>nul
@@ -273,7 +273,7 @@ if defined ENGINE_BIN (
 ) else if exist "%SOURCE_DIR%harness.py" (
     python -c "import importlib.util,sys; s=importlib.util.spec_from_file_location('lh',sys.argv[1]); m=importlib.util.module_from_spec(s); s.loader.exec_module(m); m.setup_extras()" "%SOURCE_DIR%harness.py" 2>nul
 )
-echo [%TIME%] copying files
+call :step "copying files"
 if "%EXISTING%"=="1" (
     echo Existing harness installation detected. Upgrading...
     mkdir "%BACKUP_DIR%" 2>nul
@@ -337,7 +337,7 @@ if exist "%SOURCE_DIR%adapters\opencode\terminal-only\" if exist "%OC_BASE%\open
     if exist "%OC_BASE%\opencode\plugins\terminal-only\index.ts.disabled" del /q "%OC_BASE%\opencode\plugins\terminal-only\index.ts.disabled"
     echo OpenCode: the Terminal-Only plugin was installed in %OC_BASE%\opencode\plugins\terminal-only
 )
-echo [%TIME%] files and hooks are in place
+call :step "files and hooks are in place"
 >"%TARGET_DIR%\source_dir.txt" echo %SOURCE_DIR%
 if exist "%TARGET_DIR%\llm-harness.cmd" del /q "%TARGET_DIR%\llm-harness.cmd"
 :: Comment (decision): keep the five newest backups, since every update after an edit makes one
@@ -346,13 +346,13 @@ for /f "skip=5 delims=" %%B in ('dir /b /ad /o-n "%TARGET_DIR%\.backups" 2^>nul'
 for /f "skip=2 delims=" %%B in ('dir /b /ad /o-n "%TARGET_DIR%\.setup-tmp-*" 2^>nul') do rd /s /q "%TARGET_DIR%\%%B"
 copy /y "%SOURCE_DIR%run.cmd" "%TARGET_DIR%\run.cmd" >nul && echo Start the menu with: %TARGET_DIR%\run.cmd (its u updates the harness from %SOURCE_DIR%)
 call :sync_rust_bin
-echo [%TIME%] the programs are up to date
+call :step "the programs are up to date"
 :: Comment (decision): older chats still pipe into python harness.py, whose launcher runs the frozen Python when engine.txt is missing (2026-12-28); a choice the user made with --engine stays
 if not exist "%TARGET_DIR%\engine.txt" if exist "%TARGET_DIR%\bin\llm_harness_engine.exe" >"%TARGET_DIR%\engine.txt" echo rust
 :: Comment (order): the CBM check runs beside the build, and only what is left of it is waited for here (2026-12-28: an install took 418 s, a whole build 65 s)
 if defined CBM_STARTED call :waitcbm
 if not defined CBM_RUNNING rd /s /q "%TEMP_DIR%" 2>nul
-echo [%TIME%] the CBM check is done
+call :step "the CBM check is done"
 if not defined ENGINE_BIN if exist "%TARGET_DIR%\bin\llm_harness_engine.exe" (
     set "ENGINE_BIN=%TARGET_DIR%\bin\llm_harness_engine.exe"
     "%TARGET_DIR%\bin\llm_harness_engine.exe" --install-step ensure-git 2>nul
@@ -429,6 +429,12 @@ set "%~2=none"
 if not exist "%~1" exit /b 0
 set "%~2=unknown"
 for /f "delims=" %%V in ('python -c "import re,sys; t=open(sys.argv[1],encoding='utf-8',errors='replace').read(); m=re.search(r'^VERSION = .([0-9.]+).',t,re.M); print(m.group(1) if m else 'unknown')" "%~1"') do set "%~2=%%V"
+exit /b 0
+
+:: Comment (decision): setup's own output reaches only the desk tab, so each step also goes to the file the installing keep reads back (LLM_HARNESS_STEPS); before, the chat saw only a total (2026-12-28)
+:step
+echo [%TIME%] %~1
+if defined LLM_HARNESS_STEPS >>"%LLM_HARNESS_STEPS%" echo [%TIME%] %~1
 exit /b 0
 
 :: Comment (decision): CBM runs in the background (install_cbm.ps1); its messages are shown once it is done, and after four minutes setup goes on and leaves the temporary folder for it

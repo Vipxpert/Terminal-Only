@@ -582,7 +582,18 @@ pub fn install_kept() {
             return;
         }
     };
-    let rc = install_run_with(&copy, true, &[("LLM_HARNESS_KEPT_FROM", &src), ("LLM_HARNESS_KEPT_BRANCH", &branch)]);
+    let clock = || strftime("%H:%M:%S", &localtime(now()));
+    let steps = std::env::temp_dir().join(format!("harness-steps-{}.txt", std::process::id())).to_string_lossy().into_owned();
+    let _ = std::fs::remove_file(&steps);
+    println!("  [{}] the copy is ready, setup starts", clock());
+    flush_out();
+    let rc = install_run_with(&copy, true, &[("LLM_HARNESS_KEPT_FROM", &src), ("LLM_HARNESS_KEPT_BRANCH", &branch), ("LLM_HARNESS_STEPS", &steps)]);
+    let told = std::fs::read(&steps).map(|b| String::from_utf8_lossy(&b).into_owned()).unwrap_or_default();
+    let _ = std::fs::remove_file(&steps);
+    for l in told.lines().map(str::trim).filter(|l| !l.is_empty()) {
+        println!("  {l}");
+    }
+    println!("  [{}] setup ended", clock());
     // Comment (constraint): the launcher notes the folder it ran from as the one updates come from; that stays the user's harness folder
     let _ = std::fs::write(join(&[&inst, "source_dir.txt"]), format!("{src}\n"));
     let left = if rc == 0 { install_missing(&copy, &inst) } else { vec![] };

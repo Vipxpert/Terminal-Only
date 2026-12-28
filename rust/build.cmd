@@ -68,10 +68,15 @@ set "WIN_TAR=%SystemRoot%\System32\tar.exe"
 if not exist "%WIN_TAR%" goto :mounted_build
 if not exist "%OUT_DIR%" mkdir "%OUT_DIR%"
 echo [%TIME%] sending the sources to Docker and compiling
+if defined LLM_HARNESS_STEPS >>"%LLM_HARNESS_STEPS%" echo [%TIME%] sending the sources to Docker and compiling
 "%WIN_TAR%" -C "%ROOT_ABS%" --exclude=./.git --exclude=./rust/target --exclude=./rust/dist --exclude=./.terminal-only -cf - . | docker run --rm -i -e RUSTFLAGS -v llm-harness-cargo-registry:/usr/local/cargo/registry -v "%TARGET_VOL%:/cargo-target" -v "%OUT_DIR%:/out" llm-harness-rust-dev sh -c "mkdir -p /work && cd /work && tar -xf - --no-same-owner --warning=no-unknown-keyword && cargo build --release --manifest-path rust/Cargo.toml --target x86_64-pc-windows-gnu --target-dir /cargo-target %CARGO_PKG% && for f in llm_harness.exe llm_harness_engine.exe; do if [ -f /cargo-target/x86_64-pc-windows-gnu/release/$f ]; then x86_64-w64-mingw32-strip -o /out/$f /cargo-target/x86_64-pc-windows-gnu/release/$f || exit 1; fi; done"
-echo [%TIME%] the build ended with exit code %errorlevel%
-if %errorlevel%==0 goto :docker_built
-if %errorlevel%==101 goto :docker_built
+:: Comment (constraint): set and a failed redirection both change the exit code, so the build's own is kept aside and put back for the check at :docker_built
+set "BUILD_RC=%errorlevel%"
+echo [%TIME%] the build ended with exit code %BUILD_RC%
+if defined LLM_HARNESS_STEPS >>"%LLM_HARNESS_STEPS%" echo [%TIME%] the build ended with exit code %BUILD_RC%
+cmd /d /c exit %BUILD_RC%
+if %BUILD_RC%==0 goto :docker_built
+if %BUILD_RC%==101 goto :docker_built
 echo Sending the sources to Docker as a stream failed; building from the mounted folder instead ^(slower^)...
 :mounted_build
 docker run --rm -e RUSTFLAGS -v "%ROOT%:/work" -v llm-harness-cargo-registry:/usr/local/cargo/registry -v "%TARGET_VOL%:/cargo-target" llm-harness-rust-dev sh -c "cargo build --release --manifest-path rust/Cargo.toml --target x86_64-pc-windows-gnu --target-dir /cargo-target %CARGO_PKG% && mkdir -p rust/dist/windows-x86_64 && for f in llm_harness.exe llm_harness_engine.exe; do if [ -f /cargo-target/x86_64-pc-windows-gnu/release/$f ]; then cp /cargo-target/x86_64-pc-windows-gnu/release/$f rust/dist/windows-x86_64/$f && x86_64-w64-mingw32-strip rust/dist/windows-x86_64/$f; fi; done"
