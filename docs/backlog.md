@@ -91,9 +91,16 @@ Was queued with the worker rust-direct, which never started it; moved here on 20
 
 ### Found on 2026-12-25 and 2026-12-28
 
+- open: a renamed session cannot commit or push on its own checkpoint branch, which keeps the old name (BRANCH MISMATCH, S-10419), and the refusal's advice to claim the scope again cannot help. Cause: session_branch_mismatch (r2/events.rs) compares names and ignores the record's aliases. Got past it on 2026-12-28 with a keep that starts a branch under the new name. Fix: accept the session's own aliases, test in tests/multi_session_postmortem_test.py; waits for page-ui-dev's merge, which also changes events.rs.
+- fixed 2026-12-28 (3250ae7), live once installed: '--allow-parked' crashed in a worktree ("Cannot create a file when that file already exists"), and the edit that settles a merge conflict was refused because a third branch changed the same file.
+- open: 12 suites already fail on main (compared with the code before 3250ae7 on 2026-12-28): copy, desk_chat_state, kb_search, layered_rules, memory_merge, milestone, session_split, tree_hashes_memory, owner, portable_session_owner, sandbox_worktree_git, shared_behind. Cause: not looked at.
+- friction: a refused @GIT_COMMIT still queues its '--trust review', so the owner sees a review of an empty checkpoint (S-10435).
+- friction: the same '--trust review' was answered twice on 2026-12-28; the second keep went through on an empty checkpoint and started another branch. Cause: not looked at.
+- friction: after a rename the host's hook still names the old session, and a second record under the old name stays in the registry.
+- friction: a merge with a conflict costs the owner two answers, one to start it and one to finish it.
 - friction: git in the sandbox hung on file contents (2026-12-25). Symptom: merge-tree and a plain 'git diff' of two commits hit the 300 s limit (S-10234, S-10237), while log and rev-list answered in seconds. Gone on 2026-12-28 after Docker had been restarted. Cause: unknown.
 - friction: right after an install, /work/.git was missing in a worktree's sandbox (the mount was listed, the file was not), so every git read failed. Reads work with GIT_DIR=/gitcommon/worktrees/<name>. Cause: unknown.
-- friction: a claim left behind blocks a pull. Symptom: '@GIT_PULL' on a clean main folder was refused because graph-intel "is active", though it had wrapped up and only still held docs/backlog.md. Cause: repo_guard (r1/git_accounts.rs) counts every session with a scope, however old. Fix, NOT BUILT: a wrap-up releases committed files; for a fast-forward pull a claim without uncommitted files does not block; the refusal names the file and the age of the claim.
+- fixed 2026-12-28 (3250ae7), live once installed: a claim left behind blocks a pull. Symptom: '@GIT_PULL' on a clean main folder was refused because graph-intel "is active", though it had wrapped up and only still held docs/backlog.md. Cause: repo_guard (r1/git_accounts.rs) counts every session with a scope, however old. Fix, NOT BUILT: a wrap-up releases committed files; for a fast-forward pull a claim without uncommitted files does not block; the refusal names the file and the age of the claim.
 - friction: a merge listed docs/backlog.md as unmerged with no conflict marks in it, and its text was only the branch's own side, so finishing the merge would have dropped a section of main. Cause: not looked at. Until then compare such a file with both sides before '@GIT_MERGE --continue'.
 
 ### Found after the rewind on 2026-12-24
