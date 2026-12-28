@@ -67,7 +67,9 @@ set "OUT_DIR=%ROOT_ABS%\rust\dist\windows-x86_64"
 set "WIN_TAR=%SystemRoot%\System32\tar.exe"
 if not exist "%WIN_TAR%" goto :mounted_build
 if not exist "%OUT_DIR%" mkdir "%OUT_DIR%"
+echo [%TIME%] sending the sources to Docker and compiling
 "%WIN_TAR%" -C "%ROOT_ABS%" --exclude=./.git --exclude=./rust/target --exclude=./rust/dist --exclude=./.terminal-only -cf - . | docker run --rm -i -e RUSTFLAGS -v llm-harness-cargo-registry:/usr/local/cargo/registry -v "%TARGET_VOL%:/cargo-target" -v "%OUT_DIR%:/out" llm-harness-rust-dev sh -c "mkdir -p /work && cd /work && tar -xf - --no-same-owner --warning=no-unknown-keyword && cargo build --release --manifest-path rust/Cargo.toml --target x86_64-pc-windows-gnu --target-dir /cargo-target %CARGO_PKG% && for f in llm_harness.exe llm_harness_engine.exe; do if [ -f /cargo-target/x86_64-pc-windows-gnu/release/$f ]; then x86_64-w64-mingw32-strip -o /out/$f /cargo-target/x86_64-pc-windows-gnu/release/$f || exit 1; fi; done"
+echo [%TIME%] the build ended with exit code %errorlevel%
 if %errorlevel%==0 goto :docker_built
 if %errorlevel%==101 goto :docker_built
 echo Sending the sources to Docker as a stream failed; building from the mounted folder instead ^(slower^)...

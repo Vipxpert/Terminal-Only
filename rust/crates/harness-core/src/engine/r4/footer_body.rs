@@ -259,7 +259,8 @@ pub fn print_footer_body(state: Option<&Value>) {
     }
     footer_rules_print(&["NO GIT HERE", "GIT POLICY"]);
     if !rules.is_empty() {
-        user_runs_line(true);
+        // Comment (constraint): a background inbox wait prints where its chat cannot read, so what the user ran or said stays unshown there and comes with the chat's next run (2026-12-28: an install's whole output was lost this way)
+    user_runs_line(!crate::engine::r2::advisors::INBOX_WAITED.load(std::sync::atomic::Ordering::SeqCst));
         footer_rules_print(&["UPSTREAM", "PARKED", "SHARED PROJECT?", "WORK MODE NOT SET"]);
         let mut trust = vec!["INSTALL STALE"];
         trust.extend(TRUST_FOOTER.iter().copied());

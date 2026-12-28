@@ -424,16 +424,11 @@ pub fn sync_worker_scopes(reg: &mut Value, me: &str, roster: &Value, read: &dyn 
     changed
 }
 
-/// Session <me>'s hand-outs without those to a session that is over: it has no record in this folder, and no running or paused worker of that name has a live run or a record in its own worktree. -> whether anything changed
-// Comment (decision): found 2026-12-28: a leader's footer went on naming three workers whose sessions had been released, since only @SESSION_END by the leader took them off its list; @DELEGATE and @SPLIT give a file only to a session on record here, so one without a record has ended, whichever way it did
-pub fn drop_ended_handouts(reg: &mut Value, me: &str, roster: &Value, read: &dyn Fn(&Value) -> Value) -> bool {
+/// Session <me>'s hand-outs without those to a session that is over, one with no record in this folder. -> whether anything changed
+// Comment (decision): found 2026-12-28: a leader's footer went on naming three workers whose sessions had been released, since only @SESSION_END by the leader took them off its list; @DELEGATE and @SPLIT give a file only to a session on record here, so one without a record has ended, whichever way it did. Neither the roster nor the worker's own worktree is asked: both went on naming the three released workers
+pub fn drop_ended_handouts(reg: &mut Value, me: &str) -> bool {
     let Some(ds) = vget(vget(reg, me), "delegated").as_array().cloned() else { return false };
-    let open = |d: &Value| {
-        let to = vtext(vget(d, "to"));
-        let w = vget(roster, &to);
-        reg.get(&to).is_some() || ((w["state"] == "running" || w["state"] == "paused") && (pid_alive(py_int(vget(w, "pid"))) || truthy(vget(&read(w), &to))))
-    };
-    let kept: Vec<Value> = ds.iter().filter(|d| open(d)).cloned().collect();
+    let kept: Vec<Value> = ds.iter().filter(|d| reg.get(vtext(vget(d, "to"))).is_some()).cloned().collect();
     if kept.len() == ds.len() {
         return false;
     }
@@ -454,7 +449,7 @@ pub fn refresh_worker_scopes(me: &str) {
     let Ok(_lock) = state_lock("refresh_worker_scopes") else { return };
     let mut reg = load_json(Path::new(&sessions_path()), json!({}));
     let read = |w: &Value| load_json(Path::new(&crate::storage::state_file(&vtext(vget(w, "git_dir")), &["sessions.json"])), json!({}));
-    let ended = drop_ended_handouts(&mut reg, me, &roster, &read);
+    let ended = drop_ended_handouts(&mut reg, me);
     if sync_worker_scopes(&mut reg, me, &roster, &read) || ended {
         let _ = save_json(Path::new(&sessions_path()), &reg);
     }
@@ -466,18 +461,12 @@ mod worker_scope_tests {
 
     #[test]
     fn a_hand_out_goes_once_its_receiver_is_over() {
-        let roster = json!({
-            "away": {"leader": "lead", "state": "paused", "git_dir": "/g/away"},
-            "released": {"leader": "old-name", "state": "running", "git_dir": "/g/released"},
-            "closed": {"leader": "lead", "state": "closed", "git_dir": "/g/away"}
-        });
         let to = |n: &str| json!({"to": n, "paths": ["a.rs"]});
-        let mut reg = json!({"lead": {"delegated": [to("here"), to("away"), to("released"), to("closed"), to("never")]}, "here": {"scope": null}});
-        let read = |w: &Value| if w["git_dir"] == "/g/away" { json!({"away": {"scope": null}, "closed": {"scope": null}}) } else { json!({"other": {}}) };
-        assert!(drop_ended_handouts(&mut reg, "lead", &roster, &read));
-        assert_eq!(reg["lead"]["delegated"], json!([to("here"), to("away")]), "on record here, or in the worktree of a paused worker");
-        assert!(!drop_ended_handouts(&mut reg, "lead", &roster, &read), "nothing changes the second time");
-        assert!(!drop_ended_handouts(&mut reg, "here", &roster, &read), "a session that handed out nothing");
+        let mut reg = json!({"lead": {"delegated": [to("here"), to("released")]}, "here": {"scope": null}});
+        assert!(drop_ended_handouts(&mut reg, "lead"));
+        assert_eq!(reg["lead"]["delegated"], json!([to("here")]));
+        assert!(!drop_ended_handouts(&mut reg, "lead"), "nothing changes the second time");
+        assert!(!drop_ended_handouts(&mut reg, "here"), "a session that handed out nothing");
     }
 
     #[test]
