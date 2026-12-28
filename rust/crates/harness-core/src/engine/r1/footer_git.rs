@@ -59,8 +59,36 @@ pub fn upstream_early() -> Option<Value> {
     v
 }
 
+/// Whether this very run started a pull or a merge: what came in was not read or told yet.
+static PULLED_NOW: AtomicBool = AtomicBool::new(false);
+
+/// See PULLED_NOW.
+pub fn pulled_now() -> bool {
+    PULLED_NOW.load(Ordering::SeqCst)
+}
+
+/// Keep in this session's record when it last pulled or merged (None drops it again, after one that failed).
+// Comment (decision): kept here, where every pull and merge passes, so one the user ran from the desk tab counts for the chat as well
+pub fn note_pull(at: Option<f64>) {
+    let Some(me) = crate::engine::r2::CURRENT_SESSION.lock().unwrap_or_else(|e| e.into_inner()).clone().filter(|c| !c.is_empty()) else { return };
+    let Ok(_lock) = crate::engine::r2::state::state_lock("note_pull") else { return };
+    let path = sessions_path();
+    let mut reg = super::load_json(&path, json!({}));
+    if let Some(rec) = reg.get_mut(&me).and_then(Value::as_object_mut) {
+        match at {
+            Some(t) => { rec.insert("pulled_at".into(), json!(t)); }
+            None => { rec.remove("pulled_at"); }
+        }
+        super::save_json(&path, &reg);
+    }
+}
+
 /// Drop the answer upstream_early kept, after a pull or merge changed what this checkout has.
 pub fn upstream_forget() {
+    if !cfg!(test) {
+        PULLED_NOW.store(true, Ordering::SeqCst);
+        note_pull(Some(now()));
+    }
     *UPSTREAM_SEEN.lock().unwrap_or_else(|e| e.into_inner()) = None;
     *UPSTREAM_REF_SEEN.lock().unwrap_or_else(|e| e.into_inner()) = None;
 }

@@ -187,6 +187,15 @@ pub fn layer_brief_reason(conds: &[&str]) -> String {
     LAYER_SIGNALS.iter().find_map(|(n, _)| why.iter().find(|w| w.0 == *n && !w.1.is_empty()).map(|w| w.1.clone())).unwrap_or_default()
 }
 
+/// The exits of a whole case, both back to its brief (its condition alone): the words the chat reports, and the signals its line names after 'closes on:', on which the harness moves it by itself.
+pub(crate) fn case_exits(closes: &[(String, Vec<String>)], name: &str) -> Value {
+    let mut out = vec![json!({"when": {"words": "the situation is handled"}, "go": "first"})];
+    if let Some((_, sigs)) = closes.iter().find(|c| c.0 == name).filter(|c| !c.1.is_empty()) {
+        out.push(json!({"when": {"any": sigs}, "go": "first"}));
+    }
+    json!(out)
+}
+
 pub const CASE_ASPECTS: &[(&str, &str)] = &[("advisor", "ui-design"), ("knowledge", "task-stage"), ("handover", "task-stage"), ("plan", "task-stage"), ("done", "task-stage")];
 
 /// Built-in layered skill 'case' from workflow_commands.txt's ## Cases so situational cases live in [L1-Layered] and open/fold via @RULE_GO instead of the legacy [L1-Cases] / @HELP CASE path.
@@ -195,6 +204,7 @@ pub fn layer_core_case_skill(rules_text: Option<&str>) -> Option<Value> {
     if cases.is_empty() {
         return None;
     }
+    let closes = crate::engine::r4b::cases::case_closes(rules_text);
     let sigs = crate::engine::r4b::cases::case_signals(None);
     let mut kids: BTreeMap<String, Vec<(String, String, String, Vec<String>)>> = BTreeMap::new();
     for (n, p, t, b) in &cases {
@@ -215,7 +225,7 @@ pub fn layer_core_case_skill(rules_text: Option<&str>) -> Option<Value> {
         let mut layers = vec![json!({"id": "trigger", "text": "", "exits": if t.is_empty() { json!([]) } else { json!([ex]) }})];
         let mut done = HashSet::new();
         add_case_layer(&mut layers, &mut done, &kids, "open", b, n, 0);
-        rules.push(json!({"id": n, "kind": "case", "layers": layers, "exits": [{"when": {"words": "the situation is handled"}, "go": "first"}]}));
+        rules.push(json!({"id": n, "kind": "case", "layers": layers, "exits": case_exits(&closes, n)}));
     }
     if rules.is_empty() { None } else { Some(json!({"id": "case", "builtin": true, "rules": rules})) }
 }
@@ -327,6 +337,8 @@ mod tests {
     fn case_skill_and_positions_match_python() {
         let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../../..");
         let rules = std::fs::read_to_string(format!("{}/workflow_commands.txt", root)).unwrap_or_default().replace("\r\n", "\n");
+        // Comment (constraint): the frozen harness.py does not know 'closes on:', so the two are compared without it
+        let rules = regex::Regex::new(r"; closes on:[^;)]*").unwrap().replace_all(&rules, "").to_string();
         let path = std::env::temp_dir().join("r4_case_skill.txt");
         std::fs::write(&path, &rules).unwrap();
         let r = json!({"id": "r", "layers": [{"id": "a", "text": "caf\u{e9} \u{2014} x", "exits": [{"when": {"words": "go on"}, "go": "next"}]}, {"id": "b", "exits": [{"when": {"words": "back"}, "go": "first"}]}], "exits": [{"when": {"words": "stop"}, "go": "discard"}]});

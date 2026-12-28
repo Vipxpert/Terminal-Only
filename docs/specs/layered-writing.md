@@ -26,6 +26,17 @@ Owner, 2026-12-23: "layered rule" named both the whole family and one member of 
 - The footer shows the task in hand and how many more wait, so more notes do not mean longer footers.
 - Rule A is always on and short. Rule B waits unseen and opens only when a chat is about to write.
 
+## Brief is a state of the item
+
+The owner, 2026-12-28: "Adjust "bring the work back", "I'm back" . Should be back brief when all the procedural on that is done probably." After a chat read that as "give one short brief": "Give to who? After the rule is done, it "gets" briefed into just conditional gate. I don't like the fact that I get paranoid and have to explain all these every time. Should be a part of the layered content adjustment thing I think."
+
+- Brief names the first layer of an item: only the condition that opens it. It is never a message, a report or a summary to anyone.
+- The layer behind it holds the procedure and shows only while the procedure is being done. When the last step is done, the item goes back to its brief by itself.
+- What ends a procedure is a fact the harness sees, wherever one exists. A case line names it with `closes on: <signal>`, beside `opens on: <signal>`. Words the chat reports are for what no signal can tell.
+- An item at its brief shows no exit back to its brief.
+- Built for the case `returned`, with the signal `caught-up`: the last pull or merge lies in an earlier prompt, and the upstream has nothing more. The run that pulls does not close it, since what came in still has to be told. A pull from before the case opened does not close it either.
+- Every chat gets this from the case `layered-writing`, which opens when it is about to write or change such an item. That case is the short form of rule B below; the full rule B still waits for the owner's review.
+
 ## The user's words come first
 
 Owner, 2026-12-24: designs and nuances they had given were gone after a compaction, and they had to paste an old conversation back: "There need a change in philosophy here."

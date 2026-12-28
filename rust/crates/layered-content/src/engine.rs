@@ -166,6 +166,16 @@ fn layer_by<'a>(layers: &'a [Value], id: &Value) -> Option<&'a Value> {
     layers.iter().find(|l| l.get("id") == Some(id))
 }
 
+/// The exits that count on layer `cur`: its own, then the rule's. On the first layer an exit of the rule back to the first layer is left out: a rule at rest shows its condition and nothing else.
+fn open_exits(rule: &Value, layers: &[Value], cur: &Value) -> Vec<Value> {
+    // Comment (decision): owner 2026-12-28 ("After the rule is done, it gets briefed into just conditional gate"): an unopened case still offered "the situation is handled", an exit that led nowhere
+    let resting = layers.first().map_or(false, |l| l.get("id") == cur.get("id"));
+    py_iter(cur.get("exits"))
+        .into_iter()
+        .chain(py_iter(rule.get("exits")).into_iter().filter(|e| !(resting && e["go"] == json!("first") && e.get("also").is_none())))
+        .collect()
+}
+
 /// Active texts and waiting word exits for `rule` at `pos` (`None` = initial position).
 pub fn view(rule: &Value, pos: Option<&Value>) -> (Vec<Value>, Vec<Value>) {
     let pos = pos.filter(|p| truthy(p)).cloned().unwrap_or_else(|| pos_new(rule));
@@ -194,7 +204,7 @@ pub fn view(rule: &Value, pos: Option<&Value>) -> (Vec<Value>, Vec<Value>) {
     }
     let said = said_of(&pos);
     let mut words: Vec<Value> = Vec::new();
-    for e in py_iter(cur.get("exits")).into_iter().chain(py_iter(rule.get("exits"))) {
+    for e in open_exits(rule, &layers, cur) {
         if e["when"].get("words").is_some() {
             words.push(e);
             continue;
@@ -342,9 +352,8 @@ pub fn step(
                     pos["said"] = json!(said);
                 }
                 let cur = layer_by(&layers, &pos["at"]).cloned().unwrap_or(json!({}));
-                fired = py_iter(cur.get("exits"))
+                fired = open_exits(rule, &layers, &cur)
                     .into_iter()
-                    .chain(py_iter(rule.get("exits")))
                     .find(|e| {
                         when_compound(&e["when"])
                             && when_words(&e["when"]).contains(&text)
@@ -354,7 +363,7 @@ pub fn step(
         }
     } else {
         let cur = layer_by(&layers, &pos["at"]).cloned().unwrap_or(json!({}));
-        for e in py_iter(cur.get("exits")).into_iter().chain(py_iter(rule.get("exits"))) {
+        for e in open_exits(rule, &layers, &cur) {
             if e["when"].get("words").is_none()
                 && holds(&e, &sig_now, &said)
                 && (!holds(&e, &sig_now, &[]) || !holds(&e, &before, &[]))

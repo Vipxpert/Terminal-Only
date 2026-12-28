@@ -173,7 +173,13 @@ pub fn guard_ops(p: &mut Value) -> Result<(), String> {
     // Comment (decision): editing a file the upstream has newer changes to guarantees a conflict later, so such edits are refused until the user pulls and resolves; files the upstream did not touch stay editable
     let incoming = incoming_files();
     // Comment (decision): parked remote branches (unmerged work from another machine) carry the same conflict risk; refuse overlapping file edits unless the user explicitly overrides with --allow-parked <branch> (or inline y/N at a manual terminal)
-    let parked_owners = crate::engine::r1::footer_more::parked_file_owners();
+    let mut parked_owners = crate::engine::r1::footer_more::parked_file_owners();
+    // Comment (decision): 2026-12-28: with a merge open, the edit that settles a conflict was refused because a third branch changed the same file, and that branch could not be merged first while the merge was open; a file git lists as unmerged is therefore never held back
+    if !parked_owners.is_empty() {
+        for f in crate::engine::r1::run_git(&["diff", "--name-only", "--diff-filter=U"]).1.lines() {
+            parked_owners.remove(f.trim());
+        }
+    }
     // Comment (decision): on non-main branches, block edits to files that already have newer commits on main/origin/main (skipping shared merge-driver files and active merges) unless overridden with --allow-parked <ref>
     let main_drift = crate::engine::r1::footer_more::main_drift_file_owners();
     let mut inline_allowed_refs: HashSet<String> = HashSet::new();

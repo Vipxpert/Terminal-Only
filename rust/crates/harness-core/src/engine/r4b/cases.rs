@@ -23,19 +23,30 @@ fn rules_text_or_file(rules_text: Option<&str>) -> Option<String> {
 /// [(name, parent, trigger, body)] from the '- **L1 Case ... `[name]` (parent) when <trigger>:** `<body>`' lines of workflow_commands.txt.
 pub fn l1_cases(rules_text: Option<&str>) -> Vec<(String, String, String, String)> {
     // Comment (decision): owner 2026-12-19: a condition the harness decides by itself (a footer state it computed) is never shown to the AI as words to report; a case that only signals open has no 'when' part, so its trigger is '' and it is offered nowhere
-    static RX: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?m)^- \*\*L1 Case\W*\[([\w-]+)\]`?\s*\(([\w-]+)(?:;\s*opens on:[^)]*)?\)(?:\s+when (.+?))?:\*\*\s*`(.*)`\s*$").unwrap());
+    static RX: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?m)^- \*\*L1 Case\W*\[([\w-]+)\]`?\s*\(([\w-]+)(?:;\s*(?:opens|closes) on:[^;)]*)*\)(?:\s+when (.+?))?:\*\*\s*`(.*)`\s*$").unwrap());
     let Some(text) = rules_text_or_file(rules_text) else { return vec![] };
     RX.captures_iter(&text).map(|c| (c[1].to_lowercase(), c[2].to_lowercase(), c.get(3).map(|m| m.as_str()).unwrap_or("").trim().to_string(), c[4].trim().to_string())).collect()
 }
 
 /// {case: [signals]} from the '; opens on: <signal>, ...' part of a case line's parenthesis, in file order.
 pub fn case_signals(rules_text: Option<&str>) -> Vec<(String, Vec<String>)> {
-    static RX: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?m)^- \*\*L1 Case\W*\[([\w-]+)\]`?\s*\([\w-]+;\s*opens on:\s*([^)]*)\)").unwrap());
+    case_marks(rules_text, "opens on:")
+}
+
+/// {case: [signals]} from the '; closes on: <signal>, ...' part: the facts that prove a case's last step is done, so the harness takes it back to its condition by itself.
+pub fn case_closes(rules_text: Option<&str>) -> Vec<(String, Vec<String>)> {
+    case_marks(rules_text, "closes on:")
+}
+
+/// {case: [signals]} from one marked part ('opens on:' or 'closes on:') of a case line's parenthesis, in file order.
+fn case_marks(rules_text: Option<&str>, mark: &str) -> Vec<(String, Vec<String>)> {
+    static RX: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?m)^- \*\*L1 Case\W*\[([\w-]+)\]`?\s*\([\w-]+;([^)]*)\)").unwrap());
     let Some(text) = rules_text_or_file(rules_text) else { return vec![] };
     let mut out: Vec<(String, Vec<String>)> = vec![];
     for c in RX.captures_iter(&text) {
         let name = c[1].to_lowercase();
-        let sigs: Vec<String> = c[2].split(',').map(|s| s.trim().to_lowercase()).filter(|s| !s.is_empty()).collect();
+        let Some(part) = c[2].split(';').find_map(|p| p.trim().strip_prefix(mark)) else { continue };
+        let sigs: Vec<String> = part.split(',').map(|s| s.trim().to_lowercase()).filter(|s| !s.is_empty()).collect();
         match out.iter_mut().find(|(n, _)| *n == name) {
             Some(e) => e.1 = sigs,
             None => out.push((name, sigs)),

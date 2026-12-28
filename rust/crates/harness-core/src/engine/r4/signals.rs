@@ -334,6 +334,32 @@ pub fn _sig_upstream_ahead() -> String {
     foot_memo("upstream", upstream_status).filter(truthy).map_or(String::new(), |st| format!("{} has {} new commit(s)", pct_s(&st["up"]), st["behind"].as_i64().unwrap_or(0)))
 }
 
+
+/// True once a pull lies behind the chat: not in this run, and before the user's current prompt began where the host counts prompts, so the chat had the rest of that prompt to read what came in and tell the user.
+fn pull_is_behind(pulled_at: f64, this_run: bool, prompt_began: Option<f64>) -> bool {
+    pulled_at > 0.0 && !this_run && prompt_began.map_or(true, |b| b > pulled_at)
+}
+
+pub fn _sig_caught_up() -> String {
+    let this_run = crate::engine::r1::footer_git::pulled_now();
+    if this_run && FAIL_KINDS.lock().unwrap().contains("git") {
+        // Comment (decision): a pull that was refused or failed brought nothing in, so the procedure behind "I'm back" is not done
+        crate::engine::r1::footer_git::note_pull(None);
+        return String::new();
+    }
+    let at = session_rec().get("pulled_at").and_then(Value::as_f64).unwrap_or(0.0);
+    let began = if crate::engine::r3::agent_mode() {
+        let hid = crate::engine::r3::host_session_id();
+        Some(load_json(&crate::engine::r3::agent_turn_path(), json!({}))["hosts"][hid.as_str()]["turn_at"].as_f64().unwrap_or(0.0)).filter(|_| !hid.is_empty())
+    } else {
+        None
+    };
+    if !pull_is_behind(at, this_run, began) || !_sig_upstream_ahead().is_empty() {
+        return String::new();
+    }
+    "the pull was done in an earlier prompt and nothing more waits upstream".into()
+}
+
 pub fn _sig_solo_others() -> String {
     let n = foot_memo("solo-others", solo_foreign_commits).len();
     if n > 0 { format!("{} commit(s) made elsewhere at the same time", n) } else { String::new() }
@@ -505,6 +531,7 @@ static TABLE: LazyLock<SignalTable> = LazyLock::new(|| {
     signal(t, "git-account", "the pinned git account is no longer signed in, or the fetch could not sign in without a pin", _sig_git_account);
     signal(t, "unpushed-old", "this checkout has commits its upstream lacks, the oldest more than a day old", _sig_unpushed_old);
     signal(t, "upstream-ahead", "the upstream has commits this checkout lacks (as of the last fetch)", _sig_upstream_ahead);
+    signal(t, "caught-up", "this chat's last pull ended in an earlier prompt than this one, and the upstream has nothing more", _sig_caught_up);
     signal(t, "solo-others", "solo mode is on and the upstream got commits made elsewhere while this machine held unpushed work, not shown yet", _sig_solo_others);
     signal(t, "work-mode-unset", "a git project with no solo or collaboration choice made on this machine", _sig_work_mode_unset);
     signal(t, "parked-work", "a remote branch holds commits no branch in this checkout has (likely work pushed from another machine)", _sig_parked_work);
@@ -553,6 +580,15 @@ mod tests {
     use std::process::Command;
 
     #[test]
+    fn a_pull_counts_from_the_next_prompt_on() {
+        assert!(!pull_is_behind(0.0, false, Some(50.0)), "never pulled");
+        assert!(!pull_is_behind(40.0, true, None), "the run that pulls");
+        assert!(!pull_is_behind(40.0, false, Some(30.0)), "a later run of the prompt that pulled: the rest of the procedure is still open");
+        assert!(pull_is_behind(40.0, false, Some(50.0)), "the user's next prompt");
+        assert!(pull_is_behind(40.0, false, None), "a manual chat: its next script is its next prompt");
+    }
+
+    #[test]
     fn signal_table_and_catalog_match_python() {
         let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../../..");
         let rules = std::fs::read_to_string(format!("{}/workflow_commands.txt", root)).unwrap_or_default().replace("\r\n", "\n");
@@ -562,8 +598,10 @@ mod tests {
         let Ok(out) = Command::new("python3").arg("-c").arg(&py).output() else { return };
         assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
         let want: Value = serde_json::from_slice(&out.stdout).unwrap();
-        assert_eq!(json!(*LAYER_SIGNALS), want[0], "LAYER_SIGNALS");
-        let groups: Vec<Value> = LAYER_SIGNALS.iter().map(|(n, _)| json!([n, SIGNAL_GROUP[n]])).collect();
+        // Comment (constraint): harness.py is frozen, so signals added since are compared without it
+        let ours: Vec<_> = LAYER_SIGNALS.iter().filter(|(n, _)| *n != "caught-up").cloned().collect();
+        assert_eq!(json!(ours), want[0], "LAYER_SIGNALS");
+        let groups: Vec<Value> = ours.iter().map(|(n, _)| json!([n, SIGNAL_GROUP[n]])).collect();
         assert_eq!(json!(groups), want[1], "SIGNAL_GROUP");
         assert_eq!(json!(*SIGNAL_SECTIONS), want[2], "SIGNAL_SECTIONS");
         let cat: Vec<Value> = rule_catalog(Some(&sample)).into_iter().map(|(k, (s, b))| json!([k, [s, b]])).collect();

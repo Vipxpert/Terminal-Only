@@ -78,6 +78,7 @@ pub fn layers_core(rules_text: &str) -> (Vec<Value>, Vec<String>) {
     let uniq: BTreeSet<&String> = names.iter().copied().collect();
     problems.extend(uniq.into_iter().filter(|n| names.iter().filter(|x| **x == *n).count() > 1).map(|n| format!("case {} is written twice", n)));
     let sigs = crate::engine::r4b::cases::case_signals(Some(rules_text));
+    let closes = crate::engine::r4b::cases::case_closes(Some(rules_text));
     let sig_of = |n: &str| sigs.iter().find(|s| s.0 == n).map(|s| s.1.clone()).unwrap_or_default();
     let mut kids: BTreeMap<String, Vec<(String, String, String, Vec<String>)>> = BTreeMap::new();
     for (n, p, t, b) in &cases {
@@ -96,7 +97,7 @@ pub fn layers_core(rules_text: &str) -> (Vec<Value>, Vec<String>) {
         let mut layers = vec![json!({"id": "trigger", "text": "", "exits": if t.is_empty() { json!([]) } else { json!([{"when": {"words": t}, "go": "open"}]) }})];
         let mut done = HashSet::new();
         add_case_layer(&mut layers, &mut done, &kids, "open", b, n, 0);
-        rules.push(json!({"id": format!("case:{}", n), "kind": "case", "layers": layers, "exits": [{"when": {"words": "the situation is handled"}, "go": "first"}]}));
+        rules.push(json!({"id": format!("case:{}", n), "kind": "case", "layers": layers, "exits": super::rule_ops::case_exits(&closes, n)}));
     }
     let mut catalog = rule_catalog(Some(rules_text));
     catalog.sort_by(|a, b| a.0.cmp(&b.0));
@@ -229,7 +230,8 @@ mod tests {
         let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../../..");
         let rules = std::fs::read_to_string(format!("{}/workflow_commands.txt", root)).unwrap_or_default().replace("\r\n", "\n");
         let extra = "\n- **L1 Brief [X-1]` (dirty)`: brief\n- **L1 Brief [X-9] (dirty) orphan\n- **L1 Rule [X-1] (no-git)`: one\n- **L1 Rule [X-1] (no-git) again\n- **L1 Case [zz] (top) when it rains:** `open`\n- **L1 Case [zz-a] (zz) when wet:** `kid`\n- **L1 Case [zz-b] (gone) when x:** `orphan`\n- **L1 Case [zz] (top; opens on: dirty, Ledger) when twice:** `b`\n";
-        let sample = format!("{}{}", rules, extra);
+        // Comment (constraint): the frozen harness.py does not know 'closes on:', so the two are compared without it
+        let sample = regex::Regex::new(r"; closes on:[^;)]*").unwrap().replace_all(&format!("{}{}", rules, extra), "").to_string();
         let path = std::env::temp_dir().join("r4_layers_core.txt");
         std::fs::write(&path, &sample).unwrap();
         let py = format!("import sys, json; sys.path.insert(0, {:?} + '/archive'); import harness as h\nt = open({:?}, encoding='utf-8').read()\nr, p = h.layers_core(t)\nc = h.l1_cases(t)\nprint(json.dumps([r, p, c, h.case_signals(t), h.case_index(c), h.layer_skill_core({{'id': 1, 'x': 2, 'rules': []}})]))", root, path.to_string_lossy());

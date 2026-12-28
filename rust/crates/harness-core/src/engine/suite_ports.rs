@@ -406,6 +406,11 @@ fn case_open_signals() {
     let real = case_signals(Some(&rules_text()));
     let unknown: Vec<_> = real.iter().flat_map(|(_, s)| s.iter()).filter(|s| !LAYER_SIGNALS.iter().any(|(n, _)| n == s)).collect();
     assert!(!real.is_empty() && unknown.is_empty(), "every signal a real case opens on is in the table: {unknown:?}");
+    let both = "- **L1 Case - `[c]` (top; opens on: deadlock; closes on: caught-up) when z:** `do C`\n";
+    let closes = |t: &str| crate::engine::r4b::cases::case_closes(Some(t));
+    assert_eq!((l1_cases(Some(both)), case_signals(Some(both)), closes(both)), (vec![t("c", "top", "z", "do C")], vec![("c".to_string(), vec!["deadlock".to_string()])], vec![("c".to_string(), vec!["caught-up".to_string()])]), "a case line names what opens it and what closes it");
+    let real_closes = closes(&rules_text());
+    assert!(real_closes.iter().any(|(n, s)| n == "returned" && *s == ["caught-up"]) && real_closes.iter().flat_map(|(_, s)| s).all(|s| LAYER_SIGNALS.iter().any(|(n, _)| n == s)), "every signal a real case closes on is in the table: {real_closes:?}");
     let of = |c: &str| real.iter().find(|(n, _)| n == c).map(|(_, s)| s.clone()).unwrap_or_default();
     assert!(of("coordination").contains(&"work-inherited".to_string()) && of("coordination-borrow").contains(&"work-borrowed".to_string()), "the coordination cases open on the session signals: {real:?}");
 }

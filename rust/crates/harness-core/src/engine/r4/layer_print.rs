@@ -164,6 +164,9 @@ pub fn layered_skill_rules() -> Vec<(String, String)> {
                     if f.get("also").map_or(false, truthy) {
                         layer_fan_out(Some(&f), &py_str(&sk["id"]), &py_str(&n["why"]));
                     }
+                    if r.get("kind") == Some(&json!("case")) && n["at"] == r["layers"][0]["id"] && n["at"] != pos["at"] {
+                        print(&format!("  [RULE MOVED] {}: back to its brief: its procedure is done ({}), so only its condition stays, until it holds again", key, py_str(&n["why"])));
+                    }
                 }
                 n
             };

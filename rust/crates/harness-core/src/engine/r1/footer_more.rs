@@ -109,6 +109,8 @@ pub fn allow_parked_branch_cli() -> Result<i32, String> {
         println!("Usage: --allow-parked <remote/branch>");
         return Ok(1);
     }
+    // Comment (invariant): this option runs before the harness picked its state folder, so it asks for this checkout's own: the default '.git/llm_harness' crashed in a worktree, where .git is a file, and elsewhere wrote a list no run reads
+    super::gset(&HARNESS_DIR, &crate::storage::own_state_dir(std::path::Path::new(".")).to_string_lossy());
     save_parked_allow(&branch)?;
     println!("  [PARKED ALLOWED] edits overlapping {branch} are now allowed in this checkout");
     Ok(0)

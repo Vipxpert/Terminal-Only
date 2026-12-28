@@ -24,6 +24,45 @@ def run(ws, session, body):
     return p.stdout + p.stderr
 
 
+def returned_goes_back_to_its_brief():
+    """N066: the rule behind "I'm back" is open while its procedure is being done; after the pull, from the next prompt on, only its condition is left."""
+    def git(cwd, *args):
+        subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", "-c", "init.defaultBranch=main"] + list(args), cwd=cwd, check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    with tempfile.TemporaryDirectory() as root:
+        here, other = os.path.join(root, "here"), os.path.join(root, "other")
+        git(root, "init", "-q", "--bare", "r.git")
+        git(root, "clone", "-q", "r.git", "here")
+        with open(os.path.join(here, "f.txt"), "w") as f:
+            f.write("1\n")
+        git(here, "add", "f.txt")
+        git(here, "commit", "-qm", "one")
+        git(here, "push", "-q", "-u", "origin", "HEAD:main")
+        git(root, "clone", "-q", "r.git", "other")
+        moved = "[RULE MOVED] case/returned: back to its brief"
+        run(here, "solo", "@LIST_DIR /")
+        run(here, "solo", "@GIT_PULL")
+        run(here, "solo", "@LIST_DIR /")
+        out = run(here, "solo", "@RULE_GO case/returned 1 | the user is back")
+        check("the user's words open the rule with its procedure", "[RULE MOVED] case/returned: from layer" in out and "@GIT_PULL" in out, out[-3000:])
+        out = run(here, "solo", "@LIST_DIR /")
+        check("a pull from before the break does not close it", moved not in out, out[-3000:])
+        with open(os.path.join(other, "g.txt"), "w") as f:
+            f.write("2\n")
+        git(other, "add", "g.txt")
+        git(other, "commit", "-qm", "two")
+        git(other, "push", "-q", "origin", "HEAD:main")
+        git(here, "fetch", "-q", "origin")
+        out = run(here, "solo", "@GIT_PULL\n@RUN_BLOCK\necho \"read after the pull: $(cat g.txt)\"\n@END_RUN_BLOCK")
+        check("a read in the same script sees what the pull brought in", "read after the pull: 2" in out, out[-3000:])
+        check("the run that pulls leaves it open: what came in is not told yet", os.path.exists(os.path.join(here, "g.txt")) and moved not in out, out[-3000:])
+        out = run(here, "solo", "@LIST_DIR /")
+        check("the next prompt finds it back at its brief, with the reason", moved in out, out[-3000:])
+        out = run(here, "solo", "@L1_REFRESH test | High")
+        check("a refresh then gives back no open layer of it", "=== CASE case/returned" not in out, out[-3000:])
+        out = run(here, "solo", "@RULE_GO case/returned 1 | back again")
+        check("its condition opens it again the next time", "[RULE MOVED] case/returned: from layer" in out, out[-3000:])
+
+
 def main():
     spec = importlib.util.spec_from_file_location("harness_under_test", HARNESS)
     h = importlib.util.module_from_spec(spec)
@@ -35,7 +74,10 @@ def main():
     text = "- **L1 Case - `[a]` (top; opens on: deadlock, work-lent) when x happens:** `do A`\n- **L1 Case - `[b]` (a) when y:** `do B`\n"
     if h is not None: check("a case line with signals still parses into name, parent, trigger and body", h.l1_cases(text) == [("a", "top", "x happens", "do A"), ("b", "a", "y", "do B")], h.l1_cases(text))
     if h is not None: check("case_signals reads the signals of the cases that name them", h.case_signals(text) == {"a": ["deadlock", "work-lent"]}, h.case_signals(text))
-    real = h.case_signals() if h is not None else {}
+    # Comment (constraint): the frozen harness.py stands in archive/, away from the rules it reads by itself, so it is given them
+    with open(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "workflow_commands.txt"), encoding="utf-8") as f:
+        rules = f.read()
+    real = h.case_signals(rules) if h is not None else {}
     unknown = sorted({s for sigs in real.values() for s in sigs if s not in h.LAYER_SIGNALS}) if h is not None else []
     if h is not None: check("every signal a real case opens on is in the signal table", real and not unknown, (real, unknown))
     if h is not None: check("the coordination cases open on the session signals", "work-inherited" in real.get("coordination", []) and "work-borrowed" in real.get("coordination-borrow", []), real)
@@ -67,6 +109,7 @@ def main():
         check("a worker in a project with an advisor gets only the short advisor case, not the whole coordination case", "[CASE OPENED] the harness opened case coordination-advisor, since alpha is the project's advisor" in out and "never wait on it for local work" in out and "=== CASE coordination: when" not in out, out[-3000:])
         out = run(ws, "alpha", "@LIST_DIR /")
         check("the advisor itself gets it with its own reason", "[CASE OPENED] the harness opened case coordination-advisor, since this chat is the project's advisor" in out and "change no product code" in out, out[-3000:])
+    returned_goes_back_to_its_brief()
     print("case open: %d/%d checks passed" % (sum(RESULTS), len(RESULTS)))
     return 0 if all(RESULTS) else 1
 

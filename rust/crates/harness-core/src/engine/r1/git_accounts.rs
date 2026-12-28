@@ -138,21 +138,40 @@ pub fn repo_guard(what: &str, clean: bool, alone: bool) -> String {
         // Comment (decision): a session lent to the current chat is paused while borrowed, so it must not block the borrower's repo ops (pull/merge/branch)
         // Comment (decision): a merge the user had approved was refused for 15 minutes after the other chat had committed, pushed and released its files (2026-12-22): a pull or merge only waits for a chat that holds files (the clean check above covers uncommitted ones), while a branch switch still waits for one that only reads
         let reading_counts = what.starts_with("switching");
+        // Comment (decision): owner 2026-12-28 ("the last interaction with agy was wrap it up and that should not have left you with frictions like that"): a chat that had wrapped up still held one committed file, and its claim alone refused a pull on a clean checkout. A pull or merge changes nothing uncommitted (the clean check above), so it waits only for a chat at work now: one whose turn runs, or, where the host marks no end of a turn, one active in the last minutes
+        let bringing_in = what.starts_with("pulling") || what.starts_with("merging");
+        let idle = |nm: &str, rec: &Value| match crate::engine::r2::deskalert::desk_chat_state(nm) {
+            Some((kind, _)) if kind == "done" => true,
+            Some((kind, _)) if kind == "working" => false,
+            _ => t - rec.get("last_active").and_then(Value::as_f64).unwrap_or(0.0) >= ACTIVE_S as f64,
+        };
         let reg = load_json(&sessions_path(), json!({}));
-        let mut busy: Vec<String> = reg.as_object().map_or(Vec::new(), |m| {
+        let mut busy: Vec<(String, String)> = reg.as_object().map_or(Vec::new(), |m| {
             m.iter()
                 .filter(|(nm, rec)| {
                     Some(nm.as_str()) != cs.as_deref()
                         && !works_elsewhere(rec, std::path::Path::new("."))
                         && rec.get("lent").filter(|l| truthy(l)).and_then(|l| l.get("to")).and_then(Value::as_str) != cs.as_deref()
+                        && !(bringing_in && idle(nm, rec))
                         && (rec.get("scope").map_or(false, truthy) || (reading_counts && t - rec.get("last_active").and_then(Value::as_f64).unwrap_or(0.0) < ACTIVE_S as f64))
                 })
-                .map(|(nm, _)| nm.clone())
+                .map(|(nm, rec)| {
+                    let held: Vec<&str> = rec.get("scope").and_then(|s| s.get("paths")).and_then(Value::as_array).map_or(Vec::new(), |a| a.iter().filter_map(Value::as_str).collect());
+                    let files = match held.len() {
+                        0 => "holds no files".to_string(),
+                        1 | 2 => format!("holds {}", held.join(", ")),
+                        n => format!("holds {} +{} more", held[..2].join(", "), n - 2),
+                    };
+                    let mins = ((t - rec.get("last_active").and_then(Value::as_f64).unwrap_or(0.0)) / 60.0).max(0.0);
+                    let age = if mins < 60.0 { format!("{}m", mins as i64) } else if mins < 2880.0 { format!("{}h", (mins / 60.0) as i64) } else { format!("{}d", (mins / 1440.0) as i64) };
+                    (nm.clone(), format!("{nm} {files}, last active {age} ago"))
+                })
                 .collect()
         });
         busy.sort();
         if !busy.is_empty() {
-            return format!("other chats are active in this checkout ({}), and {} would change the files under them; give each branch its own folder with @GIT_WORKTREE add instead", busy.join(", "), what);
+            let (names, held): (Vec<String>, Vec<String>) = busy.into_iter().unzip();
+            return format!("other chats are active in this checkout ({}), and {} would change the files under them ({}); give each branch its own folder with @GIT_WORKTREE add instead", names.join(", "), what, held.join("; "));
         }
     }
     String::new()
