@@ -236,6 +236,64 @@ pub fn desk_retry_fits(item: &Value, shown: &[String]) -> bool {
     splitlines(&if truthy(sc) { py_str(sc) } else { String::new() }).iter().any(|l| desk_needs_console(l))
 }
 
+/// The part of a script a retry runs again: its commands that failed or never ran, and a commit or push that was held for them; None when the output does not tell them apart.
+// Comment (decision): owner 2026-12-28: after a missed ssh password the retry sent the whole script again, so an edit that had gone in was refused the second time and the ssh command was skipped
+pub fn retry_script(script: &str, shown: &[String]) -> Option<String> {
+    static COLOR: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\x1b\[[0-9;?]*[A-Za-z]").unwrap());
+    static WORD: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^\s*@([A-Z][A-Z0-9_]*)\b").unwrap());
+    static EXIT: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^\s*\[exit (-?\d+) \|").unwrap());
+    let mut passed: Vec<bool> = vec![];
+    let mut held = (false, false);
+    for l in shown {
+        let l = COLOR.replace_all(l, "");
+        if l.starts_with("=== RUN: ") {
+            passed.push(false);
+        } else if let (Some(c), Some(last)) = (EXIT.captures(&l), passed.last_mut()) {
+            *last = &c[1] == "0";
+        }
+        held.0 |= l.contains("[COMMIT HELD]");
+        held.1 |= l.contains("[PUSH HELD]");
+    }
+    let (mut out, mut runs, mut kept) = (vec![], 0, 0);
+    // The line that ends the block being read, and whether the block is kept
+    let mut block: Option<(String, bool)> = None;
+    for l in splitlines(script) {
+        if let Some((end, keep)) = &block {
+            let (over, keep) = (l.trim() == end, *keep);
+            if keep {
+                out.push(l);
+            }
+            if over {
+                block = None;
+            }
+            continue;
+        }
+        let Some(word) = WORD.captures(&l).map(|c| c[1].to_string()) else { continue };
+        let keep = match word.as_str() {
+            "SCRIPT" | "SESSION" | "WORKSPACE" => true,
+            "RUN" | "RUN_ALWAYS" | "RUN_BLOCK" => {
+                runs += 1;
+                let again = passed.get(runs - 1) == Some(&false);
+                kept += again as usize;
+                again
+            }
+            "GIT_COMMIT" => held.0 && runs > 0,
+            "GIT_PUSH" => held.1 && runs > 0,
+            "CONFIRM" => return None,
+            _ => false,
+        };
+        block = match word.as_str() {
+            "RUN_BLOCK" | "GIT_COMMIT" | "NEW_FILE" | "PREFETCH" => Some((format!("@END_{word}"), keep)),
+            "TEXT_REPLACE" | "HUNK" => Some(("=== END ===".to_string(), false)),
+            _ => None,
+        };
+        if keep {
+            out.push(l);
+        }
+    }
+    (kept > 0 && runs == passed.len() && block.is_none()).then(|| out.join("\n") + "\n")
+}
+
 static PSQ_INLINE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"(?i)\b(?:python3?|py|node|ruby|perl)(?:\.exe)?\s+-[ce]\s+""#).unwrap());
 static PSQ_DOLLAR: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#""[^"]*\\\$[^"]*""#).unwrap());
 
@@ -265,6 +323,28 @@ pub fn desk_needs_console(cmd: &str) -> bool {
     let w = w.trim_matches(['\'', '"']).replace('\\', "/");
     let base = w.rsplit('/').next().unwrap_or("");
     DESK_CONSOLE_PROGRAMS.contains(&splitext_root(base).to_lowercase().as_str())
+}
+
+#[cfg(test)]
+mod retry_tests {
+    use super::*;
+
+    const SCRIPT: &str = "@SCRIPT [CR: x]\n@WORKSPACE x:/p\n@SESSION s | t\n@SCOPE t | a.py\n@TEXT_REPLACE /a.py\n=== OLD ===\n@RUN not a command\n=== NEW ===\ny\n=== END ===\n@NEW_FILE /b.txt\n@RUN nor this\n@END_NEW_FILE\n@RUN make\n@RUN ssh -t pi@h sudo systemctl restart x\n@RUN_BLOCK\nssh pi@h true\n@END_RUN_BLOCK\n@GIT_COMMIT fix: x\n/a.py\n@END_GIT_COMMIT\n@GIT_PUSH\n@DESK --recommend y | w\n";
+
+    fn lines(s: &str) -> Vec<String> {
+        s.lines().map(String::from).collect()
+    }
+
+    #[test]
+    fn a_retry_runs_only_what_failed_or_was_held() {
+        let shown = lines("=== RUN: make ===\n  [exit 0 | 1.0s]\n\x1b[36m=== RUN: ssh -t pi@h sudo ===\x1b[0m\n  Connection closed by h port 22\n\x1b[2m  [exit 255 | 120.0s]\x1b[0m\n=== RUN: ssh pi@h true ===\n  [exit 0 | 1.0s]\n  [COMMIT HELD] the @GIT_COMMIT");
+        let again = retry_script(SCRIPT, &shown).unwrap();
+        assert_eq!(again, "@SCRIPT [CR: x]\n@WORKSPACE x:/p\n@SESSION s | t\n@RUN ssh -t pi@h sudo systemctl restart x\n@GIT_COMMIT fix: x\n/a.py\n@END_GIT_COMMIT\n");
+        let twice = retry_script(&again, &lines("=== RUN: ssh ===\n  [exit 255 | 1s]\n  [PUSH HELD] x\n  [COMMIT HELD] x")).unwrap();
+        assert_eq!(twice, again, "a second retry is the same");
+        assert!(!retry_script(SCRIPT, &lines("=== RUN: a ===\n [exit 0 | 1s]\n=== RUN: b ===\n [exit 0 | 1s]\n=== RUN: c ===\n [exit 1 | 1s]")).unwrap().contains("@GIT_COMMIT"), "a commit that was made is not made again");
+        assert_eq!(retry_script(SCRIPT, &lines("=== RUN: a ===\n [exit 1 | 1s]")), None, "output that does not match the script tells nothing");
+    }
 }
 
 #[cfg(test)]

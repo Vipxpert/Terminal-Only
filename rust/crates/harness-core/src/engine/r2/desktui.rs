@@ -758,7 +758,9 @@ fn console_run(item: &Value, session: &str, frame: &DeskFrame, out: &mut dyn Wri
     // Comment (decision): Windows ssh.exe alters CONIN$/CONOUT$ modes (leaving VT input on so arrows stop scrolling, or dropping VT output/alt-screen so fixed guides vanish, 2026-12-11); snapshot and restore both handles around the console run
     let win_modes = if term.real { win_console_modes() } else { None };
     term.raw(false);
+    let mut item = item.clone();
     loop {
+        let item = &mut item;
         if !truthy(vget(item, "console")) {
             desk_act(item, "y", false, None, None);
             break;
@@ -790,7 +792,12 @@ fn console_run(item: &Value, session: &str, frame: &DeskFrame, out: &mut dyn Wri
         for p in [rp.clone(), format!("{rp}.claim")] {
             let _ = std::fs::remove_file(p);
         }
-        println!("\n{}", paint(&format!("=== retrying {} from chat {session} ===", desk_item_summary(item)), "1;36"));
+        let again = retry_script(&vtext(vget(item, "script")), &shown);
+        let whole = again.is_none();
+        if let Some(s) = again {
+            item["script"] = json!(s);
+        }
+        println!("\n{}", paint(&format!("=== retrying {} from chat {session}{} ===", desk_item_summary(item), if whole { "" } else { " (only what failed; the edits of the first try are not repeated)" }), "1;36"));
     }
     if win_modes.is_some() {
         win_restore_console_modes(win_modes);

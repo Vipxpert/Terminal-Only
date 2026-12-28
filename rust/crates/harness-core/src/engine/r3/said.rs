@@ -275,6 +275,11 @@ pub fn since_text(jsonl: &str, after: u64, max: usize) -> String {
     out
 }
 
+/// True when this chat's host noted a transcript that is there, so its earlier messages can be read at all.
+pub fn has_transcript() -> bool {
+    noted_transcript(&crate::engine::r3::agentrun::host_session_id()).is_some_and(|p| std::path::Path::new(&p).is_file())
+}
+
 /// @SAID's slice 3 for this chat: since_text over its own noted transcript; empty when nothing is noted or nothing is new.
 pub fn since_for_this_chat(after: u64, max: usize) -> String {
     let sid = crate::engine::r3::agentrun::host_session_id();

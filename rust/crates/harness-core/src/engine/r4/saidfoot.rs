@@ -21,10 +21,13 @@ pub fn said_after() -> u64 {
     if base.is_empty() {
         return 0;
     }
+    // Comment (invariant): work done on the base branch itself never lands by a merge into it, so there is nothing to look up
+    if git(&["symbolic-ref", "--quiet", "--short", "HEAD"]).as_deref() == Some(base.as_str()) {
+        return 0;
+    }
+    let Some(log) = git(&["log", &base, "--merges", "-n", "200", "--format=%ct %P"]).filter(|l| !l.is_empty()) else { return 0 };
     let Some(mine) = git(&["rev-list", "--first-parent", "-n", "3000", "HEAD"]) else { return 0 };
-    let mine: HashSet<&str> = mine.lines().collect();
-    let Some(log) = git(&["log", &base, "--merges", "-n", "200", "--format=%ct %P"]) else { return 0 };
-    merged_at(&log, &mine)
+    merged_at(&log, &mine.lines().collect())
 }
 
 /// The newest merge in `log` ('<time> <parent1> <parent2>' lines, newest first) whose second parent is on `mine`, this branch's first-parent line; 0 for none.
@@ -69,10 +72,17 @@ pub fn said_named_in() -> String {
 
 /// What the first run after a compaction prints: the user's words since `said_after`, at most 10.
 pub fn since_after_compaction() -> String {
+    if !crate::engine::r3::said::has_transcript() {
+        return String::new();
+    }
     crate::engine::r3::said::since_for_this_chat(said_after(), 10)
 }
 
 /// The NOT TAKEN UP footer lines of a prompt's first run, at most 5 and one for the rest.
 pub fn not_taken_up() -> Vec<String> {
+    // Comment (constraint): the history and the specs are read only for a chat whose messages can be read; on an SSHFS drive the history alone took 15 s of a run in a chat that has no transcript (2026-12-28)
+    if !crate::engine::r3::said::has_transcript() {
+        return Vec::new();
+    }
     crate::engine::r3::said::not_taken_up_for_this_chat(said_after(), &said_named_in(), 5)
 }
