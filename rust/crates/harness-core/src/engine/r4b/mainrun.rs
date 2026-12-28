@@ -824,11 +824,7 @@ fn script_body(mut p: Value, raw_txt: String, shell: String, mut state: Value, t
     if t(&p, "attach") {
         attach_directive(&p);
     }
-    send_messages(&mut p)?;
-    crate::engine::r3::passreads::pass(&p)?;
-    apply_msg_acks(&p)?;
-    crate::engine::r3::passreads::take(&mut p)?;
-    print_ping(&p);
+    // Comment (order): PM-504 (2026-12-24): @SPLIT and @DELEGATE (send_messages) hand over files from this chat's scope, so an @SCOPE in the same script is claimed first; it ran after them, and '@SCOPE a | /x.txt' + '@SPLIT w1 | ... | /x.txt | ...' said the files could not move
     // Comment (order): @ROLE ran above, before @SCOPE, so a manual-chat script with '@ROLE ba' + '@SCOPE ... | docs/...' confirms [y/N] first and claims scope in the same run
     if !vget(&p, "scope").is_null() {
         let mut q = p.clone();
@@ -839,6 +835,11 @@ fn script_body(mut p: Value, raw_txt: String, shell: String, mut state: Value, t
             p["scope_refused"] = json!(true);
         }
     }
+    send_messages(&mut p)?;
+    crate::engine::r3::passreads::pass(&p)?;
+    apply_msg_acks(&p)?;
+    crate::engine::r3::passreads::take(&mut p)?;
+    print_ping(&p);
     expand_rename_ops(&mut p);
     expand_copy_from_ops(&mut p);
     guard_attached_ops(&mut p);
