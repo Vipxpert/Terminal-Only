@@ -2608,7 +2608,9 @@
                             ├── peermsg() (L34-L34)
                             ├── messages() (L36-L36)
                             ├── waits() (L38-L38)
+                            ├── address() (L40-L40)
                             ├── msgsend() (L40-L40)
+                            ├── msgtext() (L42-L42)
                             ├── enforce() (L42-L42)
                             ├── glossary() (L44-L44)
                             ├── swarmext() (L46-L46)
@@ -2913,7 +2915,7 @@
                                 ├── the_cut_is_the_last_run_that_left_nothing_open() (L272-L283)
                                 ├── landed_work_gives_words_and_no_reads() (L286-L291)
                                 └── room_is_kept_and_what_did_not_fit_is_named() (L294-L303)
-                        └── ctxview.rs
+                        ├── ctxview.rs
                             ├── Piece() (L32-L43)
                             ├── Run() (L47-L58)
                             ├── Window() (L62-L66)
@@ -2949,6 +2951,11 @@
                                 ├── a_command_is_judged_by_the_programs_it_starts() (L573-L577)
                                 ├── a_script_run_again_with_redo_is_not_written_twice() (L580-L585)
                                 └── what_a_cut_kept_back_is_not_counted_as_shown() (L588-L594)
+                        └── address.rs
+                            ├── record_in() (L15-L19)
+                            ├── chat_at() (L22-L29)
+                            ├── reach() (L32-L38)
+                            └── ready_for_main() (L41-L72)
                     ├── /r2
                         ├── deskact.rs
                             ├── desk_exit_log() (L23-L29)
@@ -7392,6 +7399,7 @@
     ├── rust_command_test.py (the launcher and 'llm_harness --engine' behave the same, and the hooks name and accept exactly the two harness calls)
     ├── groups_test.py (@GROUP over two worktrees: making, joining, one answerer, copies that wake nobody, polls, and what only the user may change)
     ├── carry_sessions_test.py (the Carry sessions setting on, redact, off decides what chats write into committed session files, in a worktree too)
+    ├── chat_address_test.py (a sent message names the app and folder of the chat it is for, and work main lacks names the chat that merges it)
     ├── rust_command_test.py (a chat's script through the launcher and through the Rust program itself does the same)
     ├── install_branch_test.py (run.sh installs a work branch as it is; an install the harness starts never opens the menu)
         └── check() (L18-L22)
