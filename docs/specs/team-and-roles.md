@@ -2,6 +2,8 @@
 
 Status: requirements from the owner's review of the first real team preview (2026-12-22). Items marked PROPOSED are the leader's suggestion and wait for the owner. The page itself follows [web-ui.md](web-ui.md).
 
+Each part below carries its own `State:` line (docs/specs/layered-writing.md, "A description says how far it is"). A part without one has not been checked against the code since 2026-12-24.
+
 ## 1. Privilege, role and name are three things
 
 - **Privilege** (leader, worker, advisor) is what a session may do. A session holds any mix, and the harness enforces it.
@@ -11,6 +13,14 @@ Status: requirements from the owner's review of the first real team preview (202
 - A member with no stated privileges gets worker+advisor, the same default as any session.
 
 ## 1b. A role is what it delivers and how it ends
+
+State: built, not on main (59ebb8f, 3941181). Seen live: refused without a role, the right description after @ROLE. Open: the gate on the desk path, and the test for every way a role arrives.
+
+Owner, 2026-12-24, on their earlier words "what is important is the roles that exit correctly on the role received": "Ok RULE that exit correctly on role received is the correct wording here. The responsibility description appears correctly on the role received."
+
+- What that means: "exit" is the exit of a layered rule. Receiving a role is the signal, and the rule exits to that role's own layer, so the description of its responsibility appears at that moment, the right one, in full, and no other role's. It holds for every way to receive a role: picked with @ROLE, given by an approved team, set by the owner on the page or in the desk tab, taken over with a session, and again after a compaction. When the role changes, the old description leaves and the new one appears.
+- What was misread: until 2026-12-24 this section took the words to mean that every role has an end. The "Ends when" column and the hand-over below are the chat's own addition; they stay unless the owner takes them out, and they never stand in for the owner's point above.
+- Done when: a test for each of those ways shows the right description at once, and none of another role.
 
 Owner, 2026-12-22: no session is a pure advisor, worker or leader, and an advisor may draft a prototype. What matters is that a session ends correctly on the role it received. The case behind it: a layered-guide advisor settled its design, then "keep going" carried it into writing the Go, Python and Vue code, because nothing told it that its role was finished.
 
@@ -30,9 +40,18 @@ Owner, 2026-12-22: no session is a pure advisor, worker or leader, and an adviso
 - **At the end** the session hands its result to whoever does the next part and stops. When nobody has that part, it asks the owner who should.
 - **"Keep going"** ([L1-Pace]) covers only work inside the role. Taking on the next role's work is a change of role: said openly, and confirmed by the owner.
 - **The PO session prepares** priorities; the owner decides them.
-- **A session with no role** shows "no role yet" with a suggestion from its name and aim. Nothing is assigned silently.
+- **Every session has a role** (owner, 2026-12-24): a "no role yet" label was not enough, since no session ever picked one, so none was given its duties and they stayed passive. Until a session has picked, claiming files, edits, commits, merges and opening or handing work to others are refused; reading, messages and picking still work. The refusal names a suggestion from its name and aim and the line that picks it.
+- The chat picks by its aim, in the open: the output and the footer say what it picked. Changing a role it already has stays the owner's. This holds for sessions that exist today, for auto-shell and manual chats, and for workers, which get the role the approved team names.
+- `leader` is a role with its own duties, beside the privilege of the same name.
+- **Why this matters** (owner, 2026-12-23, in their words): "You are having 3 functional privileges but role only allowing only one FULL ROLE responsibility to be taken and it seems like you're taking the responsibility of a worker only. While you have 3 functional privileges, you have 2 prominent roles which is a leader and a worker at the same time, advisor is a small part of it only. A leader should evaluate the requirement according to the rule and I suspect that the prominent role set to you left that rule out?" The worker role was renamed developer the same day. The missing role is the cause and the skipped duty the effect: a session acts only on the duties of the roles it has recorded.
+- A session that leads and also builds has both roles, `leader` first and `developer` second, and owes both. It is no advisor unless it guides others on a scope or a technology of its own.
+- **The leader weighs solo or team before each new requirement and each next backlog item**, not once per request. "Take the next item" never means doing it alone unweighed.
+- A privilege given as a role is refused everywhere a role can be given, a team proposal included.
+- A role that no longer fits the work is caught too: when the files a session changes no longer fit its recorded role or area, the harness says so and asks for the role change first; the name follows from it (1c). How the fit is judged is open.
 
 ### 1c. The name follows the work
+
+State: building. The check and the record of a rename are built, not on main (be385be). Open: the question to the owner, and a rename that keeps trust, chat link and desk tab.
 
 Owner, 2026-12-23: the fear is drift, a session whose name no longer says what it does. So the harness checks it, not the AI's memory.
 
@@ -54,9 +73,33 @@ On the page:
 - A hand-over draws a line from the role that finished to the one that took over.
 - The owner sets or changes a session's role on its card.
 
+### 1e. A role acts by itself
+
+State: wanted, not built. The chat's reading of the owner's words, not confirmed by them.
+
+Owner, 2026-12-24: the sessions are too passive. The case behind it: a leader had open work, an idle worker and parts that touch different files, and still waited until the owner said that two workers are not enough.
+
+- **Every role has a next step the harness can see**, and names it before the session's turn ends: one footer line per role, `ROLE DUE: <role> | <what is due> | <the command that does it>`. It stays until the step is done or the owner's answer is what it waits for. It never lists what is merely possible.
+- **Leader**: a worker is idle while approved work is open -> give it the next part. Open parts touch different files and nobody holds them -> propose the team now. A worker reported -> merge, test, hand on. Two or three parts are ready -> land the round.
+- **Git holder**: work is reviewed but not on the base branch, or files belong to nobody -> settle it. Lines since the last tag make a release -> offer it.
+- **Developer**: tests pass and the work is committed -> report it and end, or take the next part of the same role.
+- **QA**: a part was delivered and not tested -> test it.
+- **UI advisor, BA, architect**: the owner accepted -> hand over to the builder and end. No builder has the part -> ask the leader, or the owner when there is none.
+- **PO, PM**: the open list changed -> put it in order and bring the owner the one choice that is theirs.
+- A role of the owner's own wording gives its next step when it is defined; without one it has no line.
+- What needs the owner's y is prepared completely and sent with a recommendation; everything else is done in the same turn.
+
+### 1f. What is stored (contract for engine and page)
+
+- `jobs`: a list, one entry per role: `{role, owes, state, to, why, accepted, due, at}`; `state` as below, `due` is the line of 1e or empty. An older record with `job` and `duty` reads as a list of one. The first entry is the role that gives the card its headline and colour.
+- `area`: free words, the left side of the name. `aliases`: older names that lead to this session.
+- `git_holder` in the project's shared state: `{session, since, by}`; `by` is `first`, `owner` or `handed`.
+
 First slice: the UI advisor, end to end, with the case above replayed as its test. Done when that session, told to keep going after its design was accepted, hands over instead of building.
 
 ### 1d. The git holder
+
+State: built, not on main (50bb3fb to 60ba930). Open: its commands in the script reader, and the desk option that moves it.
 
 Owner, 2026-12-23: the git duty is essential in every git project and has to begin somewhere, until it is split off. It must reach the same quality in a project of many manual chats as under one leader. The case behind it: a project with many chats, where a git chat opened late had to rebuild from the code what was pushed, whose files were left over and what belonged in the changelog. Only the session that did the work knows what changed; only one session may do the shared git work.
 

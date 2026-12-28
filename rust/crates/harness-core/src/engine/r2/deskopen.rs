@@ -294,6 +294,10 @@ pub fn desk_send(p: &mut Value, raw_txt: &str) -> bool {
     if session.is_empty() || !desk_available() {
         return false;
     }
+    // Comment (decision): an untrusted chat's own edits come here by themselves, one script after another, and the script is its own explanation; what a chat asks for with @DESK, or a trusted one sends here at all, is a question and says its answer
+    if (truthy(vget(p, "desk")) || crate::engine::r1::stubs::trusted()) && desk_unrecommended(p, "this script", false) {
+        return true;
+    }
     // Comment (order): the footer of this run shows the desk's result only to this session, so the session is named before the run ends here
     name_session(p);
     let ws = cwd();
@@ -317,6 +321,8 @@ pub fn desk_send(p: &mut Value, raw_txt: &str) -> bool {
             i
         }
     };
+    let mut item = item;
+    keep_recommendation(&mut item, p);
     print(&format!("  [DESK] {}: this script went to the tab 'chat {}' of this project's desk window, which shows it in colour against the files as they are now and asks the user y to run it as them or n to cancel. Nothing ran here.", if truthy(vget(p, "desk")) { "you asked to see this script first (@DESK)" } else { "auto-shell applies file and git changes only as the user" }, session));
     // Comment (decision): owner 2026-12-22: 90s timed out before slow answers or Docker builds finished and dropped auto-wakeup; default to 900s (15 min), still overridable via LLM_HARNESS_DESK_WAIT
     let wait = std::env::var("LLM_HARNESS_DESK_WAIT").ok().filter(|v| !v.is_empty()).and_then(|v| v.parse::<f64>().ok()).unwrap_or(900.0);

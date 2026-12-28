@@ -26,6 +26,73 @@ Owner, 2026-12-23: "layered rule" named both the whole family and one member of 
 - The footer shows the task in hand and how many more wait, so more notes do not mean longer footers.
 - Rule A is always on and short. Rule B waits unseen and opens only when a chat is about to write.
 
+## The user's words come first
+
+Owner, 2026-12-24: designs and nuances they had given were gone after a compaction, and they had to paste an old conversation back: "There need a change in philosophy here."
+
+**What went wrong.** The record was made for the next step, not for the thought behind it. Notes were asked to be a line or two, and one note for all work; a diagnosis became a title ("roles and names") with a place in a queue; what the owner required became a label ("shows no role yet"). A summary then summarised those titles. Nobody could see that something was missing, since only the shortened form was left.
+
+**The change.** The user's own words are the source, and the chat's reading of them is only a reading.
+
+1. **Quote, then interpret.** What the user asks, decides, corrects or explains is kept in their own words, with the reason they gave; below it, marked as the chat's reading, what it means for the work. Shortening is for the footer, never for the record.
+2. **One request, one todo.** It holds the quote, the reading, what is still open, and its Done when. A queue of titles is no record.
+3. **It lives where the work reads it.** A decision about a feature goes into that feature's spec in the same turn, before any building; the todo points to it. No new storage.
+4. **Whoever builds from it gets the quote**, not the leader's summary: a worker's brief names the todo and the spec section.
+5. **Finishing is measured against the quote.** Before a request is called done, its words are read again and each point is built, still open, or dropped by the user. A weaker version of what was asked is an open point, and is said.
+6. **A compaction loses nothing**: the first run after it prints the user's messages since the last landed round, from the host's own transcript, before the chat goes on.
+
+**What the harness does, so it does not rest on the chat's memory**
+
+- The turn hook sees every message of the user, and the host keeps the transcript; the harness stores only which messages were taken up. A message counts as taken up once a todo or a spec names it, or the chat says why nothing is to be kept (a yes, a question that was answered).
+- `NOT TAKEN UP: <time> "<first words>"` stays in the footer until then, a compaction included.
+- `@SAID [<words>]` prints the user's messages of this chat in full, newest first, from the transcript. Read-only; nothing of it goes into git, and what looks like a secret is masked.
+- A manual chat has no hook and no transcript here, so there rules 1 to 5 carry it, and the chat quotes the message in its script.
+
+Done when: after a compaction a chat answers what the user said about a feature, and why, without the user pasting anything; and a request that was only half recorded shows as not taken up.
+
+## A description says how far it is
+
+Owner, 2026-12-24: "Some of them might have been already partially implemented. This completion state could get lost if the status of those feature description is not tracked. The todo one track the task state."
+
+State: wanted. The lines in team-and-roles.md are written by hand until the check exists.
+
+- Two states, kept apart: a todo tracks the task, the feature's own description tracks how far the feature is. Closing the todo never removes the description.
+- Every part of a spec has one line under its heading: `State: wanted | building | built, not on main | on main`, with the commit, what was seen working, and what is open. `not confirmed by the owner` is said there too.
+- The case behind it: on 2026-12-24 desk channels were on main while their todos (N047, N049) were still open, and one request stood in two todos (N048, N050).
+- The harness keeps it true (to build): a commit names the part or todo it serves; when it reaches the base branch, the run shows each todo and State line that still says otherwise. It never marks something finished by itself: the todo's `Done when` has to be checked.
+- Done when: a test lands a commit that names a part and sees the stale line reported, and a todo whose work is on main can not stay open unnoticed.
+
+## A refresh gives the text back
+
+Owner, 2026-12-24: "The purpose of a refresh is to give back the exact text that would get lost. Including the layered content (skill, note, knowledge,...) with the exact exited stage before, the persistent things. Not to show that something is unchanged."
+
+Owner, the same day, on the goal: "The fix must simply be refresh it on refresh then."
+
+State: building, not on main. Built on the workers' branches: the goal, the notes and every reached layer come back, in the middle of a prompt and at a second and third refresh. Open: the host's limit in the plain mode, the listener taking held-back text, and naming a text that can not be found.
+
+How we read it:
+
+- A refresh is `@L1_REFRESH`, and the first run after the host compacted the chat. Both print the same things.
+- It prints the exact text, never a summary, a count, an id to look up, or a line saying that something is unchanged or was listed earlier.
+- What it prints: the session's aim, role with its description, and full scope; hand-outs, waits, contracts and unanswered messages; the goal; the user's notes and the chat's own todos; every piece of layered content the chat had open (rule, case, skill, note, knowledge), each at the layer it had reached, with that layer's text and its exits; the standing rules. The order is the leader's choice, not the owner's words; what matters in it is that the standing rules come last, because they are long and would push the rest out of the first output.
+- A refresh moves nothing: a piece that had left its first layer comes back at the layer it had reached, not at the first one.
+- When it does not fit in one output, the rest leads the next runs, in the same order, until all of it has been given. No later line may call a part unchanged before that part was printed.
+- Every output for a host stays under that host's limit, in every mode, measured as finally written, in characters and in bytes, with the harness's own lines counted. An output over the limit counts as not given.
+- A run that only waits (`@WAIT_MSG`) gives and marks nothing: the chat may never read its output.
+- Everything the chat reached comes back at every refresh, until it exits, is discarded or the session ends. An entry whose text can not be found is named, with where it was looked for.
+- Between refreshes the short "unchanged" lines stay: the text is still in the chat then.
+
+What was wrong on 2026-12-24, reproduced on the Rust engine:
+
+- `@L1_REFRESH` as a later run of a prompt printed neither the goal nor the notes, because the check for a repeated footer does not look at the refresh.
+- The host's compaction hook marks only sessions recorded in the folder it runs in. For a chat id with no session in that folder it answers "marked no matching session" and still says the next run will restore everything. A chat working in a worktree is such a case.
+- [L1-Restore] names the cases and knowledge that were open, and leaves the rereading to the chat.
+- A case opened before one refresh was missing from the next one.
+- Seen live in Claude Code: two lone refreshes wrote 30.9 KB and 30.7 KB. The host kept a preview of 2 KB, so the first page was lost, with the goal and the notes, while the harness counted it as given and later runs called it unchanged.
+- Seen live: after a refresh, about 12,000 characters of rules never reached the chat, and the only run between was the background listener. They came when the refresh was repeated without it. The cause in the code is not confirmed yet.
+
+Done when: one test opens a rule, a case, a skill, a note and a knowledge entry, moves each past its first layer, then refreshes in the middle of a prompt, and finds the goal, the notes and each reached layer's text word for word; the same test passes through the compaction hook for a session in a worktree; no line of a refresh says unchanged or listed earlier; a long refresh stays under the host's limit in both modes and its runs together hold every item, also with a listener started between them; and a refresh on the owner's machine, after the install, reaches the chat whole.
+
 ## Rule A: following ([L1-Layered])
 
 Brief, on every print:
@@ -64,7 +131,7 @@ Its exits: 1) it is a todo or another note -> `note`; 2) it is a rule or a skill
 Layer `note`:
 
 ```text
-Todo: <what will be true, at most 160 characters> || <what the next chat needs: decisions, files, what was tried>. Done when: <a condition someone else can check>
+Todo: <what will be true, at most 160 characters> || The user: "<their words, with the reason they gave>". Reading: <what it means for the work>. <what the next chat needs: decisions, files, what was tried>. Done when: <a condition someone else can check>
 1. One task, one note. "Add X and fix Y" is two notes. The order of the notes is the order of the work.
 2. Done when names the proof and where it must hold: "merged into main and the desk suites pass", not "X works".
 3. When the state changes, choose one, in the same script as the work:

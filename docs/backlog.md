@@ -63,12 +63,21 @@ None of these has been merged with the others or been through a full run. The su
 
 No split per chat was measured; the order below is the leader's estimate.
 
-- friction: five workers ran at once on the account limit the leader uses too, and each step rereads that chat's whole history.
-- friction: nearly every worker report woke the leader, about 15 times in one window, often only to pass a message on. Wanted: a worker's progress is held back and only a blocker, a question or a finished round wakes the leader.
-- friction: the footer repeats about 7,000 to 8,000 characters (OTHER SESSIONS with every claimed path, UNFINISHED WORK) on nearly every run. d6034fc and f36e692 address it.
-- friction: a worker's full report is long; a summary with '@MORE PM-n' for the rest would do.
-- gap: nobody can see what a chat has used. Next: find out whether each host gives usage figures to a hook or a transcript, before designing a display.
-- open question for the owner: resume only git-developer and rename-qa until this round lands, instead of all five? It changes the "full pace" note (N057), so it is theirs to decide.
+The owner's words: "I have some doubts the the token usage overlap between you and the worker where you double check the child's works too deeply or something is not optimized because the 5 hours limit "doubled" ended in 30'."
+
+1. friction: too many chats at once. Symptom: the limit was gone in 30 minutes. Likely cause: five workers and the leader share one account limit, and each step rereads that chat's whole history. Fix for now: DECIDED by the owner (2026-12-24, "Ok keep going"): only git-developer and rename-qa resume until this round is on main; the "full pace" note (N057) holds otherwise. Fix in the harness: none yet; a team proposal could say how many workers run at once.
+2. friction: the leader is woken too often. Symptom: about 15 wake-ups in one window, often only to pass a message on. Cause: a worker's message ends the leader's listener whatever it says. Fix for now: workers were told to write only for a blocker or a finished round, in at most 10 lines; that is a request, nothing enforces it. Fix in the harness, NOT BUILT: progress is held back; only a blocker, a question or a finished round wakes the leader. Done when a test sends one of each and only those three end the wait.
+3. friction: repeated footers. Symptom: about 7,000 to 8,000 characters on nearly every run (OTHER SESSIONS with every claimed path); seen again on every run of 2026-12-25. Cause: the list is printed in full each time although nothing changed. Fix: d6034fc and f36e692, BUILT, not on main; land them early. Done when a second run in one prompt prints one line for an unchanged list.
+4. friction: long worker reports. Symptom: a full report lands in the leader's context, where every later step rereads it. Fix, NOT BUILT: a short summary, and '@MORE PM-n' for the rest.
+5. friction: the leader's own detours. Symptom: four runs hunting for changelog lines before asking the workers who wrote them; five runs to read one git status after the rewind. Fix: ask the author first; the second one is the 40 KB rules print, listed below.
+6. double checking (the owner's suspicion): looks small. The leader mostly tested its own change and did not rerun the workers' full runs. This is from memory, not measured.
+7. gap: nobody can see what a chat has used, so the order above is unproven. Next: find out whether each host gives usage figures to a hook or a transcript, before designing a display.
+
+### Found on 2026-12-25
+
+- friction: git in the sandbox hangs on file contents. Symptom: merge-tree and a plain 'git diff' of two commits hit the 300 s limit (S-10234, S-10237), while log, rev-list and merge-base answer in seconds; the same merge-tree took about 1 s the day before. Cause: unknown. Next: time one 'git cat-file' inside the sandbox and outside it. A '2>/dev/null' in the leader's script may have hidden an error.
+- friction: 'timeout 20 git ...' did not stop the hung command; only the harness's own limit did. Cause not looked at.
+- to check before landing: graph-intel merged rename-qa's tip d093ef5 into its own branch trust/graph-intel-20261225-135228 (ef5c974, 14:39), not on main at the time of writing. That is this round WITHOUT git-developer's fix for the 7 failing checks and without the leader's 8 uncommitted files. Read how its conflicts were resolved before merging anything again.
 
 ### Found after the rewind on 2026-12-24
 
