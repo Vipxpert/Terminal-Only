@@ -320,9 +320,14 @@ fn live_desk_tab_sessions(exclude_session: &str) -> Vec<String> {
     out
 }
 
+/// How many requests of this run a desk tab can show (main compares it with what the script asked).
+pub static IN_TAB: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
 /// A request queued while no desk tab could show it: tell the chat plainly that it waits unseen and what the user opens once. -> True when the item is such a one.
+// Comment (invariant): every way into the desk tab calls this once its request is queued, so the count is kept here and nowhere else
 pub fn desk_waits_unseen(item: &Value, session: &str, ws: &str, what: &str) -> bool {
     if vget(item, "unseen").as_bool() != Some(true) {
+        IN_TAB.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         return false;
     }
     let shell = if cfg!(windows) { "powershell" } else { "sh" };

@@ -68,18 +68,41 @@ fn footer(state: &Value) -> Result<i32, String> {
 /// The command-line program: dispatches the user's terminal commands, else runs one script from stdin. Returns the exit code.
 // Comment (workaround): Python's sys.exit(n) calls and uncaught exceptions become the returned code; an error a Rust helper reports (a state lock it could not take) is printed and gives exit 1, as Python's traceback did
 pub fn main() -> i32 {
+    use std::sync::atomic::Ordering::SeqCst;
+    DESK_ASKED.store(0, SeqCst);
+    crate::engine::r2::deskguard::IN_TAB.store(0, SeqCst);
     let done = main_run();
     // Comment (order): a run that stopped on an error after its commit still owes the user the review
     crate::engine::r2::deskopen::desk_review_flush();
     match done {
         // Comment (decision): a merge refused after the user's y was reported as 'ran, exit 0' (2026-12-22); a chat's own run keeps exit 0, since its host would take another code for a broken tool, but an approved one reports the failed step
         Ok(0) if env("LLM_HARNESS_DESK_APPROVED").map_or(false, |v| !v.is_empty()) && !FAIL_KINDS.lock().unwrap().is_empty() => 1,
+        // Comment (decision): the one exception to that exit 0. Owner 2026-12-28: "there was nothing for me to press": a refused request ended as 'completed (exit code 0)' in the background, so its chat never read the refusal and named a key that nothing waited for
+        Ok(0) => match desk_missed(DESK_ASKED.load(SeqCst), crate::engine::r2::deskguard::IN_TAB.load(SeqCst)) {
+            Some(line) => {
+                println!("{line}");
+                3
+            }
+            None => 0,
+        },
         Ok(c) => c,
         Err(e) => {
             eprintln!("{e}");
             1
         }
     }
+}
+
+/// How many requests this chat's script asked the user in the desk tab.
+static DESK_ASKED: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+/// The requests a chat's script puts to the user itself: the script as a whole (@DESK, or a session operation), each harness command and each --run; a recommendation asks nothing, and an edit the harness routes to the desk by itself was not asked for.
+fn desk_asks(p: &Value) -> usize {
+    usize::from(t(p, "desk") || t(p, "desk_ops")) + strs(vget(p, "desk_cmds")).iter().filter(|a| !a.starts_with("--recommend")).count() + strs(vget(p, "desk_runs")).len()
+}
+
+fn desk_missed(asked: usize, reached: usize) -> Option<String> {
+    (asked > reached).then(|| format!("=== [NOT IN THE DESK TAB] {} of this script's {asked} request(s) to the user did not get there; the reason stands above. Nothing waits for a key from it, so never tell the user to press one: settle the reason first ===", asked - reached))
 }
 
 /// --install-step <step> [args]: what run.cmd and run.sh used to call inside harness.py, so an install needs only the engine: refusal <src> (prints why and exits 3 while trusted work waits), changes <src> <target> (exits 1 when the install differs), merge-tokens <base> <local> <target>, setup-extras, ensure-git.
@@ -380,6 +403,9 @@ fn mark(k: &str, v: Value) {
 
 /// The part of main that runs one parsed script, from the output capture to the script's number.
 fn script_run(mut p: Value, mut raw_txt: String, shell: String) -> Result<i32, String> {
+    if agent_mode() {
+        DESK_ASKED.store(desk_asks(&p), std::sync::atomic::Ordering::SeqCst);
+    }
     tee_install();
     let t_start = now();
     mark("run", json!(t_start));
@@ -510,6 +536,9 @@ fn script_run(mut p: Value, mut raw_txt: String, shell: String) -> Result<i32, S
             if let Some(s) = prev_session {
                 p["session"] = json!(s);
             }
+        }
+        if agent_mode() {
+            DESK_ASKED.store(desk_asks(&p), std::sync::atomic::Ordering::SeqCst);
         }
         mark_wait_only(&p);
         resolve_auto_tree_ops_with(&mut p, &|s| crate::engine::r1::tree::tree_find_sync_target(s));

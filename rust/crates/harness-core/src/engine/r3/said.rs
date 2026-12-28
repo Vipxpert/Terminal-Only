@@ -79,7 +79,8 @@ pub struct LeftOut {
 
 // Comment (decision): a wrapper block the host or a hook adds is cut out and the user's words around it stay, wherever it sits; only messages the host or harness injects whole are dropped whole, since dropping a message for how it starts loses the words typed with it
 static WRAPPERS: LazyLock<Regex> = LazyLock::new(|| {
-    let tags = ["system-reminder", "user-prompt-submit-hook", "local-command-stdout", "local-command-stderr", "local-command-caveat", "command-name", "command-message"];
+    // Comment (decision): 2026-12-28: a refresh gave back nine notices of ended background commands as the user's own messages, and only two of theirs
+    let tags = ["task-notification", "system-reminder", "user-prompt-submit-hook", "local-command-stdout", "local-command-stderr", "local-command-caveat", "command-name", "command-message"];
     Regex::new(&format!("(?s){}", tags.iter().map(|t| format!("<{t}>.*?</{t}>")).collect::<Vec<_>>().join("|"))).unwrap()
 });
 static COMMAND_ARGS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?s)<command-args>(.*?)</command-args>").unwrap());
@@ -415,6 +416,15 @@ mod tests {
         assert!(out.contains("  two lines\n") && out.ends_with("  left out, not the user's words: 1 tool result, 4 host or harness notices, 2 compaction summaries, 1 unreadable line\n"), "{out}");
         let only = said_text(&t, "NUANCE");
         assert!(only.contains(": 1 of 2 ===") && only.contains("first: keep") && !only.contains("second, with"), "{only}");
+    }
+
+    #[test]
+    fn a_notice_of_an_ended_background_command_is_not_the_users_message() {
+        let msg = |t: &str| json!({"type": "user", "timestamp": "2026-12-28T02:29:42.000Z", "message": {"content": t}}).to_string();
+        let note = "<task-notification>\n<status>completed</status>\n<summary>Background command \"x\" completed (exit code 0)</summary>\n</task-notification>";
+        let (got, left) = user_messages(&[msg(note), msg("keep going"), msg(&format!("{note}\nand this too"))].join("\n"));
+        assert_eq!(got.iter().map(|s| s.text.as_str()).collect::<Vec<_>>(), ["keep going", "and this too"]);
+        assert_eq!(left.notices, 1);
     }
 
     #[test]

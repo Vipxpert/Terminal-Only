@@ -83,7 +83,8 @@ def main():
     started = time.time()
 
     # Comment (constraint): agent_restrict runs its sandbox tests in real Docker containers once Docker is up, and in the full suite it passed the 180 s limit (2026-12-06), so it gets a longer one
-    SLOW = {"agent_restrict": 600, "trust_review": 600}
+    # Comment (constraint): role_gate took 227 s and storage_move 180 s with every check passing while the computer was busy (2026-12-28)
+    SLOW = {"agent_restrict": 600, "trust_review": 600, "role_gate": 480, "storage_move": 480}
 
     # Comment (workaround): a suite that sends @MESSAGE without handling the sender's reply wait would block until its own timeout; LLM_HARNESS_AUTO_WAIT_SECS caps that wait at a few seconds. Suites that test the wait set their own value.
     def run_suite(path):
