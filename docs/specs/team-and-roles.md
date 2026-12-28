@@ -185,6 +185,18 @@ Done when three manual chats work in one project, a fourth takes the duty with o
 - **Placement**: preview cards go through the same layout as real ones. Today the page puts them in a separate row under everything, so lines run through other cards.
 - **Desk view**: compare the page's waiting list and card consoles with app_preview.html in a real browser, and list what differs before changing anything.
 
+## 4c. Fallback prefetch
+
+Owner, 2026-12-27: a session taken up by surprise, with no prefetch prepared for it, gets one made automatically, mostly from its recent probes and with what its recent scripts were for. BUILT 2026-12-27 (engine r3/fallback.rs, tests/fallback_prefetch_test.py).
+
+- When: a chat claims an unclaimed session that carries no `@PREFETCH` (an empty block is a choice and is kept), another host chat runs a session's name (in a manual chat: its `@HANDSHAKE`), or a take-over; then the taker's next run gets it.
+- From what: each run leaves a short entry on the session's record: what it was for in its own words (script title, else commit subjects and hunk notes, else the aim), its read-only lines, the files it changed, and whether it landed. The entries stay on this computer.
+- Where it stops: at the last run that left nothing open, that is, one that committed or released its scope and after which the session holds no scope and no uncommitted change. What was read before that belonged to finished work. A compaction is no border: it says how full a chat was, not where its work began.
+- With nothing open, no read runs, since the next task is unknown; only the words of the last three runs are shown.
+- Scope orders the reads and never filters them: changed files first, then files the session holds, then the rest, newest first in each. A read outside the scope is often why the change was made.
+- Room: 8 reads and about 14,000 characters; what does not fit is named. A changed or held file with no read of its own is shown by its outline.
+- Limit: what a chat read through `@RUN` commands is not run again, since a command may change something.
+
 ## 4b. Passing reads to a running session
 
 Owner, 2026-12-22: one session can pass prefetch to another, with claimed files taken into account. BUILT 2026-12-22 (engine r3/passreads.rs, tests/pass_reads_test.py): '@PREFETCH <session> | <why>', the read-only lines, @END_PREFETCH. Taking the message up means acknowledging it (@MSG_ACK, not as rejected) or answering it ('re <id>').

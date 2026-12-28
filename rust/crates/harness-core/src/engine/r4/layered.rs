@@ -10,7 +10,7 @@ use serde_json::{json, Map, Value};
 use std::collections::BTreeSet;
 use std::sync::LazyLock;
 
-pub const LAYER_AUDIENCES: &[&str] = &["chat", "agent", "git", "nogit", "campaign", "steward", "step", "nostep", "worker", "advisor", "leader"];
+pub const LAYER_AUDIENCES: &[&str] = &["chat", "agent", "git", "nogit", "campaign", "steward", "step", "nostep", "pace-autonomous", "pace-milestone", "pace-step", "worker", "advisor", "leader"];
 pub const LAYER_GO: &[&str] = &["next", "back", "first", "discard"];
 pub const LAYER_ASPECTS: &[&str] = &["user-intent", "ui-design", "code-shape", "failure-pattern", "task-stage"];
 // Comment (workaround): Python's $ also matches before one final newline; the regex crate's does not, so \n? comes first
@@ -449,110 +449,17 @@ fn with(pos: &Value, pairs: Vec<(&str, Value)>) -> Value {
 
 /// pos after an exit to go: next (the following layer), back (the layer visited before this one), first (a full reset, retained layers included), discard (off for the session) or a layer's id (a layer already on the path cuts the path back to it).
 pub fn layer_move(rule: &Value, pos: &Value, go: &Value) -> Value {
-    // Comment (invariant): what the chat reported belongs to the layer it was read on, so every move, even one that ends where it began, forgets it; a kept report would fire the same exit again each turn
-    let mut pos = pos.clone();
-    if let Some(o) = pos.as_object_mut() {
-        o.remove("said");
-    }
-    let pos = &pos;
-    let ids: Vec<Value> = rule["layers"].as_array().map_or(Vec::new(), |l| l.iter().map(|x| x["id"].clone()).collect());
-    let path: Vec<Value> = match pos.get("path").filter(|p| truthy(p)) {
-        Some(p) => py_iter(Some(p)),
-        None => vec![pos["at"].clone()],
-    };
-    match go.as_str() {
-        Some("discard") => return with(pos, vec![("off", json!(true))]),
-        Some("first") => return with(pos, vec![("at", ids[0].clone()), ("path", json!([ids[0]])), ("off", json!(false))]),
-        Some("back") => {
-            return if path.len() > 1 { with(pos, vec![("at", path[path.len() - 2].clone()), ("path", json!(path[..path.len() - 1]))]) } else { pos.clone() };
-        }
-        _ => {}
-    }
-    let mut go = go.clone();
-    if go == json!("next") {
-        let i = ids.iter().position(|x| *x == pos["at"]).unwrap_or(0);
-        if i + 1 >= ids.len() {
-            return pos.clone();
-        }
-        go = ids[i + 1].clone();
-    }
-    if !ids.contains(&go) {
-        return pos.clone();
-    }
-    let new_path = match path.iter().position(|p| *p == go) {
-        Some(j) => path[..=j].to_vec(),
-        None => [path.clone(), vec![go.clone()]].concat(),
-    };
-    with(pos, vec![("at", go), ("path", json!(new_path))])
+    layered_content::move_to(rule, pos, go)
 }
 
-/// One turn of a layered rule: with report (the number, from 1, of a word exit layer_view lists) that exit moves it; otherwise the first signal exit, of the current layer and then of the whole rule, whose condition holds now and did not at the rule's last turn (so an exit fires once each time its condition becomes true, and two exits on one signal never loop). At most one move; a discarded rule stays discarded for the session. -> (new position, the exit that fired or None).
+/// One turn of a layered content item: with report (the number, from 1, of a word exit layer_view lists) that exit moves it; otherwise the first signal exit, of the current layer and then of the whole item, whose condition holds now and did not at its last turn (so an exit fires once each time its condition becomes true, and two exits on one signal never loop). At most one move; a discarded item stays discarded for the session. -> (new position, the exit that fired or None).
 pub fn layer_step(rule: &Value, pos: Option<&Value>, now: &[String], report: Option<&Value>) -> (Value, Option<Value>) {
-    let report = report.filter(|r| !r.is_null());
-    let mut pos = pos.filter(|p| truthy(p)).cloned().unwrap_or_else(|| layer_pos_new(rule));
-    if pos.get("off").map_or(false, truthy) {
-        return (pos, None);
-    }
-    let layers = rule["layers"].as_array().cloned().unwrap_or_default();
-    if layer_by(&layers, pos.get("at").unwrap_or(&Value::Null)).is_none() {
-        pos = layer_pos_new(rule);
-    }
-    let mut names: BTreeSet<String> = BTreeSet::new();
-    for owner in layers.iter().chain(std::iter::once(rule)) {
-        for e in py_iter(owner.get("exits")) {
-            names.extend(when_signals(&e["when"]));
-        }
-    }
-    let sig_now: Map<String, Value> = names.iter().map(|s| (s.clone(), json!(now.contains(s)))).collect();
-    let sig_now = Value::Object(sig_now);
-    let before = pos.get("sig").filter(|s| truthy(s)).cloned().unwrap_or(json!({}));
-    let holds = |e: &Value, sig: &Value, said: &[String]| when_eval(&e["when"], &|s| sig.get(s).map(truthy), said) == Some(true);
-    let mut said = said_of(&pos);
-    let mut fired: Option<Value> = None;
-    if let Some(r) = report {
-        let words = layer_view(rule, Some(&pos)).1;
-        let n = match r {
-            Value::Bool(b) => Some(*b as i64),
-            Value::Number(n) => n.as_i64(),
-            _ => None,
-        };
-        if let Some(n) = n.filter(|&n| n >= 1 && n as usize <= words.len()) {
-            let w = &words[n as usize - 1];
-            if w.get("exit").is_none() {
-                fired = Some(w.clone());
-            } else {
-                let text = py_str(&w["when"]["words"]);
-                if !said.contains(&text) {
-                    said.push(text.clone());
-                    pos["said"] = json!(said);
-                }
-                let cur = layer_by(&layers, &pos["at"]).cloned().unwrap_or(json!({}));
-                fired = py_iter(cur.get("exits")).into_iter().chain(py_iter(rule.get("exits"))).find(|e| when_compound(&e["when"]) && when_words(&e["when"]).contains(&text) && holds(e, &sig_now, &said));
-            }
-        }
-    } else {
-        let cur = layer_by(&layers, &pos["at"]).cloned().unwrap_or(json!({}));
-        for e in py_iter(cur.get("exits")).into_iter().chain(py_iter(rule.get("exits"))) {
-            // Comment (decision): an exit that holds only thanks to a report fires whenever its signals agree, not only when they change: a commit in the reporting script itself can make them true again between two looks, and the move forgets the report, so it still fires once
-            if e["when"].get("words").is_none() && holds(&e, &sig_now, &said) && (!holds(&e, &sig_now, &[]) || !holds(&e, &before, &[])) {
-                fired = Some(e);
-                break;
-            }
-        }
-    }
-    let mut new = match &fired {
-        Some(f) => layer_move(rule, &pos, &f["go"]),
-        None => pos.clone(),
-    };
-    if report.is_none() {
-        new["sig"] = sig_now;
-    }
-    (new, fired)
+    layered_content::step(rule, pos, now, report)
 }
 
 /// A standing rule with a brief as two layers, shared by the export and the rules print: the brief, whose exit on any of its signals opens the full rule, and the full rule, whose exit once none of them holds goes back to the brief.
 pub fn layer_brief_rule(conds: &[String], brief: &str, full: &str) -> Value {
-    json!([{"id": "brief", "text": brief, "exits": [{"when": {"any": conds}, "go": "next"}]}, {"id": "full", "text": full, "exits": [{"when": {"none": conds}, "go": "first"}]}])
+    layered_content::brief_rule(conds, brief, full)
 }
 
 #[cfg(test)]
@@ -578,7 +485,7 @@ mod tests {
             "vpos": [null, {"at": "c", "path": ["a", "b", "c"]}, {"at": "q", "path": ["q"]}, {"at": "b", "off": true}],
             "steps": [[[], null], [["dirty"], null], [["dirty"], null], [["dirty"], 2], [["dirty"], 9], [[], null], [["dirty"], null], [[], 1], [[], 1], [["dirty"], null]]});
         let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../../..");
-        let py = format!("import sys, json; sys.path.insert(0, {:?}); import harness as h\nd = json.load(sys.stdin)\nout = {{'check': [h.layer_rule_check(r, 'w/') for r in d['rules']], 'rest': [h.layer_rest_problem(r) for r in d['rules'] if isinstance(r, dict)], 'skill': [h.layer_skill_check(s) for s in d['skills']], 'move': [h.layer_move(d['mrule'], d['mpos'], g) for g in d['gos']], 'view': [list(h.layer_view(d['srule'], p)) for p in d['vpos']], 'brief': h.layer_brief_rule(['a', 'b'], 'B', 'F')}}\nsteps, pos = [], None\nfor now, rep in d['steps']:\n    pos, fired = h.layer_step(d['srule'], pos, now, rep); steps.append([pos, fired])\nout['steps'] = steps\nprint(json.dumps(out))", root);
+        let py = format!("import sys, json; sys.path.insert(0, {:?} + '/archive'); import harness as h\nd = json.load(sys.stdin)\nout = {{'check': [h.layer_rule_check(r, 'w/') for r in d['rules']], 'rest': [h.layer_rest_problem(r) for r in d['rules'] if isinstance(r, dict)], 'skill': [h.layer_skill_check(s) for s in d['skills']], 'move': [h.layer_move(d['mrule'], d['mpos'], g) for g in d['gos']], 'view': [list(h.layer_view(d['srule'], p)) for p in d['vpos']], 'brief': h.layer_brief_rule(['a', 'b'], 'B', 'F')}}\nsteps, pos = [], None\nfor now, rep in d['steps']:\n    pos, fired = h.layer_step(d['srule'], pos, now, rep); steps.append([pos, fired])\nout['steps'] = steps\nprint(json.dumps(out))", root);
         let Ok(mut child) = Command::new("python3").arg("-c").arg(&py).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn() else { return };
         child.stdin.take().unwrap().write_all(d.to_string().as_bytes()).unwrap();
         let out = child.wait_with_output().unwrap();
@@ -587,7 +494,9 @@ mod tests {
         let arr = |k: &str| d[k].as_array().unwrap().clone();
         // Comment (constraint): harness.py is frozen (N035) and knows no combined conditions, so the words that name them are taken out before the comparison
         let more = ", or a combination of them with when.all, when.xor or when.not";
-        assert_eq!(json!(arr("rules").iter().map(|r| layer_rule_check(r, "w/").iter().map(|p| p.replace(more, "")).collect::<Vec<_>>()).collect::<Vec<_>>()), want["check"], "check");
+        // Comment (constraint): nor does it know the three pace levels a rule can ask for
+        let pace = "pace-autonomous, pace-milestone, pace-step, ";
+        assert_eq!(json!(arr("rules").iter().map(|r| layer_rule_check(r, "w/").iter().map(|p| p.replace(more, "").replace(pace, "")).collect::<Vec<_>>()).collect::<Vec<_>>()), want["check"], "check");
         assert_eq!(json!(arr("rules").iter().filter(|r| r.is_object()).map(|r| layer_rest_problem(r, "")).collect::<Vec<_>>()), want["rest"], "rest");
         assert_eq!(json!(arr("skills").iter().map(|s| layer_skill_check(s, None, None)).collect::<Vec<_>>()), want["skill"], "skill");
         assert_eq!(json!(arr("gos").iter().map(|g| layer_move(&d["mrule"], &d["mpos"], g)).collect::<Vec<_>>()), want["move"], "move");

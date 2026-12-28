@@ -113,8 +113,8 @@ impl WatchTrack {
             self.items.push(WatchItem { key: self.key(&format!("state:{at}")), at, title: paint(&format!("-- {}  {}: {}{more}", hms(at), self.name, py_str(&self.state)), "1;35"), what: WatchWhat::Text(String::new()) });
         }
         let gd = vtext(vget(w, "git_dir"));
-        let rd = join(&[&gd, "llm_harness", "runs"]);
-        let mut infl = load_json(Path::new(&join(&[&gd, "llm_harness", "inflight.json"])), json!({}));
+        let rd = crate::storage::state_file(&gd, &["runs"]);
+        let mut infl = load_json(Path::new(&crate::storage::state_file(&gd, &["inflight.json"])), json!({}));
         if !infl.is_object() {
             infl = json!({});
         }

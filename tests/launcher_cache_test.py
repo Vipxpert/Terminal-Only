@@ -1,13 +1,13 @@
-# /llm_harness.swarm-readme-intro-integrate/tests/launcher_cache_test.py
+# /llm_harness/tests/launcher_cache_test.py
 """Launcher cache test for llm_harness: harness_launcher.py, installed as harness.py beside the harness as harness_core.py, runs the harness from a compiled copy in __pycache__ and reuses it; an edit of the same size and time still runs the new code and leaves one copy; a damaged copy, a cache folder it cannot write and PYTHONDONTWRITEBYTECODE all still run; imported, it exposes the harness with SELF_PATH the launcher and CODE_PATH the core; in the repository it runs the harness.py next to it; a missing core is said plainly; and install_changes compares the launcher layout file for file."""
 import importlib.util, os, shutil, subprocess, sys, tempfile, time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-HARNESS = os.path.abspath(sys.argv[1]) if len(sys.argv) > 1 else os.path.join(ROOT, "harness.py")
-LAUNCHER = os.path.join(ROOT, "harness_launcher.py")
+HARNESS = os.path.abspath(sys.argv[1]) if len(sys.argv) > 1 else (os.path.join(ROOT, "harness.py") if os.path.isfile(os.path.join(ROOT, "harness.py")) else os.path.join(ROOT, "archive", "harness.py"))
+LAUNCHER = os.path.join(ROOT, "harness_launcher.py") if os.path.isfile(os.path.join(ROOT, "harness_launcher.py")) else os.path.join(ROOT, "archive", "harness_launcher.py")
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import harness_source  # noqa: E402
-if harness_source.is_rust(HARNESS):
+if harness_source.is_rust(HARNESS) or not HARNESS.endswith(".py"):
     # Comment (decision): the launcher compiles harness.py into __pycache__; the Rust engine is a binary with nothing to compile, so this suite has nothing to check there
     print("SKIP the launcher's compiled-copy cache is for harness.py; the Rust engine has none")
     sys.exit(0)

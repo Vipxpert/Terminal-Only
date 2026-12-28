@@ -26,9 +26,9 @@ pub static NEXT_STEPS: LazyLock<Vec<(&'static str, String)>> = LazyLock::new(|| 
     vec![
         ("MISMATCH", "rebuild ONLY that hunk from the on-disk excerpt printed below (never from memory) and resend it under the next script number; when OLD is one long line (a tree node description, a rule line) or starts or ends inside a line, send @TEXT_REPLACE /<path> with a short unique piece of it instead.".to_string()),
         ("AMBIGUOUS", "resend ONLY that hunk with 2-3 more distinguishing context lines or a narrower scope.".to_string()),
-        ("MALFORMED", format!("a marker line is missing (if the fence was cut short, write {} for three backticks); resend that hunk and every hunk after it, or, when nothing in this script was applied, send @REDO <this script's number> with --- [OLD TEXT] --- / +++ [NEW TEXT] +++ / === [END TEXT] === corrections for the broken markers instead of resending it whole.", SENT_BT3)),
+        ("MALFORMED", format!("a marker line is missing (if the fence was cut short, write {} for three backticks); resend that hunk and every hunk after it, or, when nothing in this script was applied, send @REDO <this script's number> (with @WORKSPACE <path> on line 2) and --- [OLD TEXT] --- / +++ [NEW TEXT] +++ / === [END TEXT] === corrections (or @DROP @FILE /<path>) instead of resending it whole.", SENT_BT3)),
         ("ROLLED BACK", "the file was restored to its pre-script state; resend every hunk for that file, corrected.".to_string()),
-        ("REFUSED", "each refusal above names its reason (a path not written from the workspace root, a missing @SCOPE claim, another chat's scope, a wrong count, a brake): fix that and resend only those operations, or, when nothing in this script was applied, send @REDO <this script's number> with --- [OLD TEXT] --- / +++ [NEW TEXT] +++ / === [END TEXT] === corrections instead of resending it whole.".to_string()),
+        ("REFUSED", "each refusal above names its reason (a path not written from the workspace root, a missing @SCOPE claim, another chat's scope, a wrong count, a brake): fix that and resend only those operations, or, when nothing in this script was applied, send @REDO <this script's number> (with @WORKSPACE <path> on line 2) and --- [OLD TEXT] --- / +++ [NEW TEXT] +++ / === [END TEXT] === corrections (or @DROP @FILE /<path> / @DROP @RUN <prefix>) instead of resending it whole.".to_string()),
     ]
 });
 
@@ -706,7 +706,7 @@ mod tests {
 
     fn py(code: &str, input: &str) -> Option<String> {
         let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../../..");
-        let script = format!("import sys, json; sys.path.insert(0, {:?}); import harness as h\n{}", root, code);
+        let script = format!("import sys, json; sys.path.insert(0, {:?} + '/archive'); import harness as h\n{}", root, code);
         let mut child = Command::new("python3").arg("-c").arg(&script).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().ok()?;
         child.stdin.take().unwrap().write_all(input.as_bytes()).unwrap();
         let out = child.wait_with_output().unwrap();
@@ -730,7 +730,7 @@ mod tests {
 
     #[test]
     fn structure_sig_matches_python() {
-        let text = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../../harness.py")).unwrap();
+        let text = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../../archive/harness.py")).unwrap();
         let Some(want) = py("print(json.dumps(sorted(h.structure_sig(sys.stdin.read()))))", &text) else { return };
         let got: Vec<String> = structure_sig(&text).into_iter().collect();
         assert_eq!(serde_json::to_value(&got).unwrap(), serde_json::from_str::<Value>(&want).unwrap());

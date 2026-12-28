@@ -41,7 +41,8 @@ def check(name, ok, out=""):
 
 def main():
     home = tempfile.mkdtemp(prefix="desk-home-")
-    base = {k: v for k, v in os.environ.items() if not k.startswith(("LLM_HARNESS_", "CLAUDE_CODE", "CODEX_")) or k in ("LLM_HARNESS_SELF", "LLM_HARNESS_BIN")}
+    # Comment: LLM_HARNESS_ROLE stands in for a recorded role, which the role gate asks of every session that changes something (PM-292); role_gate_test checks the gate itself
+    base = dict({k: v for k, v in os.environ.items() if not k.startswith(("LLM_HARNESS_", "CLAUDE_CODE", "CODEX_")) or k in ("LLM_HARNESS_SELF", "LLM_HARNESS_BIN")}, LLM_HARNESS_ROLE="developer")
     base.update(LLM_HARNESS_HOME=home, LLM_HARNESS_DESK_TEST_TAB="1", LLM_HARNESS_DESK_WAIT="0.3")
     chat_env = dict(base, CLAUDE_CODE_SESSION_ID="desk-test-host", LLM_HARNESS_NO_PROMPT="1")
 
@@ -80,13 +81,14 @@ def main():
     check("a session operation goes to the desk instead of a paste script", "[DESK]" in ops and "[REFUSED] session operation" not in ops, ops)
     ops = chat(rws, "alpha", ["@TAKEOVER beta"], LLM_HARNESS_DESK="0")
     check("with the desk off, a session operation is refused as before", "[REFUSED] session operation @TAKEOVER" in ops and "[DESK]" not in ops, ops)
-    shown = chat(rws, "alpha", ["@DESK", "@PROBE /a.txt | Lines | all"])
+    shown = chat(rws, "alpha", ["@DESK", "@DESK --recommend y | to look at it first", "@PROBE /a.txt | Lines | all"])
     check("@DESK sends a script the chat could run itself to the desk, to show it first", "[DESK] you asked to see this script first (@DESK)" in shown and "On-Disk Lines" not in shown, shown)
-    shown = chat(rws, "alpha", ["@DESK", "@PROBE /a.txt | Lines | all"], LLM_HARNESS_DESK="0")
+    shown = chat(rws, "alpha", ["@DESK", "@DESK --recommend y | to look at it first", "@PROBE /a.txt | Lines | all"], LLM_HARNESS_DESK="0")
     check("with no desk, a @DESK script is refused whole rather than run unseen", "[REFUSED] @DESK" in shown and "On-Disk Lines" not in shown, shown)
-    bad = chat(rws, "alpha", ["@DESK --workspace /x --rules"]) + chat(rws, "alpha", ["@DESK del /q x"])
-    check("only the harness's own options go to the desk, never --workspace or another program", bad.count("[REFUSED] @DESK") == 2 and "[DESK] the harness command" not in bad, bad)
-    out = chat(rws, "alpha", ["@DESK --rules"])
+    bad = chat(rws, "alpha", ["@DESK --workspace /x --rules", "@DESK --recommend y | x"]) + chat(rws, "alpha", ["@DESK del /q x", "@DESK --recommend y | x"])
+    # Comment: each bad command's own refusal is named, since an engine without the recommend rule (2026-12-24) also refuses the y recommendation line as a malformed review key
+    check("only the harness's own options go to the desk, never --workspace or another program", "[REFUSED] @DESK --workspace /x --rules:" in bad and "[REFUSED] @DESK del /q x:" in bad and "[DESK] the harness command" not in bad, bad)
+    out = chat(rws, "alpha", ["@DESK --rules", "@DESK --recommend y | shows the rules"])
     check("'@DESK <options>' is a harness command for the desk, not a whole-script @DESK", "[DESK] the harness command '--rules'" in out and "you asked to see this script first" not in out, out)
     if os.name == "nt":
         print("SKIP the desk exists only on Windows; outside it the old hand-over text stays: on Windows this run would open a real desk window")
@@ -121,7 +123,11 @@ def desk_tab(ws, base, chat, edit):
         s.pump(ARM)
         return T.plain(s.since()) if ok else ""
 
-    def answer(s, key, done="nothing waits for your answer", timeout=30):
+    # Comment: the full-screen tab says how each request ended in its own row, and only a tab with no rows yet says that nothing is there
+    ENDED = ("nothing waits for your answer", "you cancelled it", "you ran it with y")
+    IDLE = ("nothing waits for your answer", "nothing here yet")
+
+    def answer(s, key, done=ENDED, timeout=30):
         s.press(key)
         s.wait_for(done, timeout)
         s.pump(0.5)
@@ -136,14 +142,14 @@ def desk_tab(ws, base, chat, edit):
 
     chat(ws, "alpha", edit)
     other = tab("beta")
-    beta_view = T.plain(other.since()) if other.wait_for("nothing waits for your answer", 10) else T.plain(other.since())
+    beta_view = T.plain(other.since()) if other.wait_for(IDLE, 10) else T.plain(other.since())
     other.close()
     s = tab("alpha")
     first = T.plain(s.since()) if s.wait_for("waits for you", 15) else ""
-    check(TAB_CHECKS[0], "WAITS FOR YOU" in first and "WAITS FOR YOU" not in beta_view and "nothing waits for your answer" in beta_view, (first[-500:], beta_view[-500:]))
+    check(TAB_CHECKS[0], "WAITS FOR YOU" in first and "WAITS FOR YOU" not in beta_view and any(t in beta_view for t in IDLE), (first[-500:], beta_view[-500:]))
     s.press("y")
     s.pump(1.0)
-    check(TAB_CHECKS[1], open(a).read() == "one\ntwo\nthree\nfour\n" and "nothing waits for your answer" not in T.plain(s.since()), T.plain(s.since())[-600:])
+    check(TAB_CHECKS[1], open(a).read() == "one\ntwo\nthree\nfour\n" and not any(t in T.plain(s.since()) for t in ENDED), T.plain(s.since())[-600:])
     s.pump(ARM)
     answer(s, "n")
     f = footer()
@@ -202,14 +208,15 @@ def desk_tab(ws, base, chat, edit):
     check(TAB_CHECKS[12], "[DESK]" in out and len(lines) > 2 and lines[1] == "@WORKSPACE " + ws and "npm test" in lines, (out[-500:], lines[:8]))
     answer(s, "n")
 
-    chat(ws, "alpha", ["@DESK --rules"])
+    chat(ws, "alpha", ["@DESK --rules", "@DESK --recommend y | shows the rules"])
     item(s)
     answer(s, "y")
     f = footer()
     check(TAB_CHECKS[13], re.search(r"approved with y in its desk tab", f) is not None and "--rules" in f, f[-800:])
     marks = []
     for opts in ("--trust alpha", "--agent-allow npm", "--trust review"):
-        chat(ws, "alpha", ["@DESK " + opts])
+        # Comment: whatever a chat puts in the desk tab names its recommended key (the owner's rule, 2026-12-24); the review takes its own keys
+        chat(ws, "alpha", ["@DESK " + opts, "@DESK --recommend %s | test" % ("k" if opts == "--trust review" else "y")])
         view = item(s)
         marks.append("widens" in view[view.rfind("WAITS FOR YOU"):] and opts in view)
         answer(s, "n")

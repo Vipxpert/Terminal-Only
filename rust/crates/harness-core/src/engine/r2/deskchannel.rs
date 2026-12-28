@@ -187,10 +187,11 @@ pub fn desk_state_line(session: &str, ws: &str) -> Option<String> {
         }
         match wait_words(o, &open, &|x: &Open| held_review(x, ws)) {
             Some(b) => format!("QUEUED {what} behind {b}"),
+            None if desk_is_review(&o.item) => format!("REVIEW READY (non-blocking, keep going) {what}, for {}", age(now() - vget(&o.item, "at").as_f64().unwrap_or_else(now))),
             None => format!("WAITS FOR THE USER {what}, for {}", age(now() - vget(&o.item, "at").as_f64().unwrap_or_else(now))),
         }
     }).collect();
-    Some(format!("DESK TAB NOW (ask the user for a key only for what WAITS FOR THE USER; what is not named here is not in the tab): {}", bits.join(" | ")))
+    Some(format!("DESK TAB NOW (ask the user for a key only for WAITS FOR THE USER; REVIEW READY is non-blocking so keep going; what is not named here is not in the tab): {}", bits.join(" | ")))
 }
 
 /// A review the chat's own uncommitted edits hold back, in words.

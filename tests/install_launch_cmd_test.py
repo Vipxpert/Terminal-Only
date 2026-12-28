@@ -32,7 +32,8 @@ def main():
     src, home = os.path.join(base, "src"), os.path.join(base, "home")
     target = os.path.join(home, ".llm_harness")
     for name in ("harness.py", "harness_launcher.py", "workflow_commands.txt"):
-        put(os.path.join(src, name), get(os.path.join(ROOT, name)))
+        p = os.path.join(ROOT, name) if os.path.isfile(os.path.join(ROOT, name)) else os.path.join(ROOT, "archive", name)
+        put(os.path.join(src, name), get(p))
     put(os.path.join(src, "run.cmd"), get(os.path.join(ROOT, "run.cmd")).replace(b"\r\n", b"\n").replace(b"\n", b"\r\n"))
     put(os.path.join(src, "knowledge", "a.txt"), b"knowledge v1\n")
     os.makedirs(home)

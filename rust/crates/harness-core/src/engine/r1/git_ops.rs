@@ -235,6 +235,10 @@ pub fn run_git_ops(ops: &[Value]) -> bool {
             let said = if err.is_empty() { out } else { err };
             py_splitlines(said.trim()).last().map(|l| l.to_string()).unwrap_or_else(|| "error".to_string())
         };
+        let msg = match crate::engine::r2::githolder::commit_op_message(op, &msg, &paths) {
+            Ok(m) => m,
+            Err(why) => return fail(&why),
+        };
         let sha = if desk_proxy_ready(cs.as_deref()) {
             let res = desk_proxy_call(cs.as_deref(), &json!({"kind": "git_commit", "msg": msg, "paths": paths, "add_all": true}), 60.0);
             if !res.as_ref().map_or(false, |r| r.get("ok").map_or(false, truthy)) {
@@ -264,7 +268,7 @@ pub fn run_git_ops(ops: &[Value]) -> bool {
             run_git(&["rev-parse", "--short", "HEAD"]).1
         };
         committed = true;
-        print(&format!("  [COMMITTED] {} {} ({} path(s))", sha, msg, paths.len()));
+        print(&format!("  [COMMITTED] {} {} ({} path(s))", sha, msg.lines().next().unwrap_or(""), paths.len()));
         if trusted() && agent_mode() {
             // Comment (order): owner 2026-12-21: the review showed up in the desk tab before its recommendation and the key guide filled in later; the recommendation is saved first, so the review opens with it already under its keys
             if let Some((p, a)) = COMMIT_RECOMMEND.lock().unwrap().clone() {
@@ -279,7 +283,9 @@ pub fn run_git_ops(ops: &[Value]) -> bool {
                 q.starts_with("tests/") || q.starts_with("test/")
             });
             if os_path_isfile("CHANGELOG.md") && !paths.iter().any(|p| p == "CHANGELOG.md") && !all_tests {
-                print(&format!("  -> CHANGELOG.md was not in this {} commit: add a line under '## Unreleased' and commit it with the next change", &k[1]));
+                if let Some(t) = crate::engine::r2::githolder::changelog_reminder(op, &k[1]) {
+                    print(&t);
+                }
             }
         }
     }
@@ -308,7 +314,7 @@ mod tests {
             ["feat(a): a long subject", {"header_max": 10}], ["feat(a): ok", {"header_max": 50}], ["  feat(a): trimmed  ", {}], ["feat(a):  x", {}]
         ]);
         let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../../..");
-        let code = format!("import sys, json; sys.path.insert(0, {:?}); import harness as h\nprint(json.dumps([h.commit_message_problem(m, p) for m, p in json.load(sys.stdin)]))", root);
+        let code = format!("import sys, json; sys.path.insert(0, {:?} + '/archive'); import harness as h\nprint(json.dumps([h.commit_message_problem(m, p) for m, p in json.load(sys.stdin)]))", root);
         let Ok(mut child) = Command::new("python3").arg("-c").arg(&code).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn() else { return };
         child.stdin.take().unwrap().write_all(cases.to_string().as_bytes()).unwrap();
         let out = child.wait_with_output().unwrap();

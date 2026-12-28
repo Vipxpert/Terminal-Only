@@ -99,6 +99,18 @@ Prototypes:
   - Docks beside `#treeVp` and pushes the canvas narrower (fixed CSS invariant from `session_tree_live.html`; overlays full screen `<= 760px`).
   - Modes: `node` (details, inline rename, scope files, group selector, message history + `@SPLIT` child link + one-shot reply composer), `thread` (root + indented replies + `Mark handled` / `Delete` when `queued`/`sent` + reply composer; handled cards appear grayed/disabled because Terminal-Only dispatches are one-shot and may no longer sit in AI context), `edit-group` (`Chat`/`Manage`), and `add` / `group` / `msg` creation forms.
 
+### Context of a chat
+
+Owner, 2026-12-27: "A feature to show what is the content expected to be inside a chat's context session before compaction according to probe scripts. Organize code pieces saved, the docker run outputs saved, test output,... To both html and terminl". BUILT 2026-12-27 (engine `r3/ctxview.rs`, `tests/context_view_test.py`, `tests/web_page_steps.js`).
+
+- Where: the `Context` button in a session's drawer (mode `context`); the terminal menu's "What a chat remembers"; `--context-view [<session>] [<kind> | <piece> | before | <n>] [--json]`; and `@CONTEXT held` in a script, for the chat itself.
+- From what: the chat's saved runs (the newest 200 of a project folder), never the host's transcript, so every host and a manual chat are shown alike. Each run's file says which chat and which compaction it falls under, and how much of its results the chat was given: what an OUTPUT CUT kept back does not count until `@MORE` brings it.
+- A context begins at a compaction (the host's hook, or the chat's `@L1_REFRESH` where no hook reported it), at another host chat, or at `@HANDSHAKE`. The earlier ones stay selectable.
+- Kinds: code read, code written, test and build output, command output, files read through commands, searches and listings, git results, the rest of its scripts, other harness results, and rules, notes and session state (size only). A command is judged by the programs it starts, not by words in its arguments.
+- Code is listed by file and line. A piece says when its file changed since, or when a later run read it again.
+- Always said with it: the user's messages, the chat's answers and thinking, the host's system text and other tools' results are not in it. Tokens are characters divided by four, an estimate.
+- Not in it: runs outside the numbering (`@SIDE`, `@REPEATABLE`), and runs refused before they started.
+
 ## 6. Trust & Review (`#view-trust`) and Settings (`#view-settings`)
 - **Trust & Review**: Two-column layout with Checkpoint review (`Keep (k)`, `Keep & trust (c)`, `Keep & push (p)`, `Discard (d)`, `Rollback (r)`, `Trust off (o)`) and Grant card (`Trust` per session + sandbox spec).
 - **Settings**: Below the notes, goal and workflow switches, `#toolsGrid` holds knowledge search, the architecture tree check, the advanced switches (rule compaction, AUTO line, step mode, experimental context, 3-state `Session surgery: off / shadow / on`) and the allowlist (`Programs chats may run`: add, clear). It is drawn only when its own data changes, never by the state poll. `Unfinished work` in the Sessions toolbar opens its list in the drawer + Opt-in LAN / Tailscale bind toggle (`Off = 127.0.0.1 + token`).

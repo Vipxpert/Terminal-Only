@@ -20,7 +20,7 @@ pub const GIT_CARD: &str = concat!(
     "  @GIT_BRANCH <name> [from <base>]                switches to a branch, or creates it (from <base>, default the current one); refused with local changes, an unfinished git operation, or other chats active in this checkout\n",
     "  @GIT_WORKTREE add <branch> [from <base>] | list | remove <branch or path>   a separate folder per branch (../<project>.<branch>) so chats on different branches never share files; continue there with @WORKSPACE <path>\n",
     "  @GIT_TAG <vX.Y.Z> [| <message>]                 annotated release tag on a clean checkout; git.json may require \"tags_from\": \"main\" (commit must be in main's history) and \"tag_changelog\": true\n",
-    "  @GIT_PUSH [tag <name>]                          publishes the current branch's commits to its upstream (origin the first time), or one tag; never forced, never a protected branch (git.json); a rejected push is reported, not overridden\n",
+    "  @GIT_PUSH [<branch> | tag <name>]               publishes the current branch's commits to its upstream (origin the first time), the branch this folder's trust checkpoint started from by its name (such as main; it asks the user in the desk tab), or one tag; never forced, never a protected branch (git.json); a rejected push is reported, not overridden\n",
     "  @GIT_PULL [rebase | merge | --continue | --abort]  fast-forwards a clean checkout to its upstream by default; when diverged, refuses until the user chooses 'rebase' or 'merge', then applies that choice with a backup bookmark, tokens.json parking, and conflict recovery (--continue / --abort)\n",
     "  @GIT_MERGE [<ref> | --continue | --abort]       merges <ref> (default @{u}) into the current branch with a backup bookmark and tokens.json parking; stops cleanly on conflicts listing conflicted files so hunks can resolve them; --continue finishes the merge commit, --abort restores pre-merge state\n",
     "  @GIT_PICK <commit> [<commit> ...] onto <branch>  copies commits onto another branch (or the one checked out here) in a temporary worktree, runs the project's checks there, moves the branch and pushes it; commits it already has are skipped, a conflict changes nothing; onto a protected branch, and in auto-shell, it goes to the desk where the user picks and pushes with one key\n",
@@ -302,7 +302,7 @@ pub fn report_kb_format(changed: &[String], pre: &HashMap<String, PreImage>, rol
         ids.sort();
         ids.dedup();
         // Comment (decision): an entry this session wrote is knowledge it holds, like one it read with @KB; the owner (2026-12-08) wants both named again at the next full rules print, a refresh or a compaction, and dropped there unless reread
-        working_set_add("kb", &ids);
+        let _ = working_set_add("kb", &ids);
         let probs = if ids.is_empty() { Vec::new() } else { kb_format_problems(&new, Some(&ids), true) };
         if !probs.is_empty() {
             print(&format!("  [KB FORMAT] /{}: {} -> fix them in this file: the library keeps only the fields {}, each value on its line or continued on lines indented by two spaces", rel, probs.iter().take(6).cloned().collect::<Vec<_>>().join(" | "), KB_FIELDS.join(", ")));
@@ -322,7 +322,7 @@ mod tests {
         let extra = "# tech: demo\n# detect: Foo, bar\n# stack: rust, py\n## demo-one\ntags: a, high-confidence, Low-Confidence\nsymptom: s\n  more s\nobserverd: typo\nno field here\ntrap: t\nfix: f\nverified: v\nreplaces: demo-two, nope-gone\n## demo-one\ntags: x\n#   detect:   \n## demo-three\n";
         let tmp = std::env::temp_dir().join("r4_kb_extra.txt");
         std::fs::write(&tmp, extra).unwrap();
-        let py = format!("import sys, json; sys.path.insert(0, {:?}); import harness as h\nes = h.kb_entries({:?})\nt = open({:?}, encoding='utf-8').read()\nx = h.kb_parse_text(t, 'demo.txt')\nprint(json.dumps([es, h.kb_lint(es + x), x, h.kb_lint(x), h.kb_format_problems(t), h.kb_format_problems(t, ids={{'demo-three'}}, strict=False), list(h.kb_blocks(t).items()), h.GIT_CARD]))", root, kdir, tmp.to_string_lossy());
+        let py = format!("import sys, json; sys.path.insert(0, {:?} + '/archive'); import harness as h\nes = h.kb_entries({:?})\nt = open({:?}, encoding='utf-8').read()\nx = h.kb_parse_text(t, 'demo.txt')\nprint(json.dumps([es, h.kb_lint(es + x), x, h.kb_lint(x), h.kb_format_problems(t), h.kb_format_problems(t, ids={{'demo-three'}}, strict=False), list(h.kb_blocks(t).items()), h.GIT_CARD]))", root, kdir, tmp.to_string_lossy());
         let Ok(out) = Command::new("python3").arg("-c").arg(&py).output() else { return };
         assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
         let want: Value = serde_json::from_slice(&out.stdout).unwrap();
@@ -337,6 +337,9 @@ mod tests {
         assert_eq!(json!(kb_format_problems(extra, None, true)), want[4], "kb_format_problems strict");
         assert_eq!(json!(kb_format_problems(extra, Some(&["demo-three".to_string()]), false)), want[5]);
         assert_eq!(json!(kb_blocks(extra)), want[6], "kb_blocks");
-        assert_eq!(json!(GIT_CARD), want[7], "GIT_CARD");
+        // Comment (decision): harness.py is frozen (N035) and pushes no branch by name, so the @GIT_PUSH line is checked on its own and left out of the parity check
+        assert!(GIT_CARD.contains("  @GIT_PUSH [<branch> | tag <name>] "));
+        let rest = |t: &str| t.lines().filter(|l| !l.starts_with("  @GIT_PUSH ")).map(String::from).collect::<Vec<_>>();
+        assert_eq!(rest(GIT_CARD), rest(want[7].as_str().unwrap()), "GIT_CARD");
     }
 }

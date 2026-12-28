@@ -172,6 +172,12 @@ pub fn guard_ops(p: &mut Value) -> Result<(), String> {
     let mut blocked: Vec<(String, String)> = vec![];
     // Comment (decision): editing a file the upstream has newer changes to guarantees a conflict later, so such edits are refused until the user pulls and resolves; files the upstream did not touch stay editable
     let incoming = incoming_files();
+    // Comment (decision): parked remote branches (unmerged work from another machine) carry the same conflict risk; refuse overlapping file edits unless the user explicitly overrides with --allow-parked <branch> (or inline y/N at a manual terminal)
+    let parked_owners = crate::engine::r1::footer_more::parked_file_owners();
+    // Comment (decision): on non-main branches, block edits to files that already have newer commits on main/origin/main (skipping shared merge-driver files and active merges) unless overridden with --allow-parked <ref>
+    let main_drift = crate::engine::r1::footer_more::main_drift_file_owners();
+    let mut inline_allowed_refs: HashSet<String> = HashSet::new();
+    let mut inline_declined_refs: HashSet<String> = HashSet::new();
     for i in 0..n {
         let op = p["ops"][i].clone();
         if truthy(vget(&op, "blocked")) {
@@ -188,6 +194,60 @@ pub fn guard_ops(p: &mut Value) -> Result<(), String> {
             if !hit.is_empty() && incoming.contains(&hit) && !shared_edit_ok(&hit) {
                 p["ops"][i]["blocked"] = json!(format!("GitHub has newer changes to /{hit}: bring them in first with @GIT_PULL (@GIT_PULL merge when diverged), resolve any conflict, then resend"));
                 break;
+            }
+            if !hit.is_empty() && !shared_edit_ok(&hit) {
+                if let Some((branch, cnt)) = parked_owners.get(&hit) {
+                    if !inline_allowed_refs.contains(branch) {
+                        let ok = if !agent_mode() && !inline_declined_refs.contains(branch) {
+                            let prompt = format!("  [PARKED OVERLAP] parked branch {branch} ({cnt} commit(s)) also modifies /{hit}. Allow editing alongside {branch} in this checkout? [y/N]: ");
+                            match crate::engine::r1::journal::ask_console(&prompt, true).as_deref() {
+                                Some("y") => {
+                                    let _ = crate::engine::r1::footer_more::save_parked_allow(branch);
+                                    println!("  [PARKED ALLOWED] edits overlapping {branch} are now allowed in this checkout");
+                                    inline_allowed_refs.insert(branch.clone());
+                                    true
+                                }
+                                _ => {
+                                    inline_declined_refs.insert(branch.clone());
+                                    false
+                                }
+                            }
+                        } else {
+                            false
+                        };
+                        if !ok {
+                            p["ops"][i]["blocked"] = json!(format!("parked branch {branch} ({cnt} commit(s) not on local branches) also modifies /{hit}: pick up or merge {branch} first, or override with '--allow-parked {branch}' (auto-shell: '@DESK --allow-parked {branch}')"));
+                            break;
+                        }
+                    }
+                }
+            }
+            if !hit.is_empty() && !is_shared_file(&hit) {
+                if let Some((base_ref, cnt)) = main_drift.get(&hit) {
+                    if !inline_allowed_refs.contains(base_ref) {
+                        let ok = if !agent_mode() && !inline_declined_refs.contains(base_ref) {
+                            let prompt = format!("  [MAIN DRIFT] {base_ref} has {cnt} newer commit(s) touching /{hit} not on this branch. Allow editing /{hit} anyway in this checkout? [y/N]: ");
+                            match crate::engine::r1::journal::ask_console(&prompt, true).as_deref() {
+                                Some("y") => {
+                                    let _ = crate::engine::r1::footer_more::save_parked_allow(base_ref);
+                                    println!("  [PARKED ALLOWED] edits overlapping {base_ref} are now allowed in this checkout");
+                                    inline_allowed_refs.insert(base_ref.clone());
+                                    true
+                                }
+                                _ => {
+                                    inline_declined_refs.insert(base_ref.clone());
+                                    false
+                                }
+                            }
+                        } else {
+                            false
+                        };
+                        if !ok {
+                            p["ops"][i]["blocked"] = json!(format!("{base_ref} has {cnt} newer commit(s) touching /{hit} not on this branch: merge or rebase {base_ref} first, or override with '--allow-parked {base_ref}' (auto-shell: '@DESK --allow-parked {base_ref}')"));
+                            break;
+                        }
+                    }
+                }
             }
         }
         if truthy(vget(&p["ops"][i], "blocked")) {
@@ -359,12 +419,27 @@ pub fn report_scope_changes(watched: &ScopeWatch) {
             }
         }
     }
-    // Comment (decision): a long @RUN overlaps other sessions' own edits; a file whose current content is exactly what the harness wrote for any session since this run started is that edit, not the command's, so only changes the harness did not make are alerted
+    // Comment (decision): a long @RUN overlaps other sessions' own edits; a file whose current content (or __deleted__ tombstone) is what the harness wrote/deleted for any session since this run started is that edit, not the command's, so only unattributed changes are alerted
     let own = recent_harness_writes(watched.t0);
-    hits.retain(|h| !(h.2 != "deleted" && sha_of(&h.1).map(|s| own.get(&h.1.replace('\\', "/")).map(|set| set.contains(&s)).unwrap_or(false)).unwrap_or(false)));
-    if !hits.is_empty() {
+    hits.retain(|h| {
+        let key = h.1.replace('\\', "/");
+        let set = own.get(&key);
+        if h.2 == "deleted" {
+            return !set.map(|s| s.contains("__deleted__")).unwrap_or(false);
+        }
+        !sha_of(&h.1).map(|s| set.map(|st| st.contains(&s)).unwrap_or(false)).unwrap_or(false)
+    });
+    let active_owners = crate::engine::r1::io::recent_harness_sessions(watched.t0);
+    let (sibling_notes, alerts): (Vec<_>, Vec<_>) = hits.into_iter().partition(|(owner, _, _)| active_owners.contains(owner));
+    if !sibling_notes.is_empty() {
+        println!("\n=== [SCOPE NOTE] concurrent activity by active sibling session(s) during @RUN ===");
+        for (owner, f, what) in sibling_notes.iter().take(20) {
+            println!("  /{f} {what} (session {owner} was active during this @RUN)");
+        }
+    }
+    if !alerts.is_empty() {
         println!("\n=== [SCOPE ALERT] @RUN changed files inside other sessions' scopes ===");
-        for (owner, f, what) in hits.iter().take(20) {
+        for (owner, f, what) in alerts.iter().take(20) {
             println!("  /{f} {what} (session {owner})");
         }
         println!("  -> stop and tell the user: these files belong to another session's work.");

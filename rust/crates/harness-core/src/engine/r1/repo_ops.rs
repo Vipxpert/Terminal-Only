@@ -222,6 +222,9 @@ pub fn repo_op_tag(op: &Value, policy: &Value) -> bool {
     let src = policy.get("tags_from").filter(|s| truthy(s)).and_then(Value::as_str).map(String::from);
     if why.is_empty() {
         why = repo_guard("tagging", true, false);
+        if why.is_empty() {
+            why = crate::engine::r2::githolder::guard_here(&crate::engine::r2::githolder::Shared::Tag);
+        }
     }
     if why.is_empty() {
         if let Some(src) = &src {
@@ -281,6 +284,27 @@ pub fn is_checkpoint_base_push(what: &str) -> bool {
     !base.is_empty() && valid_branch_name(w) && w == base
 }
 
+/// Where a branch that this folder cannot push by name can be pushed from: another checkout of this repository that is on it, or whose trust checkpoint started from it (None when there is none).
+pub fn push_folder_hint(branch: &str) -> Option<String> {
+    if !valid_branch_name(branch) || branch == checkpoint_base_branch() {
+        return None;
+    }
+    let all = load_json(&trust_path(), json!({}));
+    let base = |f: &str| all.get(crate::engine::r2::deskact::norm_real_path(f).as_str()).and_then(|t| t.get("checkpoint")).and_then(|c| c.get("base_branch")).and_then(Value::as_str).unwrap_or("").to_string();
+    let on = |f: &str| crate::engine::mainrun::head_file_branch(std::path::Path::new(f)).unwrap_or_default();
+    let folder = crate::engine::r3::messages::sibling_checkouts().into_iter().map(|(f, _)| f).find(|f| on(f) == branch || base(f) == branch)?;
+    Some(format!("; '{branch}' is pushed from the folder {folder}: send '@GIT_PUSH {branch}' with '@WORKSPACE {folder}'"))
+}
+
+/// Why this `@GIT_PUSH` can only be refused, known before the user is asked ('' when it may go).
+pub fn push_target_problem(what: &str) -> String {
+    let branch = run_git(&["rev-parse", "--abbrev-ref", "HEAD"]).1;
+    match parse_push_target(what, &branch, &checkpoint_base_branch()) {
+        Err(msg) => format!("{msg}{}", push_folder_hint(what.trim()).unwrap_or_default()),
+        Ok(_) => String::new(),
+    }
+}
+
 /// Parsed target of `@GIT_PUSH [tag <name> | <branch>]`.
 #[derive(Debug, PartialEq, Eq)]
 pub enum PushTarget {
@@ -329,7 +353,7 @@ pub fn repo_op_push(op: &Value, policy: &Value) -> bool {
     let remote = if rc_up == 0 { up.split('/').next().unwrap_or("").to_string() } else if remotes.iter().any(|r| r == "origin") { "origin".to_string() } else if remotes.len() == 1 { remotes[0].clone() } else { String::new() };
     let mut why = String::new();
     if let Err(msg) = parsed {
-        why = msg;
+        why = format!("{msg}{}", push_folder_hint(&what).unwrap_or_default());
     } else if remote.is_empty() {
         why = "there is no remote to push to (git remote add origin <url>)".into();
     } else if !tag.is_empty() {
@@ -356,6 +380,10 @@ pub fn repo_op_push(op: &Value, policy: &Value) -> bool {
     }
     if why.is_empty() {
         why = repo_guard("pushing", false, false);
+    }
+    if why.is_empty() {
+        use crate::engine::r2::githolder::{guard_here, Shared};
+        why = guard_here(&if tag.is_empty() { Shared::Push(target_branch.clone()) } else { Shared::Tag });
     }
     if !why.is_empty() {
         print(&format!("  [PUSH REFUSED] {}. Nothing was pushed.", why));
@@ -411,6 +439,7 @@ fn my_scope_paths() -> Vec<String> {
 
 /// @GIT_PULL [rebase | merge | --continue | --abort]: a plain pull only fast-forwards a clean checkout.
 pub fn repo_op_pull(op: &Value, here: &str) -> bool {
+    super::footer_git::upstream_forget();
     let mode = op_str(op, "arg").trim().to_lowercase();
     if !["", "rebase", "merge", "--continue", "--abort"].contains(&mode.as_str()) {
         print("  [PULL REFUSED] expected '@GIT_PULL [rebase | merge | --continue | --abort]'. Nothing changed.");
@@ -550,6 +579,7 @@ pub fn repo_op_pull(op: &Value, here: &str) -> bool {
         "merge" => format!("merged {} commit(s) from {}", behind, up),
         _ => format!("fast-forwarded {} commit(s) from {}", behind, up),
     };
+    crate::engine::r2::serves::after_merge(&bookmark);
     let mine = my_scope_paths();
     let hit: Vec<String> = files.iter().filter(|f| mine.iter().any(|e| scope_path_covers(f, e))).cloned().collect();
     let listed = files[..files.len().min(8)].join(", ") + &if files.len() > 8 { format!(" +{} more", files.len() - 8) } else { String::new() };
@@ -576,6 +606,7 @@ fn review_after_merge() {
 
 /// @GIT_MERGE [<ref> | --continue | --abort]: another branch in, after the project's check passes on a trial merge.
 pub fn repo_op_merge(op: &Value, here: &str) -> bool {
+    super::footer_git::upstream_forget();
     let arg = op_str(op, "arg").trim().to_string();
     let in_merge = run_git(&["rev-parse", "-q", "--verify", "MERGE_HEAD"]).0 == 0;
     if (arg == "--abort" || arg == "--continue") && !in_merge {
@@ -619,6 +650,7 @@ pub fn repo_op_merge(op: &Value, here: &str) -> bool {
             return false;
         }
         print(&format!("  [MERGED] merge commit completed on {}", here));
+        crate::engine::r2::serves::after_merge("ORIG_HEAD");
         review_after_merge();
         return true;
     }
@@ -634,6 +666,13 @@ pub fn repo_op_merge(op: &Value, here: &str) -> bool {
     let why = repo_guard("merging", true, true);
     if !why.is_empty() {
         print(&format!("  [MERGE REFUSED] {}. Nothing changed.", why));
+        return false;
+    }
+    // Comment (order): check held files (repo_guard) before git-holder so a chat holding files in this checkout is reported first
+    let into = run_git(&["rev-parse", "--abbrev-ref", "HEAD"]).1;
+    let gh_why = crate::engine::r2::githolder::guard_here(&crate::engine::r2::githolder::Shared::Merge(into.trim().to_string()));
+    if !gh_why.is_empty() {
+        print(&format!("  [MERGE REFUSED] {gh_why}. Nothing changed."));
         return false;
     }
     crate::engine::r3::review::merge_wait(&reference);
@@ -658,6 +697,7 @@ pub fn repo_op_merge(op: &Value, here: &str) -> bool {
     if rc == 0 {
         print(&format!("  [MERGED] merged {} into {}", reference, here));
         print(&format!("  -> pre-merge HEAD is bookmarked as {}", bookmark));
+        crate::engine::r2::serves::after_merge(&bookmark);
         review_after_merge();
         if !tokens_note.is_empty() {
             print(&format!("  -> tokens.json: the local token counts were set aside for the merge and {} (still uncommitted)", tokens_note));
@@ -800,6 +840,7 @@ pub fn run_repo_ops(ops: &[Value]) -> bool {
             "merge" => repo_op_merge(op, &here),
             "remote" => repo_op_remote(op),
             "account" => repo_op_account(op),
+            "restore" => crate::engine::r2::gitrestore::repo_op_restore(op),
             _ => true,
         };
         if !go_on {

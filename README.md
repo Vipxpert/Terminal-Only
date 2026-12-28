@@ -29,6 +29,27 @@ A multi-platform CLI that pipelines AI's inputs and outputs, figures out the exa
 
 Underneath is a mega infrastructure of roles and scopes orchestration between multiple AIs, no matter what platforms.
 
+## Quick Start (2 minutes)
+
+1. **Prerequisites:** [Git](https://git-scm.com/) and [Rust (`cargo`)](https://rustup.rs/) (to build the native binaries on first install; Python 3 is only needed for agent host hooks/tests).
+2. **Clone & install:**
+   - **Windows (PowerShell):**
+     ```powershell
+     git clone https://github.com/Vipxpert/Terminal-Only.git llm_harness
+     cd llm_harness; .\run.cmd
+     ```
+   - **Linux / macOS:**
+     ```sh
+     git clone https://github.com/Vipxpert/Terminal-Only.git ~/llm_harness
+     sh ~/llm_harness/run.sh
+     ```
+3. **Start working:**
+   - In the menu, choose **Initialize project** on your repo folder.
+   - **Auto-shell** (Claude Code, Antigravity, Codex, OpenCode): just open a chat in your initialized project — the installed hooks brief the AI automatically, and the **Desk tab** / **Web UI** (`llm_harness --ui`) let you approve edits or review trusted checkpoints with one key.
+   - **Manual chat** (any web chat): paste the handshake output into your chat along with your requirements, then run each script it writes.
+
+Full setup details (including Codex Python notes and optional Docker/CBM): [Install (once per machine)](#install-once-per-machine) and [Start a session](#start-a-session).
+
 ## A (TSNEMP) Too Short Not Enough More Please by me, not AI
 
 ### Either a manual chat or an autonomous shell chat can apply code extremely quickly with nothing but Terminal Only.
@@ -95,11 +116,14 @@ State drift and hallucination are almost impossible. It works stably even on the
 - Safe mode, which adds no docs or Terminal Only state to the project's git tracking but still applies code normally
 - Undo, and a recycle bin for deleted files
 - Code-aware for C, C++, C#, Java, Kotlin, Scala, Go, Rust, Swift, Dart, PHP, Python, JavaScript, TypeScript and Vue; edits any other text file safely (SQL, Lua, CSS, HTML, XML, YAML, shell, PowerShell...)
-- Layered rules: rules, cases, knowledge and skills share one format that moves a rule layer by layer as the work goes, exported and imported as plain JSON so other apps and an editor can use the same files (see [Layered rules](#layered-rules-decided-2026-12-09))
+- Layered rules: rules, cases, knowledge and skills share one format that moves a rule layer by layer as the work goes, exported and imported as plain JSON so other apps and an editor can use the same files (see [Layered content](#layered-content-decided-2026-12-09-rebranded-2026-12-23))
 - An unfinished-work report at the very end of every output, just above PASTE IT INTO: which sessions hold changed files not committed, waits, hand-outs or trusted commits not reviewed yet, or one line saying none (the menu's Chats and sessions > Unfinished work, or `--unfinished`, lists them with the chat to continue each in)
 - A desk tab per chat on Windows: a full-screen view of the chat's changes and its thinking, where the scripts that wait for you are previewed like an editor's diff and answered with a key (see [The desk tab](#the-desk-tab-windows))
 - A web page of the same workspace: every session is a card in one tree, with its role, its files, its output and the answers it waits for, so you can follow and answer all your chats from one place (see [The web page](#the-web-page))
 - Teams: a leader chat proposes who works on what, you approve it by name, and each worker gets its own branch and folder, while the leader reviews and merges (see [Auto-shell](#auto-shell))
+- What a chat remembers: a view of what its context should still hold since its last compaction (code read and written, test and command output, searches, rules), each piece with its size and whether its file changed since; open it with the Context button in a session's drawer on the web page, "What a chat remembers" in the menu, or `llm_harness --context-view` (the chat itself uses `@CONTEXT held`)
+- Fallback prefetch: when a new chat takes up a session nobody prepared reads for, the harness builds them from that session's own record: changed files first, then what its last runs were for
+- Backup, restore, reset and uninstall for a project or the whole harness, from the menu or one command (see [Backup, reset & uninstall](#backup-reset--uninstall))
 - Reaching a working chat without waiting for it to stop: tell it something from the menu's Chats and sessions > Message a chat (or `--tell <session> "<message>"`), and what you run at your own terminal (`--trust review` and the like) shows in its next footer, so you need not paste it
 
 ## How was Terminal Only started?
@@ -127,7 +151,7 @@ _Below is VLRIYWTJ (Very Long Read If You Want Technical Jargon) by AI, not me a
 
 ## Native Rust CLI, Web UI & Recent Architecture (v3.21)
 
-Terminal Only's primary runtime is a standalone, zero-Python **Rust workspace** under `rust/` (6 pure-Rust crates: `harness-core`, `harness-tree`, `harness-rules`, `harness-git`, `harness-desk`, `harness-cli`; its unit tests run with `cargo test --manifest-path rust/Cargo.toml`) compiled into `llm_harness` / `llm_harness.exe` + `llm_harness_engine`. `harness.py` remains in-repo strictly as a frozen reference (`LLM_HARNESS_NATIVE=off` fallback only; all new features and fixes go into `rust/`).
+Terminal Only's primary runtime is a standalone, zero-Python **Rust workspace** under `rust/` (8 pure-Rust crates: `layered-content`, `scoped-edit`, `harness-core`, `harness-tree`, `harness-rules`, `harness-git`, `harness-desk`, `harness-cli`; its unit tests run with `cargo test --manifest-path rust/Cargo.toml`) compiled into `llm_harness` / `llm_harness.exe` + `llm_harness_engine`. `harness.py` remains in-repo strictly as a frozen reference (`LLM_HARNESS_NATIVE=off` fallback only; all new features and fixes go into `rust/`).
 
 - **Interactive launcher & browser Web UI (`run.cmd` / `run.sh`)**:
   - Running `run.cmd` (Windows) or `run.sh` (Linux/macOS) opens one arrow-key menu (`llm_harness --menu`): Up/Down moves the pointer and the description below follows it, Enter opens, Esc goes back, q quits; over a pipe the same options come as a numbered list. The menu and the web page draw on one action list (`harness-desk/src/actions.rs`), where each action says whether the terminal and the web page have it, or why not (`--install-only` is guarded so updates never launch a menu or server).
@@ -161,8 +185,9 @@ Terminal Only's primary runtime is a standalone, zero-Python **Rust workspace** 
   - Plain `re M-###` replies still create no wait by default (avoiding reply chains), and an explicit `| wait reply|ack|both` now overrides that when a reply asks a follow-up question.
 - **Shared files, sandbox caching & Windows/desk reliability**:
   - Shared project-wide files (`shared_files` in `.terminal-only/git.json`, defaulting to `CHANGELOG.md`, `docs/backlog.md`, `docs/trees/tree_*.txt`, `rust/Cargo.lock`) auto-commit when edited cleanly and release bare whole-file scope claims right after (`r2/scopes.rs`).
-  - `@GIT_PUSH <branch>` supports pushing this project's active trust checkpoint `base_branch` (e.g., a swarm integration branch checked out nowhere) via the desk tab for user confirmation.
-  - `SANDBOX_CACHE_ENV` now caches `CARGO_HOME` (`/cache/cargo`) in the shared `llm-harness-cache` volume, and `SandboxBusyGuard` / `wait_for_sandbox_idle()` wait for active sandbox `@RUN` commands before `sandbox_stop()` so `--trust review` does not kill an in-flight command with exit 137.
+  - `@GIT_PUSH <branch>` pushes the branch this folder's trust checkpoint started from (`main`, or a swarm integration branch checked out nowhere) after your `y` in the desk tab; asked for from the wrong folder, it names the right one. A git command the harness would refuse anyway (`@DESK --run git push ...`) is refused before you are asked, with the directive to use.
+  - A project's worktrees each keep their own sessions, but the same chat under the same session name keeps its role in all of them.
+  - `SANDBOX_CACHE_ENV` caches `CARGO_HOME` (`/cache/cargo`) in the shared `llm-harness-cache` volume and sets `CARGO_TARGET_DIR=/tmp/cargo-target` on the container's native Linux filesystem (avoiding slow Windows bind-mount linking and 300s test timeouts), while `SandboxBusyGuard` / `wait_for_sandbox_idle()` wait for active sandbox `@RUN` commands before `sandbox_stop()` so `--trust review` does not kill an in-flight command with exit 137.
   - Reliability fixes: `desk_open()` uses heartbeat-aware `desk_tab_alive()` waits, verifies/opens the tab before queuing items (preventing older tabs from grabbing refused scripts), and reports busy vs. stamp-mismatch tabs; default `LLM_HARNESS_DESK_WAIT` is `900s` (15 min) so slow answers and Docker builds wake automatically; `rust/build.cmd` renames a running `llm_harness.exe` aside (`:cli_aside`) on Windows; `@WAIT_MSG inbox` polls `peer_messages.json` so cross-worktree redirected replies wake listeners immediately; Claude Code PowerShell harness calls and deduplicated hook installs work natively; `@REDO` expands before `WORK MODE`, prune, `desk_send`, and untrusted-edit guards; multiline or `> 4000`-char PowerShell `@RUN` / `@RUN_BLOCK` commands run from a temp UTF-8-BOM `.ps1` file (avoiding `WinError 206`); `r1/checks.rs` skips Windows Store `WindowsApps` `python3` alias stubs and exit `9009`; `verdict_provenance()` formats confirmed dates in local time; and `r4b/mainrun.rs` emits `[CHECKPOINT UPDATED]` when a concurrent review moves the branch mid-run.
 - **Manual-chat `@CONFIRM`, `@RELEASE`, role clarity, low-disk guard & Web UI tree polish**:
   - `@CONFIRM <reason> ... @END_CONFIRM` (manual chat only): append follow-up directives (e.g. `@GIT_PUSH`, `@GIT_COMMIT`, `@GIT_TAG`, `@RUN`) with a reason so the user reads the script output and confirms `[y/N]` in the same terminal run without spending an extra AI turn (automatically skipped in auto-shell or when an earlier step fails).
@@ -170,6 +195,31 @@ Terminal Only's primary runtime is a standalone, zero-Python **Rust workspace** 
   - Role clarity: `THIS SESSION` headers display effective write permissions (e.g. `advisor (docs/** only)`), `@ROLE` runs before `@SCOPE` in the same script, and role refusals print actionable recovery commands.
   - `=== LOW DISK SPACE ===` footer warning fires whenever workspace or home disk free space drops to `<= 0.8 GB` so chats can react before Docker/Rust fills the disk.
   - Web UI Session Tree polish: native CSS `zoom` keeps zoomed cards and SVG edges crisp, `Role`/`Lens`/`State` (including `working` and `idle`) use compact multi-select dropdowns with exclude toggles, clicking the `Session tree` heading collapses/expands the header bar, and dedicated `Notes`, `Knowledge`, and `Skills` pages are specified in `docs/specs/web-ui-management-pages.md`.
+- **Anchor-relative & cross-layer range scopes (`r1/scope.rs`)**:
+  - Shared by `@SCOPE`, `@HUNK`, and `@PROBE | Scope`: target a single line or slice relative to any symbol/comment anchor (`Anchor +5`, `Anchor -2`, `Anchor +2..+10`, `Anchor +2..<+10`) or span across any two anchors regardless of nesting layer (`ClassA.method .. # Stage: cleanup` inclusive, `AnchorA ..< AnchorB` exclusive, and combined offsets like `ClassA.foo +2 .. ClassB.bar -1`).
+- **Parked-branch & `main`-drift file safeguards (`r1/footer_more.rs`, `r2/guard.rs`)**:
+  - Refuses edits touching files modified on an unmerged parked remote branch (surfacing `INSIDE YOUR SCOPE:` in the `PARKED:` footer) or — when working on a non-`main` branch — files modified by newer commits on `main`/`origin/main` (or `master`/`origin/master`), safely skipping active merge/rebase/cherry-pick states, shared merge-driver files, `.llm_harness/`/`.terminal-only/` memory, and branch-only files. Explicit override: `--allow-parked <ref>` (`@DESK --allow-parked <ref>` in auto-shell).
+- **LAN device address rediscovery (`N059`, `r1/lan.rs`)**:
+  - Diagnoses failed private-IPv4 SSH/network `@RUN` commands (with optional disconnected project-drive hint), remembers device MACs machine-locally from the OS neighbour table on successful runs (never committed), suggests a moved DHCP address from the local neighbour table without network scanning or auto-switching, and names the router DHCP reservation fix once.
+- **Standalone `layered-content` & `scoped-edit` crates + provenance-tagged `@XREF` / Graphify**:
+  - `rust/crates/layered-content` (layered content engine: layered rules, cases, skills, notes, knowledge + hybrid boolean exits) and `rust/crates/scoped-edit` (multi-language scope resolver, exact/fuzzy/elided hunk matcher, `=== LINE EDITS ===`, `@TEXT_REPLACE`, `copy_range`, CPython-compatible `difflib`, and atomic writes) are stateless, zero-harness-dependency crates (`regex` + `serde_json` only) with `--stream` JSON stdio bridge binaries for Go/Python/TypeScript/C# snap-in, wired directly into `harness-core` as single sources of truth.
+  - `@XREF` reports `[DIRECT]` / `[INFERRED]` / `[AMBIGUOUS]` / `[RUNTIME]` / `[TEXT-FALLBACK]` evidence provenance, index freshness/coverage metadata, `@XREF <sym> | tests`, `@XREF status`, and a zero-Python Rust reader for optional local Graphify `graph.json` (`@XREF <topic> | related`).
+- **Cross-repo verbatim copy & unified `@ATTACH`/`@PEER` coordination**:
+  - Copy files or folders verbatim across projects with `@NEW_FILE /<dst> from <project>:/<src> [| replace]` (accepting both `:` and `::`, skipping `.git`/`target`/`node_modules`, recoverable via `@UNDO`) or snap a scope into an existing file with `=== NEW FROM === '<project>:/<path>#<scope>'` inside `@HUNK`, with automatic warnings if the sibling repo is not on `main`/`master` or has uncommitted changes.
+  - `@ATTACH` runs before copy expansion (single-turn attach+copy), `@MESSAGE <alias>:<session>` falls back to `@ATTACH`ed folders (`folders.json`, both `inspect` and `normal` modes), and registered peers/attached aliases appear directly in `OTHER SESSIONS: ... | PEERS:` when present.
+- **Interactive CLI submenus, colored terminals, `Stop` hooks, anti-drift & multi-dev ergonomics**:
+  - **Connect AI apps** (`hooks`) and **Upgrade dependencies** (`upgrade-deps`) are interactive arrow-key submenus showing live hook status (Antigravity / Claude Code) and dependency versions (including GitHub latest pre-check for CBM).
+  - Shared `paint_line()` colors manual-chat TTYs, desk tabs, and swarm watch consistently (headers, `@PROBE` dividers, TOC lines, `@GREP`/`@XREF` hits, tree branches, `[OK]`/`[VERDICT]`, `[TIP]`/`[WARN]`, refusals, and timings) while keeping clipboard copies, replays, and piped/agent output plain text.
+  - Native `Stop` end-of-turn hook (`--hook-stop <agent>`) flips desk tabs immediately to `CHAT DONE: your turn`, and `--hook-turn` auto-opens the bound desk tab while queuing `@DESK` items safely when no tab is open yet.
+  - Anti-drift & scope hygiene: `gemini.google.com` uses `[L1-Proof]` compaction mode in `knowledge/compactor.txt`; simple shell read/list `@RUN` commands auto-translate into `@PROBE`/`@LIST_DIR` with `[TIP]` (and parent-traversal reads point to `@ATTACH`); `@REDO <n>` (with CWD inference and `@DROP @FILE`/`@DROP @RUN`) stays hidden from `[L1-Script]` until a failure occurs; `@SPLIT` emits `[VERDICT TIP]` when no verdicts are stamped yet; `@PROBE` emits a non-blocking `[TIP]` when reading code outside the active `@SCOPE`; and manual-chat scripts adding >250 lines with same-script `@GIT_COMMIT` emit a `[WARN]`.
+  - `@MORE <message id>` replays a full message, and swarm leaders can read open workers' worktrees read-only as `<worker>::/path` while running workers can message each other directly.
+- **Roles, git-holder & desk workflow**:
+  - Role-based sessions (`@SPLIT <name> as <role> | ...`, `@ROLE`, `@TEAM`), git-holder coordination (`--git-holder <session>`; repo-wide `UNPUSHED` reminders and full `UNFINISHED WORK` route to the git holder in multi-session checkouts), `@DESK --recommend <key> | <why>` (with several requests in one script, each shows the recommendation written for it), `case/returned`, and `@SAID`.
+  - Release notes travel with the work: a `@GIT_COMMIT` block takes a `Release-Note: <text>` line, kept as a trailer of the commit, which the git holder writes `CHANGELOG.md` from; a `feat`, `fix` or `perf` commit by any other session is refused without one in a project that has a changelog.
+- **HTML `@PROBE` folding, multi-session anti-nagging & Docker build volume**:
+  - `@PROBE` folds inline `data:*;base64,...` blobs (>128 chars) in any file and >2 KB minified lines in `.html`/`.htm`/`.svg` into compact placeholders while preserving exact line numbers.
+  - Multi-session anti-nagging: `writes.log` records post-`gofmt` SHAs and `"__deleted__"` tombstones, active-sibling overlaps downgrade to non-blocking `[SCOPE NOTE]`, latched `@DUTY waiting` unlocks Floor Yielding in `[L1-Harness]`, `N043` uses a two-beat behavioral diagnosis, `[L1-Sessions]` frames `| wait none` by workflow state, `@TREE sync` matches subfolder-rooted split trees, `[L1-Compact]` includes a manual-chat shell wrapper hint, and `paint_line()` highlights `already running`, `This script already ran`, `[SCOPE ALERT]`, `[REPLAY]`, `[WAIT_BROKEN]`, and `[*REFUSED]` in bold red.
+  - `rust/build.cmd` uses a per-checkout named Docker Cargo target volume (`llm-harness-target-<checkout-slug>`) instead of compiling inside the Windows bind mount.
 
 ## Why a chat-interface harness
 
@@ -253,7 +303,7 @@ Every session holds a **set of roles** drawn from **3 orthogonal primitives** pa
 - A role's write area is data: `only tests/, docs/debug/` or `only docs/prototypes/, docs/specs/` in its limits keeps `worker_scope` to those folders for `@SCOPE`, `@DELEGATE`, `@BORROW` and `@SPLIT` alike (and preemptive `@SCOPE` works on non-existent subfolders inside those folders).
 - A contract-owning advisor may keep one part of the project: `@ROLE advisor on src/ui/**, tests/ui/**` or `@SPLIT <name> as ba on src/ui/** | ...` gives it that territory. Inside it the advisor sets contracts, `@CONTRACT [standing] <globs> | <text>`: each binds every session holding or watching files under those globs without the user's y, shows in that session's footer as set by the advisor (never as the user's), and a note of the user's outranks it. A pin must lie inside the territory, though `tests/<p>` is allowed when `src/<p>` is, so the qa sees it; a delivery contract closes when the session that opened the work ends, not when the advisor does (a worker then asks that session, then the user), and a standing one stays, capped at 800 characters per folder, in the project memory git carries; the advisor, that session or the user (`--contract-close <id>`) closes one, and `@CONTRACTS` lists them. Same-domain advisors' territories may not overlap (while `ba` behavioral contracts and `architect` structural contracts may coexist on overlapping paths, and watch-only `qa`/`pm` never lock territory), a worker may still hold files inside one, and each worker's footer names the advisor whose territory covers its files.
 - A session split off another has a SPLIT FROM line in its footer: its questions go to that session first, which passes on to you only what it cannot settle.
-- `@SESSIONS tree` draws the sessions as a tree of who split off whom, each with its role, marks, aim, files and chat address. The harness builds it from its registry, never from a chat's words, and rewrites `session_tree.html` beside the registry (inside `.git/llm_harness/` in a git project) whenever the sessions change: a page with a card per session and clickable chat links, which reloads itself every 10 seconds.
+- `@SESSIONS tree` draws the sessions as a tree of who split off whom, each with its role, marks, aim, files and chat address. The harness builds it from its registry, never from a chat's words, and rewrites `session_tree.html` beside the registry (inside `.git/terminal-only/` in a git project) whenever the sessions change: a page with a card per session and clickable chat links, which reloads itself every 10 seconds.
 - Once picked, the role's definition stays in the chat's rules print for good, through every compaction, and the other roles' definitions never print.
 - Changing a picked role is yours: in manual chat, `@ROLE <new_role>` prompts interactively (`y`/Enter) right in the terminal (and `@SCOPE_END` + `@ROLE` works in the same script); in auto-shell, a chat routes it through the desk tab (`@DESK --session-role <session> <role>`), or you can run `llm_harness --workspace <project> --session-role <session> <role>` directly.
 
@@ -274,13 +324,13 @@ Every git project needs a work mode on each machine before a chat may change its
 
 ## Install (once per machine)
 
-The setup scripts (`run.cmd` / `run.sh`) install the standalone Rust binaries (`llm_harness` / `llm_harness_engine`) along with `workflow_commands.txt`, `knowledge/`, `playbooks/`, and the frozen Python reference fallback into `~/.llm_harness` (with safe fingerprinted `.llm_harness` -> `.terminal-only` project migration in `rust/`). They first pull the latest changes when run from a git clone, keep a backup of the previous version, offer to install or update the optional code graph (CBM), install git when missing, and pause at the end so you can read the result.
+The setup scripts (`run.cmd` / `run.sh`) build and install the standalone Rust binaries (`llm_harness` / `llm_harness_engine`) along with `workflow_commands.txt`, `knowledge/`, and `playbooks/` into `~/.llm_harness` (`archive/harness.py` stays in the repo strictly as a historical reference; projects use `.terminal-only/` with safe fingerprinted migration from `.llm_harness/`). They first pull the latest changes when run from a git clone, keep a backup of the previous version, offer to install or update the optional code graph (CBM), install git when missing, and pause at the end so you can read the result.
 
 **Windows (PowerShell)**
 
-1.  Check that Python 3 and git are installed (the test suites run on Python 3.12 and 3.14):
+1.  Check that **Git** and **Rust (`cargo`)** are installed (`winget install Rustlang.Rustup` or [rustup.rs](https://rustup.rs/) to install Rust). Python 3 is only needed if you use agent host hooks (Claude Code / Codex / Antigravity) or run the Python test suites:
 
-        python --version; git --version
+        git --version; cargo --version; python --version
 
     To install Python on Windows, do not click the big highlighted Download button on python.org's download page: it gets "Installer (MSIX)", the Python install manager. Take "Windows installer (64-bit)" (the `.exe`) or the `.msi` instead, and tick the option that adds Python to PATH.
 
@@ -300,9 +350,9 @@ The setup scripts (`run.cmd` / `run.sh`) install the standalone Rust binaries (`
 
 **Linux / macOS (terminal)**
 
-1.  Check that Python 3 and git are installed (the test suites run on Python 3.12 and 3.14):
+1.  Check that **Git** and **Rust (`cargo`)** are installed ([rustup.rs](https://rustup.rs/)). Python 3 is only needed for agent host hooks or the Python test suites:
 
-        python3 --version; git --version
+        git --version; cargo --version; python3 --version
 
 2.  Clone the harness, for example into your home folder:
 
@@ -317,6 +367,16 @@ The setup scripts (`run.cmd` / `run.sh`) install the standalone Rust binaries (`
         cd ~/llm_harness && sh run.sh
 
 The menu lists your projects with three more choices: `p` pastes a project folder path, `s` is paste mode (a workaround for a window that cannot take a pasted script, such as Command Prompt or the old PowerShell console: each Enter runs the harness script you copied from a chat; a second Enter on the same script asks for the next one, `r` runs it again, `q` goes back), and `u` pulls and installs the latest harness without leaving the menu (chats use it from their next call; restart the launcher for the new menu itself). A project's screen starts with `1) initialize project`, which prints what a new chat needs.
+
+### Backup, reset & uninstall
+
+Available in **Menu 7 (`Settings -> Backup, reset & uninstall`)** or directly from your terminal (every reset and full uninstall saves a timestamped backup first):
+
+- `llm_harness --backup [project|harness|all]` and `--restore <backup-dir>`: snapshot or restore project memory/state and global settings.
+- `llm_harness --reset-project [runtime|all]`: `runtime` clears local sessions, locks, and desk queue while keeping `.terminal-only/`; `all` un-initializes the project (leaves your code and git history untouched).
+- `llm_harness --reset-harness`: clears global runtime state while keeping binaries, rules, playbooks, and knowledge.
+- `llm_harness --uninstall hooks`: disconnects Terminal-Only hooks from Claude Code, Codex, Antigravity, and OpenCode while keeping binaries and projects untouched.
+- `llm_harness --uninstall all`: disconnects all AI hooks, saves a final settings backup, and removes `~/.llm_harness/`. **Does not touch your project repositories or their `.terminal-only/` project states.**
 
 ## Start a session
 
@@ -373,11 +433,11 @@ The details (compaction-aware rules, host identity, trust while you are away wit
 
 Without trust, an auto-shell chat cannot change files or git itself, manage sessions, or run a command off its allowlist. On Windows it no longer hands you a script to paste for any of these: they go to the chat's desk tab ([below](#the-desk-tab-windows)), where you answer with a key.
 
-**Antigravity on Windows:** setup adds the harness folder's Allow rule to `~/.gemini/config/config.json`, and the prompt hook adds the project's `.git/llm_harness` state folder so the first harness call succeeds with Antigravity's Windows sandbox still on. The outside-sandbox PreInvocation hook opens the desk tab (`--new-turn`) so it stays alive across scripts, denies Antigravity's internal `update_steps` checklist (redirecting to-do lists to Terminal-Only `@NOTE_ADD own | Todo:` so work transfers across chats), and lets trusted Antigravity chats proxy Docker sandbox `@RUN` commands and checkpoint-branch `@GIT_COMMIT` / `[MEMORY]` commits through their live outside-sandbox desk tab — keeping Antigravity's sandbox on while still getting Docker sandboxes and git commits.
+**Antigravity on Windows:** setup adds the harness folder's Allow rule to `~/.gemini/config/config.json`, and the prompt hook adds the project's `.git/terminal-only` state folder so harness calls succeed with Antigravity's Windows sandbox still on (a chat the rule was only just added for may need to be opened anew; setup also adds it to projects that had the rule under the folder's old name, `.git/llm_harness`). The outside-sandbox PreInvocation hook opens the desk tab (`--new-turn`) so it stays alive across scripts, denies Antigravity's internal `update_steps` checklist (redirecting to-do lists to Terminal-Only `@NOTE_ADD own | Todo:` so work transfers across chats), and lets trusted Antigravity chats proxy Docker sandbox `@RUN` commands and checkpoint-branch `@GIT_COMMIT` / `[MEMORY]` commits through their live outside-sandbox desk tab — keeping Antigravity's sandbox on while still getting Docker sandboxes and git commits.
 
 **Teams.** For a larger request the leader chat first weighs doing it alone against a team, and looks for an existing chat to reuse before it asks for a new one. `@TEAM propose` puts the members, their aims and their files in front of you, on the web page and in the desk tab; only the workers you approved by name are opened, and growing the team is a new, smaller proposal. A proposal goes out of date by itself when a chat it wanted to reuse is gone or busy, or its files are taken. The leader reads its workers' folders without attaching them (`<worker>::/path`), two workers of one leader may message each other, and a worker hands its files back with `@RETURN <leader> | <result>` once its work is committed.
 
-What a swarm can do today, with Claude Code as the worker (the plan is in docs/plan.md): a trusted auto-shell chat with the leader role (`@ROLE leader`) opens a worker with `@SPLIT <name> | <aim> | <paths> | <brief> | run claude-code` (its own worktree, branch and sandbox, under the leader's trust); the two talk with `@MESSAGE` (a message no one has read yet can be taken back with `@UNSEND <id>`, which also ends a wait on it, so a chat never needs you to type BREAK for a message that will not be read; one already read asks you first, y or n in the desk tab, and on y its reader is told to disregard it); `@BRAKE <name> | <reason>` pauses the worker and `@BRAKE <name> | resume` resumes it; `@SESSION_END <name>` closes it and removes its worktree and branch when they hold nothing new, and `@SESSION_END <name> | discard` drops what they hold. Workers start with no MCP server or connector. Each worker opens a watcher window on your screen that shows every script it sends and the harness's answer, under a label pinned to the top that says which worker it is; with Windows Terminal installed these watchers are tabs of one window per project; with two or more workers open, one more window follows them all together (`--swarm-watch` with no name); a status line says whether it is running a script, thinking, idle or paused; the window stays open after the worker closes, and a removed worker's scripts are kept in `.git/llm_harness/swarm/<name>.history.txt`; closing the window does not stop the worker, `llm_harness --workspace <project> --swarm-watch <name>` opens it again, and `LLM_HARNESS_SWARM_WATCH=0` turns the windows off. The whole idea: a leader chat that opens headless worker chats (`claude -p`, `codex exec`, `opencode run`, `agy -p`), each on its own branch, under one trust grant, with the leader deciding how many workers there are and how they are grouped. The plan and its milestones are in [docs/plan.md](docs/plan.md). The first milestone is built: `llm_harness --conformance <host>` runs two throwaway headless workers of that host and reports whether its guard refused a plain command before it ran, whether the harness call went through and whether the two workers got different session ids (PASS, FAIL, INCONCLUSIVE or NOT INSTALLED, kept in `~/.llm_harness/conformance.json`). It needs the host's command-line program on PATH (`claude`, `codex`, `opencode`, `agy`): a host used only as a desktop app is reported NOT INSTALLED, and `--host-cmd "<command with {prompt}>"` points it at another command. Claude Code has passed it on Windows; the other hosts have not been run through it yet.
+What a swarm can do today, with Claude Code as the worker (the plan is in docs/plan.md): a trusted auto-shell chat with the leader role (`@ROLE leader`) opens a worker with `@SPLIT <name> | <aim> | <paths> | <brief> | run claude-code` (its own worktree, branch and sandbox, under the leader's trust); the two talk with `@MESSAGE` (a message no one has read yet can be taken back with `@UNSEND <id>`, which also ends a wait on it, so a chat never needs you to type BREAK for a message that will not be read; one already read asks you first, y or n in the desk tab, and on y its reader is told to disregard it); `@BRAKE <name> | <reason>` pauses the worker and `@BRAKE <name> | resume` resumes it; `@SESSION_END <name>` closes it and removes its worktree and branch when they hold nothing new, and `@SESSION_END <name> | discard` drops what they hold. Workers start with no MCP server or connector. Each worker opens a watcher window on your screen that shows every script it sends and the harness's answer, under a label pinned to the top that says which worker it is; with Windows Terminal installed these watchers are tabs of one window per project; with two or more workers open, one more window follows them all together (`--swarm-watch` with no name); a status line says whether it is running a script, thinking, idle or paused; the window stays open after the worker closes, and a removed worker's scripts are kept in `.git/terminal-only/swarm/<name>.history.txt`; closing the window does not stop the worker, `llm_harness --workspace <project> --swarm-watch <name>` opens it again, and `LLM_HARNESS_SWARM_WATCH=0` turns the windows off. The whole idea: a leader chat that opens headless worker chats (`claude -p`, `codex exec`, `opencode run`, `agy -p`), each on its own branch, under one trust grant, with the leader deciding how many workers there are and how they are grouped. The plan and its milestones are in [docs/plan.md](docs/plan.md). The first milestone is built: `llm_harness --conformance <host>` runs two throwaway headless workers of that host and reports whether its guard refused a plain command before it ran, whether the harness call went through and whether the two workers got different session ids (PASS, FAIL, INCONCLUSIVE or NOT INSTALLED, kept in `~/.llm_harness/conformance.json`). It needs the host's command-line program on PATH (`claude`, `codex`, `opencode`, `agy`): a host used only as a desktop app is reported NOT INSTALLED, and `--host-cmd "<command with {prompt}>"` points it at another command. Claude Code has passed it on Windows; the other hosts have not been run through it yet.
 
 Before a first swarm, three things must hold, and the harness refuses `@SPLIT ... | run <host>` naming the one that is missing (`@HELP SWARM` prints the leader's whole path):
 1. **The leader chat is trusted.** A keep in `--trust review` with `k` switches trust off; `c` or `p` keep it on. The chat sends you `@DESK --trust <session>` when it needs it again.
@@ -438,7 +498,7 @@ The safety model (edits and undo, git, the paste loop and several chats, commits
 
 ## Repository layout
 
-- `rust/`: the 6-crate Rust workspace (`harness-core`, `harness-tree`, `harness-rules`, `harness-git`, `harness-desk`, `harness-cli`) — primary runtime; its unit tests run with `cargo test --manifest-path rust/Cargo.toml`.
+- `rust/`: the 8-crate Rust workspace (`layered-content`, `scoped-edit`, `harness-core`, `harness-tree`, `harness-rules`, `harness-git`, `harness-desk`, `harness-cli`) — primary runtime; its unit tests run with `cargo test --manifest-path rust/Cargo.toml`.
 - `harness.py` / `harness_launcher.py`: frozen Python reference implementation (`LLM_HARNESS_NATIVE=off` fallback only).
 - `workflow_commands.txt`: the workflow and rules the AI follows.
 - `knowledge/`: the shared library of pitfalls and patterns (including `compactor.txt`), one file per topic, searched with `@KB`; `knowledge/tags.list` holds the official stack, area and workflow tags, each with the other spellings it understands (the plan for the library, Agent Skills included, is `docs/plan-library.md`).
@@ -462,9 +522,9 @@ A skill is a folder with a `SKILL.md` (the Agent Skills format: a `name` and a `
 
 The harness ships no skills of its own yet. Every skill you install is recorded with its source, the commit it was taken from, its author and its license in the `skills.lock.json` of the folder it went to, and `--skills <project folder>` lists them; a skill whose license was not found says so when you install it, so ask its author before you share it.
 
-## Layered rules (decided 2026-12-09)
+## Layered content (decided 2026-12-09; rebranded 2026-12-23)
 
-Terminal-Only's rules, cases, expandable advice, knowledge and skills are one mechanism, the layered rule, so that the same files can drive other apps' AI features and be edited in an editor. The format is described in [docs/spec-context-format.md](docs/spec-context-format.md). What works:
+Terminal-Only's layered rules, cases, expandable advice, notes, knowledge, and skills share one mechanism — **layered content** (each kind keeps its own name, so rules remain layered rules) — so the same files can drive other apps' AI features and be edited visually. The format is described in [docs/spec-context-format.md](docs/spec-context-format.md). What works:
 - `llm_harness --context-export` prints all of it as layered skills (format `terminal-only-context/2`).
 - `llm_harness --context-import <file.json> [--dry-run]`, run in a project folder, checks a file and writes nothing unless all of it holds. New knowledge entries go to the knowledge inbox. A layered skill becomes a project skill folder holding `layers.json` and a `SKILL.md` that other hosts read, and no chat uses it until you approve it with `--skills approve <name>`. Plain `SKILL.md` skills still install with `--skills install`.
 - An approved layered skill that fits the session shows in the chat's rules print one layer at a time. The chat reports a condition in words with `@RULE_GO <skill/rule or aspect> <n[, ...]> | <why>`, signals move rules on their own, and the harness makes every move; `--rules` shows you where each session's rules stand.

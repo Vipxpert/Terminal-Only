@@ -868,18 +868,19 @@ pub fn real_write(text: &str) {
     let _ = o.flush();
 }
 
-/// sys.stdout.write(text): to the innermost capture, else to the tee, else to the real stdout.
-pub fn write_out(text: &str) {
+/// Give text to the innermost capture. -> False when nothing captures.
+pub fn write_captured(text: &str) -> bool {
     #[cfg(test)]
     if TEST_CAPTURES.with(|c| c.borrow_mut().last_mut().map(|top| top.push_str(text)).is_some()) {
-        return;
+        return true;
     }
-    {
-        let mut caps = CAPTURES.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some(top) = caps.last_mut() {
-            top.push_str(text);
-            return;
-        }
+    CAPTURES.lock().unwrap_or_else(|e| e.into_inner()).last_mut().map(|top| top.push_str(text)).is_some()
+}
+
+/// sys.stdout.write(text): to the innermost capture, else to the tee, else to the real stdout.
+pub fn write_out(text: &str) {
+    if write_captured(text) {
+        return;
     }
     // Comment (invariant): the tee is taken out of its slot while it runs, so a tee that prints (or calls real_write) never deadlocks; a set_tee made from inside it wins over putting it back
     let tee = TEE.lock().unwrap_or_else(|e| e.into_inner()).take();

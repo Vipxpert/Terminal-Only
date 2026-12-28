@@ -10,7 +10,7 @@ import tty_answer as T  # noqa: E402
 RESULTS = []
 # Comment (constraint): the tab ignores a key within DESK_ARM_S (1.5s) of a script showing and within DESK_BURST_S (0.8s) of another key; the test waits longer than both instead of shortening them
 ARM = 2.2
-TAB_CHECKS = ["a terminal's mode report that ends in $y, read after the arm delay, is no answer", "a y typed right after another key is no answer", "a y pressed on its own after a pause is an answer, and the record says how its key came"]
+TAB_CHECKS = ["a terminal's mode report that ends in $y, read after the arm delay, is no answer", "a y typed right after another key is no answer", "a y pressed on its own after a pause is an answer, and the record says how its key came", "a frame reaches the terminal whole, its last row too"]
 
 
 def check(name, ok, out=""):
@@ -21,7 +21,8 @@ def check(name, ok, out=""):
 
 
 def tab_keys():
-    base = {k: v for k, v in os.environ.items() if not k.startswith(("LLM_HARNESS_", "CLAUDE_CODE", "CODEX_")) or k in ("LLM_HARNESS_SELF", "LLM_HARNESS_BIN")}
+    # Comment: LLM_HARNESS_ROLE stands in for a recorded role, which the role gate asks of every session that changes something (PM-292); role_gate_test checks the gate itself
+    base = dict({k: v for k, v in os.environ.items() if not k.startswith(("LLM_HARNESS_", "CLAUDE_CODE", "CODEX_")) or k in ("LLM_HARNESS_SELF", "LLM_HARNESS_BIN")}, LLM_HARNESS_ROLE="developer")
     base.update(LLM_HARNESS_HOME=tempfile.mkdtemp(prefix="arm-home-"), LLM_HARNESS_DESK_TEST_TAB="1", LLM_HARNESS_DESK_WAIT="0.3")
     ws = os.path.realpath(tempfile.mkdtemp(prefix="arm-tab-"))
     a = os.path.join(ws, "a.txt")
@@ -41,6 +42,8 @@ def tab_keys():
             s.press("n")
         shown = s.wait_for("waits for you", 15)
         s.pump(ARM)
+        # Comment (constraint): each frame ends with the bar's last row and this mark, with no newline after them; a copy of the output that waits for a line to end kept both back, so the tab showed the last row of the frame before
+        check(TAB_CHECKS[3], s.since().endswith("\x1b[?2026l"), repr(s.since()[-300:]))
         s.press("\x1b[?2026;2$y")
         s.pump(ARM)
         check(TAB_CHECKS[0], shown and open(a).read() == "one\ntwo\n" and "nothing waits for your answer" not in T.plain(s.since()), T.plain(s.since())[-600:])

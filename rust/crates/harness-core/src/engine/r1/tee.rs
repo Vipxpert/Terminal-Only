@@ -20,6 +20,8 @@ struct TeeState {
     // the footer a spill found and kept back for release(), which pages it with the cut
     kept: String,
     pending: String,
+    // everything the chat was given so far, to tell what of the run's results reached it (r3/ctxview.rs)
+    seen: String,
     // Python's self.lock exists once hold() ran
     locked: bool,
     held: bool,
@@ -44,21 +46,66 @@ const RESULTS_FIRST: usize = 4000;
 
 /// The try body of _page: page the text against the spool, cut the results, note unread ones, and save what waits.
 fn page_spool(text: &str, budget: usize, force: bool, part: bool) -> String {
+    // Comment (decision): PM-454 (2026-12-24): split_footer_rules moves the LAST lines of the L1 CONTRACT, and those are this session's own: the given-back items, its expanded rules, the layered rules with its skill's layer, the compaction anchor and the syntax line, so once the plain mode was paged a refresh lost exactly what it is for; only the project-wide standing rules wait for the next run, taken from the end, and every other line stays where it is
+    fn split_rules_keeping(text: &str, budget: usize) -> (String, String) {
+        const STAYS: [&str; 7] = ["[L1-Restore]", "[L1-Expandable]", "[L1-Layered]", "[L1-Compact]", "[L1-Syntax]", "[L1-Role]", "[R-"];
+        if text.len() <= budget {
+            return (text.to_string(), String::new());
+        }
+        let Some(foot) = text.rfind("\n=== THIS SESSION:") else { return (text.to_string(), String::new()) };
+        let Some(start) = text[foot..].find("\n=== L1 CONTRACT").map(|i| i + foot) else { return (text.to_string(), String::new()) };
+        let Some(body) = text[start + 1..].find('\n').map(|i| i + start + 2) else { return (text.to_string(), String::new()) };
+        let end = text[body..].find("\n=== ").map_or(text.len(), |i| i + body + 1);
+        // a rule is its '[' line and the indented lines under it
+        let mut groups: Vec<String> = Vec::new();
+        for ln in text[body..end].split_inclusive('\n') {
+            match groups.last_mut() {
+                Some(g) if !ln.starts_with('[') => g.push_str(ln),
+                _ => groups.push(ln.to_string()),
+            }
+        }
+        let over = text.len() as i64 - budget as i64 + 400;
+        let mut gone = vec![false; groups.len()];
+        let mut freed = 0i64;
+        for i in (0..groups.len()).rev() {
+            if freed >= over {
+                break;
+            }
+            if groups[i].starts_with("[L1-") && !STAYS.iter().any(|s| groups[i].starts_with(s)) {
+                gone[i] = true;
+                freed += groups[i].len() as i64;
+            }
+        }
+        if freed == 0 {
+            return (text.to_string(), String::new());
+        }
+        let late: String = groups.iter().zip(&gone).filter(|(_, g)| **g).map(|(t, _)| t.as_str()).collect();
+        let kept: String = groups.iter().zip(&gone).filter(|(_, g)| !**g).map(|(t, _)| t.as_str()).collect();
+        let n = gone.iter().filter(|g| **g).count();
+        let note = format!("=== RULES CONTINUED: {n} standing rule line(s) ({} characters) did not fit under the host's limit; they lead your next run's output (BRIEF, CONTINUED): read them before acting ===\n", late.chars().count());
+        (format!("{}{kept}{note}{}", &text[..body], &text[end..]), "=== STANDING RULES, CONTINUED (the rest of the L1 CONTRACT above) ===\n".to_string() + &late)
+    }
     let path = spool_path();
     let mut data = load_json(&path, json!({}));
     if !data.is_object() {
         data = json!({});
     }
     let spool = data.get("text").and_then(Value::as_str).unwrap_or("").to_string();
-    let (shown, mut rest) = page_output(text, &spool, Some(budget), force, part);
+    // Comment (decision): PM-461: a run that only waits (the listener) pages against nothing, keeps the spool ahead of what it moves itself, and says nothing of unread results, so all of it reaches the chat's next ordinary run in order
+    let quiet = crate::engine::r4b::mainrun::WAIT_ONLY.load(std::sync::atomic::Ordering::SeqCst);
+    let (spool, held_back) = if quiet { (String::new(), spool) } else { (spool, String::new()) };
+    // Comment (constraint): PM-458 (2026-12-24): the host counts the output's bytes as well, and page_output, cut_results and split_footer_rules count characters; text past ASCII takes up to three bytes each, so their budget is scaled to this text's bytes per character, and the guard below measures bytes
+    let cb = if text.is_empty() { budget } else { (budget as u128 * text.chars().count() as u128 / text.len() as u128) as usize };
+    let (shown, mut rest) = page_output(text, &spool, Some(cb), force, part);
     // Comment (order): a spill happens mid-run, before the footer exists, so only a finished run's results are cut
     // Comment (constraint): what a spill kept back is the footer alone, and cut_results would cut nothing from it but still say results were cut; only split_footer_rules below has work there
     let results = footer_start(shown.trim_start_matches('\n')).map_or(true, |at| at > 0);
     // Comment (order): a footer that fills the budget by itself loses rules to the next run anyway; when the run's results are small it loses them first, since cut_results gave such results no room at all: a new chat's first run showed nothing of what it had asked for (2026-12-23)
-    let few = !force && results && footer_start(&shown).is_some_and(|at| shown[..at].chars().count() <= RESULTS_FIRST);
-    let (shown, early) = if few { split_footer_rules(&shown, Some(budget)) } else { (shown, String::new()) };
+    let few = !force && results && footer_start(&shown).is_some_and(|at| shown[..at].chars().count() <= RESULTS_FIRST && at + 600 <= budget);
+    let (shown, early) = if few { split_rules_keeping(&shown, budget) } else { (shown, String::new()) };
     rest = early + &rest;
-    let (mut shown, more) = if force || !results { (shown, None) } else { cut_results(&shown, Some(budget)) };
+    // Comment (invariant): small results are never cut: when moving rules did not free enough (a refresh's notes and given-back texts stay), the last step below moves the footer's end instead; cutting here held back 186 characters of results behind a 30 KB footer (2026-12-27)
+    let (mut shown, more) = if force || !results || few { (shown, None) } else { cut_results(&shown, Some(cb)) };
     // Comment (decision): PM-184 (2026-12-23): a later cut joined after the unread ones, so a plain @MORE gave 150,000 characters of an earlier day's runs before the end of the run just made; a run's own cut now replaces another run's leftovers and names them, since @MORE S-<n> still prints that run whole
     if let Some(m) = &more {
         crate::engine::r3::glossary::lines_cut(m);
@@ -68,7 +115,7 @@ fn page_spool(text: &str, budget: usize, force: bool, part: bool) -> String {
         }
     }
     // Comment (workaround): 2026-12-13: after a compaction the rules print pushed a probe's result behind @MORE, and a chat that did not send @MORE never saw it; unread results stay saved until a later run's cut, and every finished run until then says they wait
-    let pending = if force || more.is_some() { String::new() } else { data.get("more").and_then(Value::as_str).unwrap_or("").to_string() };
+    let pending = if force || quiet || more.is_some() { String::new() } else { data.get("more").and_then(Value::as_str).unwrap_or("").to_string() };
     // Comment (decision): the same notice led every run of a chat for hours (2026-12-22); it is said once for each amount that waits, so a new cut or a part read says it again
     let waits = pending.chars().count() as u64;
     let tell = !pending.is_empty() && !shown.contains("\n=== MORE (") && data.get("told").and_then(Value::as_u64) != Some(waits);
@@ -77,12 +124,33 @@ fn page_spool(text: &str, budget: usize, force: bool, part: bool) -> String {
         shown = format!("{}=== UNREAD: {} characters of an earlier run's cut results still wait; send @MORE for them before you rely on what that run did ===\n{}", &shown[..first], pending.chars().count(), &shown[first..]);
     }
     if !force {
-        let (s, late) = split_footer_rules(&shown, Some(budget));
+        let (s, late) = split_rules_keeping(&shown, budget);
         shown = s;
         if !late.is_empty() {
             rest = late + &rest;
         }
     }
+    // Comment (decision): PM-407 (owner via the leader, 2026-12-24): an @L1_REFRESH after a spill wrote 29.7 KB, since split_footer_rules moves only standing rules and keeps three of them, while the notes, the given-back texts and the footer's other lines never move; the output is measured once more as it will be written, and the footer lines past the budget move whole, in order, to lead the next runs
+    if !force && shown.len() > budget {
+        if let Some(at) = footer_start(&shown) {
+            let limit = budget.saturating_sub(360);
+            let mut keep = shown[..at].to_string();
+            let mut moved = String::new();
+            for ln in shown[at..].split_inclusive('\n') {
+                if moved.is_empty() && keep.len() + ln.len() <= limit {
+                    keep.push_str(ln);
+                } else {
+                    moved.push_str(ln);
+                }
+            }
+            if !moved.is_empty() {
+                keep.push_str(&format!("=== FOOTER CONTINUED: its last {} line(s) ({} characters) did not fit under the host's limit; they lead your next run's output (BRIEF, CONTINUED): read them before acting ===\n", moved.lines().count(), moved.chars().count()));
+                rest = format!("=== FOOTER, CONTINUED (the end of the footer above) ===\n{moved}") + &rest;
+                shown = keep;
+            }
+        }
+    }
+    let (rest, spool) = if quiet { (held_back.clone() + &rest, held_back) } else { (rest, spool) };
     if rest != spool || more.is_some() || tell {
         if tell {
             data["told"] = json!(waits);
@@ -97,9 +165,17 @@ fn page_spool(text: &str, budget: usize, force: bool, part: bool) -> String {
 
 impl OutputTee {
     pub fn new(stream: Box<dyn Write + Send>) -> Self {
-        // Comment (decision): only a run the desk tab starts sets LLM_HARNESS_COLOR; the colour goes to the screen line by line, while text() (replays, the record the chat reads) stays plain
-        let color = std::env::var("LLM_HARNESS_COLOR").map_or(false, |v| v == "1");
-        let st = TeeState { parts: Vec::new(), sent: 0, spent: 0, kept: String::new(), pending: String::new(), locked: false, held: false, hold_s: HOLD_MAX_S, cut: false };
+        // Comment (decision): owner 2026-12-25: manual chat terminals share the desk tab's paint_line colours automatically when stdout is a TTY (and not agent_mode / NO_COLOR / LLM_HARNESS_COLOR=0), while text() (clipboard, replays, saved runs) stays plain
+        let color = match std::env::var("LLM_HARNESS_COLOR").as_deref() {
+            Ok("1") => true,
+            Ok("0") => false,
+            _ => {
+                std::env::var("NO_COLOR").is_err()
+                    && !crate::engine::agent_mode()
+                    && std::io::IsTerminal::is_terminal(&std::io::stdout())
+            }
+        };
+        let st = TeeState { parts: Vec::new(), sent: 0, spent: 0, kept: String::new(), pending: String::new(), locked: false, held: false, hold_s: HOLD_MAX_S, cut: false, seen: String::new() };
         OutputTee { stream: Mutex::new(stream), st: Mutex::new(st), color }
     }
 
@@ -178,6 +254,13 @@ impl OutputTee {
         {
             let mut st = self.st.lock().unwrap();
             if !st.locked {
+                // Comment (invariant): never held means never cut (a manual chat's terminal): the whole text is what the chat gets
+                let seen = st.parts.concat();
+                drop(st);
+                let run: String = RUN_ID.lock().unwrap().clone();
+                if !run.is_empty() {
+                    crate::engine::r3::ctxview::note_sent(&run, &seen);
+                }
                 return;
             }
             if st.held {
@@ -185,6 +268,11 @@ impl OutputTee {
                 // Comment (decision): 2026-12-23 (PM-157): with a short hold every run spills once, so a part rode on no run and standing rules a cut moved to the spool never came; page_output measures its room against the budget left, which already counts what a spill wrote
                 self._page(&mut st, false, true);
             }
+        }
+        let run: String = RUN_ID.lock().unwrap().clone();
+        let seen: String = std::mem::take(&mut self.st.lock().unwrap().seen);
+        if !run.is_empty() {
+            crate::engine::r3::ctxview::note_sent(&run, &seen);
         }
         // Comment (order): only now is it known what the cuts kept from the chat: the footer marks were saved before the output was paged, and the messages it showed wait to be marked delivered
         let cut = crate::engine::r3::glossary::settle_cut_lines();
@@ -211,7 +299,8 @@ impl OutputTee {
         // Comment (invariant): what spills write and the footer release() writes share one budget, so spills stop FOOTER_ROOM short of it and the rest of the results waits for @MORE, as a finished run's would
         if force {
             let room = OUTPUT_BUDGET.saturating_sub(FOOTER_ROOM).saturating_sub(st.spent);
-            if st.cut || shown.chars().count() > room {
+            // Comment (constraint): PM-458: room, spent and the cut are bytes, which the host's limit counts too and which are never fewer than the characters
+            if st.cut || shown.len() > room {
                 let keep = if st.cut { String::new() } else { cut_at_line(&shown, room) };
                 let rest = shown[keep.len()..].to_string();
                 let first = !st.cut;
@@ -226,7 +315,8 @@ impl OutputTee {
                 }
             }
         }
-        st.spent += shown.chars().count();
+        st.spent += shown.len();
+        st.seen.push_str(&shown);
         self.out(&shown);
         let _ = self.stream.lock().unwrap().flush();
     }
@@ -237,11 +327,15 @@ const FOOTER_ROOM: usize = 7000;
 
 /// The longest start of text, at most room characters, that ends at a line.
 fn cut_at_line(text: &str, room: usize) -> String {
-    let mut keep: String = text.chars().take(room).collect();
-    if keep.len() < text.len() {
-        keep.truncate(keep.rfind('\n').map_or(0, |i| i + 1));
+    if text.len() <= room {
+        return text.to_string();
     }
-    keep
+    let mut end = room;
+    while !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    let keep = &text[..end];
+    keep[..keep.rfind('\n').map_or(0, |i| i + 1)].to_string()
 }
 
 /// Save results a spill cut for @MORE, after this run's earlier cut. -> the note naming another run's unread results it replaced.
@@ -364,6 +458,18 @@ fn put_tee(tee: Option<Arc<OutputTee>>) -> Option<Arc<OutputTee>> {
     old
 }
 
+/// Write a full-screen view's text (the desk tab) to the terminal at once, past the tee.
+pub fn screen_write(s: &str) {
+    // Comment (constraint): at a terminal the tee keeps the text after the last newline until the line ends, to colour whole lines; a screen's last row has no newline, so the desk tab showed the last row of the frame before (seen twice on 2026-12-27: "nothing waits for your answer", then an earlier bar's end); the tee also kept every frame for as long as the tab was open
+    if crate::engine::common::write_captured(s) {
+        return;
+    }
+    if let Some(t) = current_tee() {
+        t.flush();
+    }
+    crate::engine::common::real_write(s);
+}
+
 fn current_tee() -> Option<Arc<OutputTee>> {
     STDOUT_TEE.lock().unwrap().clone()
 }
@@ -433,6 +539,15 @@ mod tests {
         fn flush(&mut self) -> std::io::Result<()> {
             Ok(())
         }
+    }
+
+    #[test]
+    fn small_results_come_through_whole_ahead_of_a_footer_no_rule_can_leave() {
+        let note = format!("=== NOTE N001 (the user's): {} ===\n", "word ".repeat(60));
+        let text = format!("=== GREP ===\n  the needle\n=== THIS SESSION: s1 | aim: refresh ===\n{}", note.repeat(60));
+        let shown = page_held(&text, 7000, false, false);
+        assert!(shown.contains("the needle") && !shown.contains("OUTPUT CUT"), "{}", &shown[..400]);
+        assert!(shown.contains("=== FOOTER CONTINUED") && shown.len() <= 7000, "{}", shown.len());
     }
 
     #[test]
@@ -508,5 +623,85 @@ mod tests {
         assert_eq!(cut_at_line("ab\ncd\n", 9), "ab\ncd\n");
         assert!(footer.chars().count() > 28000);
         assert!(shown.chars().count() <= 6000 && shown.starts_with("=== THIS SESSION: s1") && shown.contains("=== RULES CONTINUED") && shown.contains("=== UNFINISHED WORK"), "{} chars: {}", shown.chars().count(), &shown[..shown.len().min(400)]);
+    }
+
+    // PM-458: a lone @L1_REFRESH wrote 30.9 KB although it cut its results and said so: the budget was counted in characters, while text past ASCII takes up to three bytes each
+    #[test]
+    fn a_spilled_run_and_its_footer_stay_under_the_budget_in_bytes() {
+        let _g = crate::engine::suite_ports::SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+        let home = std::env::temp_dir().join(format!("tee_bytes_home_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&home);
+        crate::storage::make_dirs(&home).unwrap();
+        let old_home = std::env::var("LLM_HARNESS_HOME").ok();
+        #[allow(unused_unsafe)]
+        unsafe {
+            std::env::set_var("LLM_HARNESS_HOME", &home);
+            std::env::remove_var("CLAUDE_CODE_SESSION_ID");
+        }
+        let buf = Arc::new(Mutex::new(Vec::new()));
+        let tee = Arc::new(OutputTee::new(Box::new(Sink(buf.clone()))));
+        let color = tee.color;
+        if !color {
+            tee.hold(Some(3600.0));
+            let results: String = (0..400).map(|i| format!("line {i:04} {}\n", "\u{2014}x".repeat(40))).collect();
+            tee.write(&results);
+            tee.spill();
+            let rules: String = (0..30).map(|i| format!("[L1-R{i}] {}\n", "r\u{2014} ".repeat(300))).collect();
+            tee.write(&format!("=== THIS SESSION: s1 | aim: x ===\n=== L1 CONTRACT (standing rules; apply, never echo) ===\n[L1-Restore] given back\n{rules}=== UNFINISHED WORK: none ===\n"));
+            tee.release();
+        }
+        #[allow(unused_unsafe)]
+        unsafe {
+            match &old_home {
+                Some(h) => std::env::set_var("LLM_HARNESS_HOME", h),
+                None => std::env::remove_var("LLM_HARNESS_HOME"),
+            }
+        }
+        let _ = std::fs::remove_dir_all(&home);
+        if color {
+            return;
+        }
+        let out = buf.lock().unwrap().clone();
+        let text = String::from_utf8_lossy(&out).to_string();
+        assert!(out.len() <= OUTPUT_BUDGET, "{} bytes ({} characters) written past the budget of {}", out.len(), text.chars().count(), OUTPUT_BUDGET);
+        assert!(text.contains("=== OUTPUT CUT") && text.contains("[L1-Restore] given back") && text.contains("=== THIS SESSION: s1"), "the cut is said and the footer's head arrives: {}", &text[text.len().saturating_sub(600)..]);
+    }
+
+    // PM-407: a refresh after a spill had about 7,000 characters left, while its notes, the given-back texts and the three rule lines split_footer_rules always keeps came to far more, so the whole output passed the host's limit and reached the chat as a 2 KB preview
+    #[test]
+    fn a_footer_bigger_than_what_a_spill_left_moves_whole_lines_on_and_every_line_comes_once() {
+        let _g = crate::engine::suite_ports::SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+        let home = std::env::temp_dir().join(format!("tee_overflow_home_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&home);
+        crate::storage::make_dirs(&home).unwrap();
+        let old_home = std::env::var("LLM_HARNESS_HOME").ok();
+        #[allow(unused_unsafe)]
+        unsafe {
+            std::env::set_var("LLM_HARNESS_HOME", &home);
+            std::env::remove_var("CLAUDE_CODE_SESSION_ID");
+        }
+        let notes: Vec<String> = (0..8).map(|i| format!("=== NOTE N{i:03} (the user's): {}===", format!("n{i} ").repeat(400))).collect();
+        let kb: Vec<String> = (0..6).map(|i| format!("  KB k{i} (t): {}", format!("k{i} ").repeat(400))).collect();
+        let rules: Vec<String> = (0..20).map(|i| format!("[L1-R{i}] {}", format!("r{i} ").repeat(450))).collect();
+        let footer = format!("=== THIS SESSION: s1 | aim: x ===\n=== RUN TIME: 0.1s ===\n{}\n=== L1 CONTRACT (standing rules; apply, never echo) ===\n[L1-Restore] given back in full\n{}\n{}\n=== UNFINISHED WORK: none ===\n", notes.join("\n"), kb.join("\n"), rules.join("\n"));
+        let mut outs = vec![page_held(&footer, 7000, false, true)];
+        for n in 0..12 {
+            outs.push(page_held(&format!("=== THIS SESSION: s1 | aim: run {n} ===\n=== RUN TIME: 0.1s ===\n"), OUTPUT_BUDGET, false, true));
+        }
+        #[allow(unused_unsafe)]
+        unsafe {
+            match &old_home {
+                Some(h) => std::env::set_var("LLM_HARNESS_HOME", h),
+                None => std::env::remove_var("LLM_HARNESS_HOME"),
+            }
+        }
+        let _ = std::fs::remove_dir_all(&home);
+        assert!(footer.chars().count() > 40000);
+        assert!(outs[0].chars().count() <= 7000, "the run after a spill wrote {} characters past its 7000: {}", outs[0].chars().count(), &outs[0][..outs[0].len().min(300)]);
+        assert!(outs[1..].iter().all(|o| o.chars().count() <= OUTPUT_BUDGET), "a later run passed the budget");
+        let all = outs.concat();
+        for line in notes.iter().chain(kb.iter()).chain(rules.iter()) {
+            assert_eq!(all.matches(line.as_str()).count(), 1, "comes once, whole: {}", &line[..40]);
+        }
     }
 }

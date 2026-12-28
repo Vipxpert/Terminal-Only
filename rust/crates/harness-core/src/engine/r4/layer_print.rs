@@ -209,7 +209,7 @@ pub fn layered_skill_rules() -> Vec<(String, String)> {
         }
     }
     if !waiting.is_empty() {
-        out.insert(0, ("[L1-Layered]".into(), format!("layered rules: when one of these holds, send @RULE_GO <rule or aspect> <n[, ...]> | <why> and the harness moves it: {}", waiting.join(" | "))));
+        out.insert(0, ("[L1-Layered]".into(), format!("layered content (layered rules, cases, skills, notes): when one of these holds, send @RULE_GO <item or aspect> <n[, ...]> | <why> and the harness moves it: {}", waiting.join(" | "))));
     }
     out
 }
@@ -316,10 +316,53 @@ pub fn layer_rule_go(op: &Value, key: &str, r: &Value, src_skill_id: &str) {
     if r.get("kind") == Some(&json!("case")) && !off && new.get("at") != Some(&r["layers"][0]["id"]) {
         let texts = layer_view(r, Some(&new)).0;
         if let Some(last) = texts.last() {
-            working_set_add("cases", &[if new["at"] == json!("open") { py_str(&r["id"]) } else { py_str(&new["at"]) }]);
+            let _ = working_set_add("cases", &[if new["at"] == json!("open") { py_str(&r["id"]) } else { py_str(&new["at"]) }]);
             print_named_syntax(&py_str(last), "");
         }
     }
+}
+
+/// PM-356: for a refresh, each layered rule this session moved past its first layer (a skill's rule, a case, a note) with the reached layer's text and its exits; read only, since a refresh moves no layer.
+pub fn reached_layers_text() -> Vec<String> {
+    let pos = layer_positions(None);
+    let mut known: Vec<(String, Value)> = Vec::new();
+    for sk in layer_skills_active() {
+        for r in rules_of(&sk) {
+            known.push((layer_rule_key(&sk, &r), r));
+        }
+    }
+    let mut out = Vec::new();
+    for (key, stored) in pos.iter() {
+        if key.starts_with("core/") {
+            continue;
+        }
+        let r = match key.strip_prefix("note/") {
+            Some(id) => note_rule_find(&id.to_lowercase()),
+            None => known.iter().find(|(k, _)| k == key).map(|(_, r)| r.clone()),
+        };
+        let Some(r) = r.filter(truthy) else {
+            // Comment (decision): PM-443: a rule this session moved, whose text cannot be found now, is named with where it was looked for instead of being left out
+            if stored.get("why").is_some() && !stored.get("off").map_or(false, truthy) {
+                let where_ = match key.strip_prefix("note/") {
+                    Some(id) => format!("no note {id} in this project's notes"),
+                    None => "no approved skill that fits this session's tags holds this rule (looked in this project's skills and the library)".to_string(),
+                };
+                out.push(format!("  === RULE {key}, at layer {}: its text is missing: {where_} ===", py_str(&stored["at"])));
+            }
+            continue;
+        };
+        let p = layer_pos_for(&r, Some(stored));
+        if p.get("off").map_or(false, truthy) || p.get("at") == r["layers"].get(0).map(|l| &l["id"]) {
+            continue;
+        }
+        let (texts, exits) = layer_view(&r, Some(&p));
+        if texts.is_empty() {
+            continue;
+        }
+        let kind = if r.get("kind").map_or(false, truthy) { py_str(&r["kind"]).to_uppercase() } else { "RULE".to_string() };
+        out.push(format!("  === {kind} {key}, at layer {}: {} | its exits: {} ===", py_str(&p["at"]), texts.iter().map(py_str).collect::<Vec<_>>().join(" || "), if exits.is_empty() { "none a chat reports".to_string() } else { layer_words_list(&exits) }));
+    }
+    out
 }
 
 /// SESSION_GAP: this session's previous script number and this one's ("prev", "now"), for the footer's NUMBERS SKIPPED line.
@@ -356,7 +399,7 @@ mod tests {
         let positions = json!({"s1/c": {"at": "x", "path": ["w", "x"], "hash": layer_rule_hash_for(&mk("c", None))}});
         let gaps = json!([["S-10", "C-12"], ["P-10", "P-11"], ["1", "5"], [null, "3"], ["x", "y"], ["P-9", "P-11"]]);
         let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../../..");
-        let py = format!("import sys, json; sys.path.insert(0, {:?}); import harness as h\nsks = json.loads({:?}); pos = json.loads({:?}); gaps = json.loads({:?})\ns = h.layer_waiting_snapshot(sks, pos)\nprint(json.dumps([{{a: [[k, i] for k, _, _, i, _ in it] for a, it in s['aspect_groups'].items()}}, sorted([list(g) for g in s['grouped_exits']]), [[k, w] for k, _, _, w in s['by_rule_waiting']], {{k: v[2] for k, v in s['rule_words'].items()}}, [h.script_gap_note(p, n) for p, n in gaps]]))", root, sks.to_string(), positions.to_string(), gaps.to_string());
+        let py = format!("import sys, json; sys.path.insert(0, {:?} + '/archive'); import harness as h\nsks = json.loads({:?}); pos = json.loads({:?}); gaps = json.loads({:?})\ns = h.layer_waiting_snapshot(sks, pos)\nprint(json.dumps([{{a: [[k, i] for k, _, _, i, _ in it] for a, it in s['aspect_groups'].items()}}, sorted([list(g) for g in s['grouped_exits']]), [[k, w] for k, _, _, w in s['by_rule_waiting']], {{k: v[2] for k, v in s['rule_words'].items()}}, [h.script_gap_note(p, n) for p, n in gaps]]))", root, sks.to_string(), positions.to_string(), gaps.to_string());
         let Ok(out) = Command::new("python3").arg("-c").arg(&py).output() else { return };
         assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
         let want: Value = serde_json::from_slice(&out.stdout).unwrap();

@@ -58,10 +58,278 @@ pub fn parked_rows() -> Vec<String> {
     rows
 }
 
+/// Local-only allowlist of parked branches the user explicitly chose to edit alongside (`--allow-parked <branch>`).
+pub fn parked_allow_path() -> String {
+    let sp = sessions_path();
+    if let Some(dir) = std::path::Path::new(&sp).parent() {
+        if !dir.as_os_str().is_empty() {
+            return dir.join("parked_allow.json").to_string_lossy().into_owned();
+        }
+    }
+    ".git/terminal-only/parked_allow.json".to_string()
+}
+
+pub fn parked_allowed() -> HashSet<String> {
+    let p = parked_allow_path();
+    load_json(&p, json!({}))
+        .get("allowed")
+        .and_then(Value::as_array)
+        .map(|arr| {
+            arr.iter()
+                .filter_map(|v| v.as_str().map(|s| s.trim().to_string()))
+                .filter(|s| !s.is_empty())
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+pub fn save_parked_allow(branch: &str) -> Result<(), String> {
+    let b = branch.trim();
+    if b.is_empty() {
+        return Err("--allow-parked requires a branch name (e.g. origin/trust/...)".to_string());
+    }
+    let p = parked_allow_path();
+    let mut allowed: BTreeSet<String> = parked_allowed().into_iter().collect();
+    allowed.insert(b.to_string());
+    let list: Vec<Value> = allowed.into_iter().map(Value::String).collect();
+    save_json(&p, &json!({ "allowed": list }));
+    Ok(())
+}
+
+/// User-only CLI handler: `--allow-parked <branch>` records a local override for a parked remote branch.
+pub fn allow_parked_branch_cli() -> Result<i32, String> {
+    let argv: Vec<String> = crate::engine::r2::pyutil::sys_argv();
+    let branch = argv
+        .iter()
+        .position(|a| a == "--allow-parked")
+        .and_then(|i| argv.get(i + 1))
+        .map(|s| s.trim().to_string())
+        .unwrap_or_default();
+    if branch.is_empty() {
+        println!("Usage: --allow-parked <remote/branch>");
+        return Ok(1);
+    }
+    save_parked_allow(&branch)?;
+    println!("  [PARKED ALLOWED] edits overlapping {branch} are now allowed in this checkout");
+    Ok(0)
+}
+
+/// Return `(branch, commit_count, changed_files)` for each parked remote branch not in `parked_allowed()`.
+/// Local-only (zero network): compares `HEAD...<remote_ref>` and ignores `.llm_harness/` / `.terminal-only/` memory files.
+pub fn parked_branch_files() -> Vec<(String, u64, Vec<String>)> {
+    if gv(&MODE) != "git" || footer_lean() {
+        return Vec::new();
+    }
+    let allowed = parked_allowed();
+    let tracked: HashSet<String> = py_splitlines(&run_git(&["for-each-ref", "--format=%(upstream:short)", "refs/heads"]).1)
+        .iter()
+        .map(|l| l.trim().to_string())
+        .filter(|l| !l.is_empty())
+        .collect();
+    let listing = run_git(&["for-each-ref", "--sort=-committerdate", "--format=%(refname:short)", "refs/remotes"]).1;
+    let mut out = Vec::new();
+    for line in py_splitlines(&listing).iter().take(20) {
+        let r = line.trim();
+        if r.is_empty() || tracked.contains(r) || r.ends_with("/HEAD") || !r.contains('/') || allowed.contains(r) {
+            continue;
+        }
+        let n_str = run_git(&["rev-list", "--count", r, "--not", "--branches"]).1.trim().to_string();
+        let cnt = n_str.parse::<u64>().unwrap_or(0);
+        if cnt == 0 {
+            continue;
+        }
+        let diff_out = run_git(&["diff", "--name-only", &format!("HEAD...{r}")]).1;
+        let files: Vec<String> = py_splitlines(&diff_out)
+            .into_iter()
+            .map(|f| f.trim().trim_start_matches('/').replace('\\', "/"))
+            .filter(|f| {
+                !f.is_empty()
+                    && !f.starts_with(".llm_harness/")
+                    && !f.starts_with(".terminal-only/")
+            })
+            .collect();
+        if !files.is_empty() {
+            out.push((r.to_string(), cnt, files));
+        }
+    }
+    out
+}
+
+/// Return `(branch, commit_count, changed_files)` for each local unmerged branch (excluding `HEAD`,
+/// `main`, `master`, `trust/*` checkpoints, and branches in `allowed`) that has commits not in `HEAD`.
+/// Catches wrapped-up branches whose `@SCOPE` was already released before merging.
+pub(crate) fn local_unmerged_branch_files_in(repo: &str, allowed: &HashSet<String>) -> Vec<(String, u64, Vec<String>)> {
+    let git = |args: &[&str]| -> String {
+        std::process::Command::new("git")
+            .args(["-C", repo])
+            .args(args)
+            .output()
+            .ok()
+            .filter(|o| o.status.success())
+            .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
+            .unwrap_or_default()
+    };
+    let head = git(&["rev-parse", "--abbrev-ref", "HEAD"]).trim().to_string();
+    // Comment (invariant): mid-merge, commits reachable from MERGE_HEAD (including shared ancestors on sibling branches) are already being merged here, so exclude them when computing each parked branch's exclusive files
+    let merge_head = git(&["rev-parse", "-q", "--verify", "MERGE_HEAD"]).trim().to_string();
+    let listing = git(&["for-each-ref", "--sort=-committerdate", "--format=%(refname:short)", "refs/heads"]);
+    let mut out = Vec::new();
+    for line in py_splitlines(&listing).iter().take(20) {
+        let b = line.trim();
+        if b.is_empty()
+            || b == head
+            || b == "main"
+            || b == "master"
+            || b.starts_with("trust/")
+            || allowed.contains(b)
+        {
+            continue;
+        }
+        let cnt = if merge_head.is_empty() {
+            git(&["rev-list", "--count", &format!("HEAD..{b}")]).trim().parse::<u64>().unwrap_or(0)
+        } else {
+            git(&["rev-list", "--count", b, "--not", "HEAD", "MERGE_HEAD"]).trim().parse::<u64>().unwrap_or(0)
+        };
+        if cnt == 0 {
+            continue;
+        }
+        let diff_out = if merge_head.is_empty() {
+            git(&["diff", "--name-only", &format!("HEAD...{b}")])
+        } else {
+            git(&["log", "--format=", "--name-only", b, "--not", "HEAD", "MERGE_HEAD"])
+        };
+        let mut seen = HashSet::new();
+        let files: Vec<String> = py_splitlines(&diff_out)
+            .into_iter()
+            .map(|f| f.trim().trim_start_matches('/').replace('\\', "/"))
+            .filter(|f| {
+                !f.is_empty()
+                    && !f.starts_with(".llm_harness/")
+                    && !f.starts_with(".terminal-only/")
+                    && seen.insert(f.clone())
+            })
+            .collect();
+        if !files.is_empty() {
+            out.push((b.to_string(), cnt, files));
+        }
+    }
+    out
+}
+
+pub fn local_unmerged_branch_files() -> Vec<(String, u64, Vec<String>)> {
+    if gv(&MODE) != "git" || footer_lean() {
+        return Vec::new();
+    }
+    local_unmerged_branch_files_in(".", &parked_allowed())
+}
+
+/// Map normalized file path -> `(unmerged_branch, commit_count)` for O(1) edit-guard lookups,
+/// covering both remote parked branches and local unmerged branches (whose `@SCOPE` was released on wrap-up).
+pub fn parked_file_owners() -> std::collections::BTreeMap<String, (String, u64)> {
+    let mut map = std::collections::BTreeMap::new();
+    for (branch, cnt, files) in parked_branch_files() {
+        for f in files {
+            map.entry(f).or_insert_with(|| (branch.clone(), cnt));
+        }
+    }
+    for (branch, cnt, files) in local_unmerged_branch_files() {
+        for f in files {
+            map.entry(f).or_insert_with(|| (branch.clone(), cnt));
+        }
+    }
+    map
+}
+
+/// For sessions on a non-main branch, map files modified by newer commits on `main`/`origin/main`
+/// (or `master`/`origin/master`) -> `(base_ref, ahead_count)` so edits that would conflict on merge
+/// are caught early. Skips during active merge/rebase/cherry-pick, on `main`/`master`/detached HEAD,
+/// ignores `.llm_harness/` and `.terminal-only/` memory files, and respects `--allow-parked <ref>`.
+pub fn main_drift_file_owners() -> std::collections::BTreeMap<String, (String, u64)> {
+    let mut map = std::collections::BTreeMap::new();
+    if gv(&MODE) != "git" || footer_lean() {
+        return map;
+    }
+    let git_dir = gv(&GIT_DIR);
+    // Comment (invariant): never block edits while resolving an in-progress merge, rebase, or cherry-pick
+    if run_git(&["rev-parse", "-q", "--verify", "MERGE_HEAD"]).0 == 0
+        || run_git(&["rev-parse", "-q", "--verify", "CHERRY_PICK_HEAD"]).0 == 0
+        || ["rebase-merge", "rebase-apply"]
+            .iter()
+            .any(|d| std::path::Path::new(&git_dir).join(d).is_dir())
+    {
+        return map;
+    }
+    let cur = run_git(&["rev-parse", "--abbrev-ref", "HEAD"]).1.trim().to_string();
+    if cur.is_empty() || cur == "HEAD" || cur == "main" || cur == "master" {
+        return map;
+    }
+    let allowed = parked_allowed();
+    let has_ref = |r: &str| run_git(&["rev-parse", "-q", "--verify", r]).0 == 0;
+    let candidates: Vec<&str> = if has_ref("main") || has_ref("origin/main") {
+        vec!["main", "origin/main"]
+    } else if has_ref("master") || has_ref("origin/master") {
+        vec!["master", "origin/master"]
+    } else {
+        Vec::new()
+    };
+    for base_ref in candidates {
+        if !has_ref(base_ref) || allowed.contains(base_ref) {
+            continue;
+        }
+        let cnt = run_git(&["rev-list", "--count", &format!("HEAD..{base_ref}")])
+            .1
+            .trim()
+            .parse::<u64>()
+            .unwrap_or(0);
+        if cnt == 0 {
+            continue;
+        }
+        if run_git(&["merge-base", "HEAD", base_ref]).0 != 0 {
+            continue;
+        }
+        // Comment (invariant): three-dot diff `HEAD...<base_ref>` lists ONLY files changed on `<base_ref>` since the merge-base, never files changed only on the current branch
+        let diff_out = run_git(&["diff", "--name-only", &format!("HEAD...{base_ref}")]).1;
+        for raw in py_splitlines(&diff_out) {
+            let f = raw.trim().trim_start_matches('/').replace('\\', "/");
+            if !f.is_empty()
+                && !f.starts_with(".llm_harness/")
+                && !f.starts_with(".terminal-only/")
+            {
+                map.entry(f).or_insert_with(|| (base_ref.to_string(), cnt));
+            }
+        }
+    }
+    map
+}
+
 // Comment (decision): the owner works on two machines and wanted unfinished work parked on a branch to be noticed on the other one instead of forgotten (2026-12-07); git does not record which machine pushed, so a remote branch with commits no local branch holds stands in for "pushed from elsewhere", and what to do with it stays the user's call
 pub fn _foot_parked(_why: &str) -> FootText {
     let rows = foot_memo("parked", parked_rows);
-    FootText::One(format!("PARKED: {} {} commits no branch in this checkout has, likely unfinished work pushed from another machine | nothing was fetched or switched: tell the user, who decides whether to pick it up", rows[..rows.len().min(4)].join("; ") + &if rows.len() > 4 { format!(" +{} more", rows.len() - 4) } else { String::new() }, if rows.len() == 1 { "holds" } else { "hold" }))
+    if rows.is_empty() {
+        return FootText::One(String::new());
+    }
+    let mut scope_hits: Vec<String> = Vec::new();
+    if let Some(sess) = foot_session() {
+        let sp = sessions_path();
+        let reg = load_json(&sp, json!({}));
+        let owned = reg.get("sessions").and_then(|s| s.get(&sess)).and_then(|r| r.get("scope")).and_then(|sc| sc.get("paths"));
+        if let Some(paths) = owned.and_then(Value::as_array) {
+            let pat_list: Vec<String> = paths.iter().filter_map(|v| v.as_str().map(String::from)).collect();
+            if !pat_list.is_empty() {
+                for (f, (br, _)) in parked_file_owners() {
+                    if pat_list.iter().any(|pat| scope_path_covers(pat, &f)) {
+                        scope_hits.push(format!("{f} ({br})"));
+                    }
+                }
+            }
+        }
+    }
+    let scope_note = if scope_hits.is_empty() {
+        String::new()
+    } else {
+        format!(" | INSIDE YOUR SCOPE: {}", few(&scope_hits, 4))
+    };
+    FootText::One(format!("PARKED: {} {} commits no branch in this checkout has, likely unfinished work pushed from another machine{} | nothing was fetched or switched: tell the user, who decides whether to pick it up", rows[..rows.len().min(4)].join("; ") + &if rows.len() > 4 { format!(" +{} more", rows.len() - 4) } else { String::new() }, if rows.len() == 1 { "holds" } else { "hold" }, scope_note))
 }
 
 /// Said on the run that finds new commits by someone else; they are then marked seen, so the line hides again until the next ones arrive.
@@ -374,7 +642,7 @@ mod tests {
         let _g = crate::engine::suite_ports::SERIAL.lock().unwrap_or_else(|e| e.into_inner());
         let samples = json!(["2026-12-09T10:00:00Z", "", null, "garbage", "2026-02-31T00:00:00", "2024-02-29T23:59:60Z", "1969-12-31t23:59:59", "2026-1-5T1:2:3", "0000-01-01T00:00:00"]);
         let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../../..");
-        let code = format!("import sys, json; sys.path.insert(0, {:?}); import harness as h\nprint(json.dumps([h._iso_time(s) for s in json.load(sys.stdin)]))", root);
+        let code = format!("import sys, json; sys.path.insert(0, {:?} + '/archive'); import harness as h\nprint(json.dumps([h._iso_time(s) for s in json.load(sys.stdin)]))", root);
         if let Ok(mut child) = Command::new("python3").arg("-c").arg(&code).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn() {
             child.stdin.take().unwrap().write_all(samples.to_string().as_bytes()).unwrap();
             let out = child.wait_with_output().unwrap();
@@ -390,5 +658,198 @@ mod tests {
             assert!(run_capped(&["no-such-program-xyz".to_string()], 5, None).is_err());
         }
         assert_eq!(few(&["a".into(), "b".into(), "c".into()], 2), "a, b +1 more");
+    }
+
+    #[test]
+    fn parked_overlap_blocks_shared_file_and_respects_allow() {
+        let _g = crate::engine::suite_ports::SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let base = std::env::temp_dir().join(format!("parked_guard_{nanos}"));
+        let remote = base.join("remote.git");
+        let work = base.join("work");
+        std::fs::create_dir_all(&remote).unwrap();
+        std::fs::create_dir_all(&work).unwrap();
+
+        let git = |dir: &std::path::Path, args: &[&str]| {
+            let o = Command::new("git").args(args).current_dir(dir).output().unwrap();
+            assert!(o.status.success(), "git {:?} failed: {}", args, String::from_utf8_lossy(&o.stderr));
+        };
+
+        git(&remote, &["init", "--bare"]);
+        git(&work, &["init", "-b", "main"]);
+        git(&work, &["config", "user.email", "t@example.com"]);
+        git(&work, &["config", "user.name", "Test"]);
+        std::fs::create_dir_all(work.join("src")).unwrap();
+        std::fs::write(work.join("src/a.rs"), "fn a() {}\n").unwrap();
+        std::fs::write(work.join("src/b.rs"), "fn b() {}\n").unwrap();
+        git(&work, &["add", "."]);
+        git(&work, &["commit", "-m", "init"]);
+        git(&work, &["remote", "add", "origin", &remote.to_string_lossy()]);
+        git(&work, &["push", "-u", "origin", "main"]);
+
+        // Create a parked branch from another machine modifying src/a.rs and .terminal-only/notes.md
+        git(&work, &["checkout", "-b", "trust/other-box"]);
+        std::fs::write(work.join("src/a.rs"), "fn a() { /* parked */ }\n").unwrap();
+        std::fs::create_dir_all(work.join(".terminal-only")).unwrap();
+        std::fs::write(work.join(".terminal-only/notes.md"), "note\n").unwrap();
+        git(&work, &["add", "."]);
+        git(&work, &["commit", "-m", "parked work"]);
+        git(&work, &["push", "origin", "trust/other-box"]);
+        git(&work, &["checkout", "main"]);
+        git(&work, &["branch", "-D", "trust/other-box"]);
+
+        let old_cwd = std::env::current_dir().unwrap();
+        let old_mode = gv(&MODE);
+        let old_hdir = gv(&HARNESS_DIR);
+        let old_sdir = gv(&SHARED_DIR);
+        std::env::set_current_dir(&work).unwrap();
+        gset(&MODE, "git");
+        let hdir = work.join(".git").join("llm_harness").to_string_lossy().into_owned();
+        gset(&HARNESS_DIR, &hdir);
+        gset(&SHARED_DIR, &hdir);
+
+        let owners = parked_file_owners();
+        assert_eq!(owners.get("src/a.rs"), Some(&("origin/trust/other-box".to_string(), 1)));
+        assert!(!owners.contains_key("src/b.rs"), "unrelated file must remain editable");
+        assert!(!owners.contains_key(".terminal-only/notes.md"), "project memory must be ignored");
+
+        // User approves override -> overlap clears
+        save_parked_allow("origin/trust/other-box").unwrap();
+        assert!(parked_file_owners().is_empty());
+
+        std::env::set_current_dir(&old_cwd).unwrap();
+        gset(&MODE, &old_mode);
+        gset(&HARNESS_DIR, &old_hdir);
+        gset(&SHARED_DIR, &old_sdir);
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn main_drift_blocks_modified_main_files_and_handles_edge_cases() {
+        let _g = crate::engine::suite_ports::SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let base = std::env::temp_dir().join(format!("main_drift_{nanos}"));
+        std::fs::create_dir_all(&base).unwrap();
+
+        let git = |args: &[&str]| {
+            let o = Command::new("git").args(args).current_dir(&base).output().unwrap();
+            assert!(o.status.success(), "git {:?} failed: {}", args, String::from_utf8_lossy(&o.stderr));
+        };
+
+        git(&["init", "-b", "main"]);
+        git(&["config", "user.email", "t@example.com"]);
+        git(&["config", "user.name", "Test"]);
+        std::fs::create_dir_all(base.join("src")).unwrap();
+        std::fs::write(base.join("src/a.rs"), "fn a() {}\n").unwrap();
+        std::fs::write(base.join("src/b.rs"), "fn b() {}\n").unwrap();
+        git(&["add", "."]);
+        git(&["commit", "-m", "init"]);
+
+        // Branch feat/x modifies src/b.rs only
+        git(&["checkout", "-b", "feat/x"]);
+        std::fs::write(base.join("src/b.rs"), "fn b() { /* feat */ }\n").unwrap();
+        git(&["add", "src/b.rs"]);
+        git(&["commit", "-m", "feat change"]);
+
+        // Meanwhile main advances with changes to src/a.rs and .terminal-only/notes.md
+        git(&["checkout", "main"]);
+        std::fs::write(base.join("src/a.rs"), "fn a() { /* main */ }\n").unwrap();
+        std::fs::create_dir_all(base.join(".terminal-only")).unwrap();
+        std::fs::write(base.join(".terminal-only/notes.md"), "n\n").unwrap();
+        git(&["add", "."]);
+        git(&["commit", "-m", "main change"]);
+
+        let old_cwd = std::env::current_dir().unwrap();
+        let old_mode = gv(&MODE);
+        let old_gdir = gv(&GIT_DIR);
+        let old_hdir = gv(&HARNESS_DIR);
+        let old_sdir = gv(&SHARED_DIR);
+        std::env::set_current_dir(&base).unwrap();
+        gset(&MODE, "git");
+        gset(&GIT_DIR, &base.join(".git").to_string_lossy());
+        let hdir = base.join(".git").join("llm_harness").to_string_lossy().into_owned();
+        gset(&HARNESS_DIR, &hdir);
+        gset(&SHARED_DIR, &hdir);
+
+        // Edge case 1: on main itself -> empty
+        assert!(main_drift_file_owners().is_empty());
+
+        // On feat/x: src/a.rs is flagged, src/b.rs (branch-only) and .terminal-only/notes.md are NOT
+        git(&["checkout", "feat/x"]);
+        let owners = main_drift_file_owners();
+        assert_eq!(owners.get("src/a.rs"), Some(&("main".to_string(), 1)));
+        assert!(!owners.contains_key("src/b.rs"), "branch-only file must stay editable");
+        assert!(!owners.contains_key(".terminal-only/notes.md"), "project memory must be ignored");
+
+        // Edge case 2: during an active merge (MERGE_HEAD present) -> empty so conflict resolution works
+        let head_sha = String::from_utf8_lossy(
+            &Command::new("git").args(["rev-parse", "main"]).current_dir(&base).output().unwrap().stdout
+        ).trim().to_string();
+        let merge_head = base.join(".git").join("MERGE_HEAD");
+        std::fs::write(&merge_head, format!("{head_sha}\n")).unwrap();
+        assert!(main_drift_file_owners().is_empty(), "must not block during conflict resolution");
+        let _ = std::fs::remove_file(&merge_head);
+
+        // Edge case 3: explicit --allow-parked main override clears the block
+        save_parked_allow("main").unwrap();
+        assert!(main_drift_file_owners().is_empty());
+
+        std::env::set_current_dir(&old_cwd).unwrap();
+        gset(&MODE, &old_mode);
+        gset(&GIT_DIR, &old_gdir);
+        gset(&HARNESS_DIR, &old_hdir);
+        gset(&SHARED_DIR, &old_sdir);
+        let _ = std::fs::remove_dir_all(&base);
+    }
+}
+
+#[cfg(test)]
+mod local_branch_guard_tests {
+    use super::*;
+
+    #[test]
+    fn local_unmerged_branch_files_catches_wrapped_up_branch_and_respects_allowlist() {
+        let base = std::env::temp_dir().join(format!("local-branch-guard-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(&base).unwrap();
+        let root = base.to_string_lossy().to_string();
+        let git = |args: &[&str]| {
+            std::process::Command::new("git")
+                .args(["-C", &root])
+                .args(args)
+                .output()
+                .unwrap()
+        };
+        assert!(git(&["init", "-b", "main"]).status.success());
+        assert!(git(&["config", "user.email", "t@example.com"]).status.success());
+        assert!(git(&["config", "user.name", "Test"]).status.success());
+        std::fs::write(base.join("app.rs"), "fn main() {}\n").unwrap();
+        assert!(git(&["add", "app.rs"]).status.success());
+        assert!(git(&["commit", "-m", "init"]).status.success());
+
+        // Create a feature/swarm branch that edits app.rs and commits (simulating wrap-up releasing @SCOPE).
+        assert!(git(&["checkout", "-b", "swarm/lead/worker1"]).status.success());
+        std::fs::write(base.join("app.rs"), "fn main() { println!(\"hi\"); }\n").unwrap();
+        assert!(git(&["add", "app.rs"]).status.success());
+        assert!(git(&["commit", "-m", "worker edit"]).status.success());
+        assert!(git(&["checkout", "main"]).status.success());
+
+        let found = local_unmerged_branch_files_in(&root, &HashSet::new());
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].0, "swarm/lead/worker1");
+        assert_eq!(found[0].1, 1);
+        assert_eq!(found[0].2, vec!["app.rs".to_string()]);
+
+        let mut allow = HashSet::new();
+        allow.insert("swarm/lead/worker1".to_string());
+        assert!(local_unmerged_branch_files_in(&root, &allow).is_empty(), "allowlisted branch must be skipped");
+
+        let _ = std::fs::remove_dir_all(&base);
     }
 }

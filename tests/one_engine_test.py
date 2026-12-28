@@ -13,7 +13,8 @@ def text(*parts):
 
 def main():
     engine = text("rust", "crates", "harness-core", "src", "engine", "r1", "payload.rs")
-    known = set(re.findall(r"@([A-Z][A-Z0-9_]+)", engine.split("pub const DIRECTIVES", 1)[1].split(");", 1)[0]))
+    # Comment: @DROP is a line inside a @REDO block, read by @REDO itself, so it is no directive of its own
+    known = {"DROP"} | set(re.findall(r"@([A-Z][A-Z0-9_]+)", engine.split("pub const DIRECTIVES", 1)[1].split(");", 1)[0]))
     ok = True
     cases = [("%s names" % n, set(re.findall(r"(?<![\w`/.-])`?@([A-Z][A-Z0-9_]+)\b", text(n)))) for n in ("README.md", "workflow_commands.txt")]
     for who, names in cases:

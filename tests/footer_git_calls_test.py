@@ -39,7 +39,7 @@ def traced(**extra):
 
 subprocess.run([sys.executable, HARNESS], input=SCRIPT, capture_output=True, text=True, timeout=120, cwd=WS, env=BASE)
 # Comment (constraint): the swarm roster sits in the repository's shared git folder (.git/llm_harness in both programs, a name the memory folder's move leaves as it is), so the leader's checkout and every worker read the same one
-shared = os.path.join(WS, ".git", "llm_harness")
+shared = os.path.join(WS, ".git", "terminal-only")
 roster = {"w%d" % i: {"leader": "lead", "state": "closed", "branch": "swarm/lead/w%d" % i, "aim": "smoke"} for i in range(1, 13)}
 with open(os.path.join(shared, "swarm.json"), "w") as f:
     json.dump(roster, f)

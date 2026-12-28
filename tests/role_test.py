@@ -49,7 +49,7 @@ def main():
         json.dump(sessions, f)
     guide = run(wsg, "g", "@LIST_DIR /")
     tree = run(wsg, "plain", "@SESSIONS tree")
-    check("a stored 'guide' reads as advisor, and no role is a worker", "=== THIS SESSION: g | aim: role test | roles: advisor" in guide and re.search(r"[|`]- plain  \w+  \[worker\]", tree), (guide[-1500:], tree[tree.find("SESSION TREE"):][:800]))
+    check("a stored 'guide' reads as advisor, and no role is a worker", re.search(r"=== THIS SESSION: g \| aim: role test \| (role: [^|]+|NO ROLE: [^|]+) \| may: advisor", guide) and re.search(r"[|`]- plain  \w+  \[worker\]", tree), (guide[-1500:], tree[tree.find("SESSION TREE"):][:800]))
     # Comment (constraint): the same script again would be a replay, so the first @ROLE list's output serves these checks too
     check("@ROLE list describes each role with its limits", "[ROLES]" in out and "advisor (one per territory; no files; without l1-debug, l1-git gate):" in out and "    leader (no files; no reads; without l1-debug, l1-script, l1-git gate):" in out and "lens qa = advisor+worker" in out, out[:2500])
     check("a session with no role is told its default role set [worker+advisor] and how to narrow it", "[L1-Role] default role set [worker+advisor]" in out and "@ROLE" in out, out[-3000:])

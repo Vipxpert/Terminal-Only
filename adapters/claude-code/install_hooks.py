@@ -2,7 +2,8 @@
 """Registers the Terminal-Only auto-shell hooks in Claude Code's user settings (~/.claude/settings.json), once per computer, so every Terminal-Only project opens in auto-shell and every other project stays normal Claude Code. It keeps every other setting, writes a backup first, replaces its own older entries instead of adding duplicates, leaves a file it cannot read untouched, and --uninstall removes only its own entries. Windows only for now: the tool guard allows the PowerShell tool."""
 import json, os, shutil, sys
 
-MARKS = ("auto_shell_hook.cmd", "auto_shell_hook.ps1", "new_turn_hook.py", "pretooluse_hook.py", "compact_hook.py", "turn_end_hook.py")
+# Comment (decision): leader PM-370: the page's native hooks (llm_harness --hook-turn / --hook-pretool) stayed beside these, so every prompt got two hook texts, the second with its own turn count and 'harness session: none yet'; installing these replaces them
+MARKS = ("auto_shell_hook.cmd", "auto_shell_hook.ps1", "new_turn_hook.py", "pretooluse_hook.py", "compact_hook.py", "turn_end_hook.py", "--hook-turn", "--hook-pretool")
 
 
 def ours(hook):

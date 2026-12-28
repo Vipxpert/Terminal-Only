@@ -10,7 +10,7 @@ import tempfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 EXE = "llm_harness_engine" + (".exe" if os.name == "nt" else "")
-SPOTS = [os.environ.get("LLM_HARNESS_ENGINE", "")] + [os.path.join(d, p, EXE) for d in ("/tmp/cargo-target", os.path.join(ROOT, "rust", "target")) for p in ("debug", "release")]
+SPOTS = [os.environ.get("LLM_HARNESS_ENGINE", "")] + [os.path.join(d, p, EXE) for d in (os.path.dirname(os.path.dirname(os.environ.get("LLM_RUST_BIN", ""))), "/tmp/cargo-target", os.path.join(ROOT, "rust", "target")) for p in ("debug", "release")]
 ENGINE = next((p for p in SPOTS if p and os.path.isfile(p)), None)
 if not ENGINE or os.name == "nt":
     print("SKIP needs a built rust engine and a pseudo-terminal")
@@ -119,7 +119,7 @@ sent, said = approve("gates")
 check("the user approves the skill", sent, said)
 git("add", ".")
 git("commit", "-qm", "start")
-first = chat("@SCOPE gate work | a.txt")
+first = chat("@ROLE maker | delivers the change | ends when it is in", "@SCOPE gate work | a.txt")
 check("the chat sees only the situation it can report", "gates/close: 1) " + READY in first and "not dirty" not in first, first)
 out = cli("--trust", "worker", "--no-sandbox")
 check("the chat is trusted", git("rev-parse", "--abbrev-ref", "HEAD").startswith("trust/"), out)

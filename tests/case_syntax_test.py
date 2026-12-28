@@ -44,7 +44,7 @@ def main():
     check("another case prints only the commands not printed yet", SYN in b and "\n  @UNCLAIM" in b and "\n  @SPLIT" in b and "\n  @NOTE_ADD" not in b, b)
     out = run("alpha | cases", "@HELP L1-Script")
     b = body(out, "=== HELP: L1-SCRIPT (full rule)")
-    check("a rule printed in full prints its commands' syntax too", SYN in b and "\n  @REDO" in b, out)
+    check("a rule printed in full prints its commands' syntax too", SYN in b and "\n  @UNDO" in b, out)
     run("alpha | cases", "@L1_REFRESH test of a full print | High")
     out = run("alpha | cases", "@HELP CASE knowledge")
     b = body(out, "=== CASE knowledge")

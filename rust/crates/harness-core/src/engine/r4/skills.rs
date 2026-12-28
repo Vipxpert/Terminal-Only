@@ -159,7 +159,20 @@ pub fn skill_project_key() -> String {
 /// ('approved', []), ('unapproved', []) or ('changed', [what changed since the owner approved it]) for a skill in this project (docs/plan-library.md decision 9).
 pub fn skill_state(r: &Value) -> (Value, Value) {
     let led = load_json(&skill_approvals_path(), json!({}));
-    let a = led.get(skill_project_key()).and_then(|p| p.get(py_str(&r["name"]).to_lowercase())).filter(|a| truthy(a)).cloned();
+    let (here, name) = (skill_project_key(), py_str(&r["name"]).to_lowercase());
+    let a = led.get(&here).and_then(|p| p.get(&name)).filter(|a| truthy(a)).cloned();
+    // Comment (decision): PM-410 R2 (owner via the leader, 2026-12-24): an approval counts for the project, so a worktree of it shares one given in another checkout, while the skill's text there is the approved one (the same hash) and it is read from the same place in that checkout
+    if !a.as_ref().is_some_and(|a| a.get("hash") == r.get("hash") && a.get("dir") == r.get("dir")) {
+        let rel = |dir: &Value, root: &str| normcase(&py_str(dir)).strip_prefix(root).map(|s| s.trim_start_matches(['/', '\\']).replace('\\', "/"));
+        let mine = rel(&r["dir"], &here);
+        for (root, _) in crate::engine::r3::messages::sibling_checkouts() {
+            let key = normcase(&os_path_realpath(&root));
+            let Some(b) = (key != here).then(|| led.get(&key).and_then(|p| p.get(&name))).flatten().filter(|b| truthy(b)) else { continue };
+            if b.get("hash") == r.get("hash") && (b.get("dir") == r.get("dir") || (mine.is_some() && rel(&b["dir"], &key) == mine)) {
+                return (json!("approved"), json!([]));
+            }
+        }
+    }
     let Some(a) = a else { return (json!("unapproved"), json!([])) };
     if a.get("hash") == r.get("hash") && a.get("dir") == r.get("dir") {
         return (json!("approved"), json!([]));
@@ -410,7 +423,7 @@ mod tests {
             std::env::set_var("LLM_HARNESS_SKILLS", &h);
             std::env::set_var("LLM_HARNESS_PERSONAL_SKILLS", &p);
         }
-        let py = format!("import sys, json; sys.path.insert(0, {:?}); import harness as h\nsk, notes = h.skills_all()\nprint(json.dumps([sk, notes, [{{k: sorted(v) for k, v in h.skill_tags(s).items()}} for s in sk], list(h.skill_front('---\\nmetadata:\\nkey: |\\n  a\\n   b\\nx: 1\\n---')), list(h.playbook_files().items())]))", root);
+        let py = format!("import sys, json; sys.path.insert(0, {:?} + '/archive'); import harness as h\nsk, notes = h.skills_all()\nprint(json.dumps([sk, notes, [{{k: sorted(v) for k, v in h.skill_tags(s).items()}} for s in sk], list(h.skill_front('---\\nmetadata:\\nkey: |\\n  a\\n   b\\nx: 1\\n---')), list(h.playbook_files().items())]))", root);
         let Ok(out) = Command::new("python3").arg("-c").arg(&py).env("LLM_HARNESS_SKILLS", &h).env("LLM_HARNESS_PERSONAL_SKILLS", &p).env("LLM_HARNESS_PLAYBOOKS", format!("{}/playbooks", root)).output() else { return };
         assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
         let want: Value = serde_json::from_slice(&out.stdout).unwrap();

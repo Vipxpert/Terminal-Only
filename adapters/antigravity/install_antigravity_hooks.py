@@ -23,9 +23,9 @@ def shared_allow(path, rule, remove=False):
 
 
 def state_rule(root):
-    """The Allow rule for a git project's harness state folder (<root>/.git/llm_harness), or '' when the project has no .git folder."""
+    """The Allow rule for a git project's harness state folder (<root>/.git/terminal-only), or '' when the project has no .git folder."""
     git = os.path.join(root, ".git")
-    return "write_file(%s)" % os.path.join(git, "llm_harness").replace("\\", "/") if os.path.isdir(git) else ""
+    return "write_file(%s)" % os.path.join(git, "terminal-only").replace("\\", "/") if os.path.isdir(git) else ""
 
 
 def state_rules(root):
@@ -38,7 +38,26 @@ def state_rules(root):
         real = root
     if real.replace("\\", "/").startswith("//") and real != root:
         roots.append(real)
-    return [r for r in (state_rule(p) for p in roots) if r]
+    rules = [r for r in (state_rule(p) for p in roots) if r]
+    # Comment (order): the engine renames the state folder from its old name, llm_harness, on its first run; inside the sandbox it may not, and goes on in the old folder, so that one keeps its rule for as long as it is there
+    if os.path.isdir(os.path.join(root, ".git", "llm_harness")):
+        rules += [r.replace("/.git/terminal-only)", "/.git/llm_harness)") for r in rules]
+    return rules
+
+
+def renamed_rules(path, keys, label):
+    """Give each project whose state folder has a rule under its old name (.git/llm_harness) the rule for its new one (.git/terminal-only) as well. -> lines to print."""
+    # Comment (decision): owner 2026-12-27: the first Antigravity chat in a project after the folder's rename was refused: the hook adds the new rule as that chat starts, which is too late for its sandbox; setup adds them all beforehand
+    try:
+        with open(path, encoding="utf-8") as f:
+            node = json.load(f)
+        for k in keys + ("allow",):
+            node = node[k]
+        old = [r for r in node if isinstance(r, str) and r.startswith("write_file(") and r.endswith("/.git/llm_harness)")]
+    except (ValueError, OSError, KeyError, TypeError):
+        return []
+    new = [r[:-len("llm_harness)")] + "terminal-only)" for r in old]
+    return [allow_in(path, keys, r, False, label) for r in new if r not in node]
 
 
 def allow_in(path, keys, rule, remove, label):
@@ -128,7 +147,10 @@ def main(argv):
     cli = os.path.join(gemini, "antigravity-cli", "settings.json")
     note = cli_allow(cli, rule, uninstall) if os.path.isdir(os.path.dirname(cli)) else ""
     shared = shared_allow(os.path.join(os.path.dirname(target), "config.json"), rule, uninstall)
-    note = "\n  ".join(n for n in (note, shared) if n)
+    more = []
+    if not uninstall:
+        more = renamed_rules(cli, ("permissions",), "Antigravity CLI") + renamed_rules(os.path.join(os.path.dirname(target), "config.json"), ("userSettings", "globalPermissionGrants"), "Antigravity app")
+    note = "\n  ".join(n for n in [note, shared] + more if n)
     if uninstall:
         print("Antigravity auto-shell: hooks removed from %s." % target)
     else:

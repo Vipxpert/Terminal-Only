@@ -18,8 +18,9 @@ def main():
         print("SKIP the stand-in engine is a shell script; the switch is checked on Linux and macOS")
         sys.exit(0)
     inst = tempfile.mkdtemp(prefix="harness-engine-")
-    shutil.copy(os.path.join(ROOT, "harness.py"), os.path.join(inst, "harness_core.py"))
-    shutil.copy(os.path.join(ROOT, "harness_launcher.py"), os.path.join(inst, "harness.py"))
+    pick = lambda n: os.path.join(ROOT, n) if os.path.isfile(os.path.join(ROOT, n)) else os.path.join(ROOT, "archive", n)
+    shutil.copy(pick("harness.py"), os.path.join(inst, "harness_core.py"))
+    shutil.copy(pick("harness_launcher.py"), os.path.join(inst, "harness.py"))
     shutil.copy(os.path.join(ROOT, "workflow_commands.txt"), os.path.join(inst, "workflow_commands.txt"))
     env = {k: v for k, v in os.environ.items() if not k.startswith("LLM_HARNESS_")}
     env["LLM_HARNESS_HOME"] = os.path.join(inst, "home")

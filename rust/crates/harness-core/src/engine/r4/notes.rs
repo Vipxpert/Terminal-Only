@@ -1,4 +1,4 @@
-// /port-r1/rust/crates/harness-core/src/engine/r4/notes.rs
+// /llm_harness/rust/crates/harness-core/src/engine/r4/notes.rs
 //! harness.py L22272-22385: note lines, who a note is for, and a note as a layered rule (N021).
 
 use super::layered::{layer_signal_known, layer_step, py_str};
@@ -170,7 +170,7 @@ mod tests {
         let args = json!(["own | fix the tree ", "pin a, mig-* | do x", "For  b|y", "plain || more", "pin | z", "OWN|  q\nr"]);
         let notes = json!([{"id": "N1", "text": "short || the rest"}, {"id": "N2", "text": "one layer"}, {"id": "N3", "text": "(when: failed, dirty) brief part || full part"}, {"id": "N4", "text": "(when: ) x", "for": ["mig-*"], "own": true}, {"id": "G1", "text": "m", "for": ["*"]}, {"id": "G2", "text": "m", "for": ["since 12.5"]}]);
         let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../../..");
-        let py = format!("import sys, json; sys.path.insert(0, {:?}); import harness as h\na = json.loads({:?}); ns = json.loads({:?})\nprint(json.dumps([[list(h.note_audience(x)) for x in a], [h.note_rule(n) for n in ns], [h.note_mark(n) for n in ns], [[h.note_for(n, s) for s in (None, 'Mig-1', 'other')] for n in ns], [h.machine_note_for(n, None) for n in ns], [h.machine_note_for(n, 's') for n in ns[4:5]], bool(h.NOTE_HEADER_RE.match('<!-- llm_harness_notes_next_id: 12 -->\\n')), h.NOTE_ENTRY_RE.match('- [N12] text here\\n').groups()]))", root, args.to_string(), notes.to_string());
+        let py = format!("import sys, json; sys.path.insert(0, {:?} + '/archive'); import harness as h\na = json.loads({:?}); ns = json.loads({:?})\nprint(json.dumps([[list(h.note_audience(x)) for x in a], [h.note_rule(n) for n in ns], [h.note_mark(n) for n in ns], [[h.note_for(n, s) for s in (None, 'Mig-1', 'other')] for n in ns], [h.machine_note_for(n, None) for n in ns], [h.machine_note_for(n, 's') for n in ns[4:5]], bool(h.NOTE_HEADER_RE.match('<!-- llm_harness_notes_next_id: 12 -->\\n')), h.NOTE_ENTRY_RE.match('- [N12] text here\\n').groups()]))", root, args.to_string(), notes.to_string());
         let Ok(out) = Command::new("python3").arg("-c").arg(&py).output() else { return };
         assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
         let want: Value = serde_json::from_slice(&out.stdout).unwrap();

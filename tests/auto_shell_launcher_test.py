@@ -77,7 +77,7 @@ def clean_above(folder):
     cur = os.path.abspath(folder)
     while True:
         mems = [os.path.join(cur, n) for n in (OLD_DIR, NEW_DIR)]
-        if any(os.path.isdir(m) and not os.path.isfile(os.path.join(m, "harness.py")) for m in mems) or os.path.isdir(os.path.join(cur, ".git", "llm_harness")):
+        if any(os.path.isdir(m) and not os.path.isfile(os.path.join(m, "harness.py")) for m in mems) or os.path.isdir(os.path.join(cur, ".git", "terminal-only")):
             return False
         up = os.path.dirname(cur)
         if up == cur:

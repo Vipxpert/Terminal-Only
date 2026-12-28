@@ -396,7 +396,7 @@ print(json.dumps(out))
             "passes": [["skip", ["done"], null], ["skip", ["none"], null], ["only", ["all"], ["p", "done", false]], ["skip", ["done"], ["p", "Done", false]], ["skip", ["done"], ["p", "done", true]], ["only", ["x"], ["p", "y", false]]]
         });
         let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../../..");
-        let code = format!("import sys, json, re; sys.path.insert(0, {:?}); import harness as h\n{}", root, PY);
+        let code = format!("import sys, json, re; sys.path.insert(0, {:?} + '/archive'); import harness as h\n{}", root, PY);
         let Ok(mut child) = Command::new("python3").arg("-c").arg(&code).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn() else { return };
         child.stdin.take().unwrap().write_all(d.to_string().as_bytes()).unwrap();
         let out = child.wait_with_output().unwrap();

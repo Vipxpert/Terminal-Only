@@ -1,4 +1,4 @@
-// /port-r2/rust/crates/harness-core/src/engine/r2/swarmwatch.rs
+// /llm_harness/rust/crates/harness-core/src/engine/r2/swarmwatch.rs
 // harness.py 9698-9769: a worker's kept history, its status and pace lines, and the combined watcher window.
 
 use super::pyutil::*;
@@ -35,7 +35,7 @@ fn first_time(w: &Value, fallback: f64) -> f64 {
 
 /// Every script a worker sent with the harness's answer, then its host's own output: what swarm_tidy keeps in <name>.history.txt.
 pub fn swarm_history_text(w: &Value) -> String {
-    let rd = join(&[&or_empty(vget(w, "git_dir")), "llm_harness", "runs"]);
+    let rd = crate::storage::state_file(&or_empty(vget(w, "git_dir")), &["runs"]);
     let mut parts = vec![];
     if isdir(&rd) {
         for f in listdir_sorted(&rd) {
@@ -81,8 +81,8 @@ pub fn swarm_pace_line(w: &Value, now_t: Option<f64>) -> String {
     // Comment (workaround): antigravity trial 2026-12-13 (swarm_smoke_w12): over SSHFS each worker script took 45 to 56 s and the whole task about 4.5 minutes; the leader saw no new script for 3 minutes, called the worker stuck and stopped checking, though it reported a minute later
     let t = now_t.unwrap_or_else(now);
     let gd = or_empty(vget(w, "git_dir"));
-    let rd = join(&[&gd, "llm_harness", "runs"]);
-    let infl = { let v = load_json(Path::new(&join(&[&gd, "llm_harness", "inflight.json"])), json!({})); if truthy(&v) { v } else { json!({}) } };
+    let rd = crate::storage::state_file(&gd, &["runs"]);
+    let infl = { let v = load_json(Path::new(&crate::storage::state_file(&gd, &["inflight.json"])), json!({})); if truthy(&v) { v } else { json!({}) } };
     let mut marks: Vec<f64> = if isdir(&rd) { listdir_sorted(&rd).iter().filter(|f| f.ends_with(".json") && !f.starts_with("side_")).map(|f| mtime(&join(&[&rd, f]))).collect() } else { vec![] };
     marks.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
     let status = swarm_watch_status(w, &rd, &infl);

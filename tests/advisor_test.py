@@ -53,8 +53,12 @@ def main():
     for rel in ("a.py", os.path.join("docs", "plan.md")):
         with open(os.path.join(ba, rel), "w", newline="\n") as f:
             f.write("x\n")
-    out = run(ba, "lead", "@ROLE ba")
-    check("@ROLE ba gives the advisor a worker's hands", "[ROLE] lead now holds [advisor+worker]" in out, out)
+    # Comment (decision): owner, 2026-12-24 (PM-416): a chat picking a role keeps the privileges it holds, and only the owner narrows them; so the ba limit is reached by the owner's --session-role, and a chat's own '@ROLE ba' changes no privilege
+    out = run(ba, "self", "@ROLE ba")
+    check("a chat's own '@ROLE ba' picks the role and keeps its privileges", "[ROLE] self picked the role ba" in out and "privileges stay as they were" in out, out)
+    run(ba, "lead", "@LIST_DIR /")
+    out = subprocess.run([sys.executable, HARNESS, "--workspace", ba, "--session-role", "lead", "ba"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, timeout=60).stdout.decode("utf-8", "replace")
+    check("the owner's --session-role ba gives the advisor a worker's hands", "lead now holds [advisor+worker]" in out, out)
     out = run(ba, "lead", "@SCOPE plan | a.py")
     no_code = "may claim only docs/prototypes/, docs/specs/, not a.py" in out
     out = run(ba, "lead", "@SCOPE plan | docs/plan.md")

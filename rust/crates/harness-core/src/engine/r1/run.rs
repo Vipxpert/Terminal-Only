@@ -180,7 +180,18 @@ impl RunCode {
 }
 
 static NESTED_SH: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"\b(?:ba|da|z)?sh\s+-c\s+"[^"]*\$"#).unwrap());
-static USER_FLAGS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)harness\.py\b.*--(grant|revoke|release|unbrake|merge|check|link|steward|step|work-mode|session-role|swarm-hosts|peer|auto|agent-allow|inspect|trust|rules|confirm-verdict|pick)\b").unwrap());
+static USER_FLAGS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)harness\.py\b.*--(grant|revoke|release|unbrake|merge|check|link|steward|step|work-mode|session-role|git-holder|session-name|swarm-hosts|peer|auto|agent-allow|inspect|trust|rules|confirm-verdict|pick)\b").unwrap());
+#[cfg(test)]
+mod git_holder_flag_tests {
+    #[test]
+    fn a_chat_cannot_run_git_holder_itself() {
+        // Comment: leader PM-403: who holds the project's git duty is the owner's choice (N058), so the command is the user's own, like --session-role
+        assert!(super::USER_FLAGS.is_match("python harness.py --workspace D:/p --git-holder dev-1"));
+        assert!(super::USER_FLAGS.is_match("python harness.py --session-role dev-1 developer"));
+        assert!(!super::USER_FLAGS.is_match("python harness.py --workspace D:/p --list"));
+    }
+}
+
 static OFFLINE_CRATES: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"no matching package named|attempting to make an HTTP request, but --offline was specified|failed to download .* offline").unwrap());
 
 fn last_chars(s: &str, n: usize) -> String {
@@ -240,6 +251,15 @@ pub fn run_command(cmd: &str, timeout: Option<u64>, shell: &str, explicit: bool)
         RUN_FAILED.store(true, Ordering::SeqCst);
         return None;
     }
+    // Comment (decision): 2026-12-27: builds went on under the LOW DISK SPACE line until Docker lost its data disk; an auto-shell run is refused, while at the user's own terminal (@DESK --run, a manual chat) it is only said, since they can judge it
+    if let Some(why) = crate::engine::r3::extras::build_refusal(cmd, &crate::engine::r3::extras::drives_free(), &std::env::current_dir().unwrap_or_default()) {
+        if agent_mode() {
+            print(&format!("  [REFUSED] no build starts now: {why}. Nothing was run -> free space first (look into a folder before clearing it), or, when it must run anyway, '@DESK --run <command>' lets the user decide."));
+            RUN_FAILED.store(true, Ordering::SeqCst);
+            return None;
+        }
+        print(&format!("  [LOW DISK SPACE] {why}."));
+    }
     let wrote = run_source_writes(cmd);
     if !wrote.is_empty() {
         print(&format!("  [REFUSED] this @RUN writes source files itself ({}), which no journal, undo, scope or tree covers; nothing was run -> change them with @FILE /<path> and @HUNK, or @NEW_FILE /<path>; a file in a folder outside this workspace: open that folder as its own workspace (@WORKSPACE <its path>), or have the user attach it with '@ATTACH <name> normal <path>' and edit <name>::/<path> the same way; output a run needs goes to a temp folder (/tmp, $env:TEMP)", wrote.iter().take(5).cloned().collect::<Vec<_>>().join(", ")));
@@ -256,7 +276,7 @@ pub fn run_command(cmd: &str, timeout: Option<u64>, shell: &str, explicit: bool)
         return None;
     }
     if USER_FLAGS.is_match(cmd) {
-        print("  [REFUSED] --grant, --revoke, --release, --unbrake, --merge, --check, --link, --steward, --step, --peer, --auto, --agent-allow, --inspect, --trust, --rules and --confirm-verdict are the user's own commands, typed in their terminal; a script never runs them, never inside @RUN; use in-script @PEER instead of --peer.");
+        print("  [REFUSED] --grant, --revoke, --release, --unbrake, --merge, --check, --link, --steward, --pace, --step, --session-role, --git-holder, --session-name, --peer, --auto, --agent-allow, --inspect, --trust, --rules and --confirm-verdict are the user's own commands, typed in their terminal; a script never runs them, never inside @RUN; use in-script @PEER instead of --peer.");
         RUN_FAILED.store(true, Ordering::SeqCst);
         return None;
     }
@@ -282,6 +302,7 @@ pub fn run_command(cmd: &str, timeout: Option<u64>, shell: &str, explicit: bool)
         }
         let rc = res.get("rc").map_or(0, |r| r.as_i64().or_else(|| r.as_str().and_then(|s| s.trim().parse().ok())).unwrap_or(0)) as i32;
         print(&format!("  [exit {} | {:.1}s]", rc, t0.elapsed().as_secs_f64()));
+        crate::engine::r2::deviceline::print_device_notes(&out, rc != 0);
         record_run(cmd, Some(rc));
         if rc != 0 {
             RUN_FAILED.store(true, Ordering::SeqCst);
@@ -467,7 +488,11 @@ pub fn run_command(cmd: &str, timeout: Option<u64>, shell: &str, explicit: bool)
         print(&format!("  {}{}", l.chars().take(400).collect::<String>(), if n > 400 { format!(" ...[{} more characters on this line; @PROBE the file, or cut the line in the command]", n - 400) } else { String::new() }));
     }
     print(&format!("  [exit {} | {:.1}s]", code.shown(), start.elapsed().as_secs_f64()));
+    crate::engine::r2::deviceline::print_device_notes(&out, code != RunCode::Exit(0));
     record_run(&cmd, match code { RunCode::Exit(c) => Some(c), RunCode::Timeout => None });
+    if let Some(lan_hint) = super::lan::handle_run_lan_hook(&cmd, code == RunCode::Exit(0), None) {
+        print(&lan_hint);
+    }
     if code != RunCode::Exit(0) {
         RUN_FAILED.store(true, Ordering::SeqCst);
         FAIL_KINDS.lock().unwrap().insert("code".into());
@@ -713,7 +738,7 @@ print(json.dumps({"git": [bool(h.GIT_WRITE_RE.search(c)) for c in d["git"]], "wr
             "win": [r"cmd.exe /c .\run.cmd --install-only", r"a ..\x\y b", r"C:\a\b c", r"'C:\a'", r"x\.\y", r"echo $.\a", r"C:\\a\b", r"/c:\x", r"ab..\x", r"\..\x", r"C:\Windows\System32\bash.exe", "C:/Users/x/AppData/Local/Microsoft/WindowsApps/bash.exe"]
         });
         let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../../..");
-        let code = format!("import sys, json, re; sys.path.insert(0, {:?}); import harness as h\n{}", root, PY);
+        let code = format!("import sys, json, re; sys.path.insert(0, {:?} + '/archive'); import harness as h\n{}", root, PY);
         let Ok(mut child) = Command::new("python3").arg("-c").arg(&code).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn() else { return };
         child.stdin.take().unwrap().write_all(d.to_string().as_bytes()).unwrap();
         let out = child.wait_with_output().unwrap();

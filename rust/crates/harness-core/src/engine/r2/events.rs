@@ -22,7 +22,13 @@ fn pget(v: &Value, k: &str, default: &str) -> String {
 
 /// A waiting message's text: whole once per prompt, then its first words, since it repeats on every run until it is acknowledged.
 fn text_once(id: &str, text: &str) -> String {
-    if text.chars().count() <= 160 || crate::engine::r3::glossary::line_due(&format!("message {id}"), text) {
+    let full = text.chars().count() <= 160 || super::footlines::show_full(&format!("message {id}"), text);
+    message_text(id, text, full)
+}
+
+/// A waiting message's text: whole when `full` (once per prompt, and on every refresh) or short enough, else its first words.
+pub fn message_text(_id: &str, text: &str, full: bool) -> String {
+    if full || text.chars().count() <= 160 {
         return text.to_string();
     }
     format!("{}... (in full earlier; still waits for its @MSG_ACK or answer)", text.chars().take(80).collect::<String>().replace('\n', " "))

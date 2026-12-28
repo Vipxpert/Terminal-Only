@@ -364,6 +364,23 @@ fn _ensure_antigravity_desk(sess: Option<&str>) {
     }
 }
 
+/// Called by the native Antigravity PreInvocation hook (--hook-turn antigravity), which runs outside the terminal sandbox,
+/// to open the bound session's desk tab automatically on the host desktop.
+pub fn ensure_antigravity_desk_for(ws: &str, sess: &str) {
+    if sess.is_empty() || ws.is_empty() {
+        return;
+    }
+    if !enter_workspace(Some(ws)).is_empty() {
+        return;
+    }
+    if desk_available() && desk_follow_on(None) {
+        let rec = load_json(&desk_tab_path(sess), json!({}));
+        if !desk_tab_alive(&rec) {
+            quietly(|| { desk_open(sess, ws); });
+        }
+    }
+}
+
 /// Host-hook command: harness.py --workspace <folder> --new-turn [<event id>]. Starts a new prompt turn, so the next harness run in agent mode briefs the full standing rules once; the same event id twice counts once, so a retried hook never starts two turns.
 pub fn new_turn_cli() {
     let args: Vec<String> = crate::engine::r2::pyutil::sys_argv().into_iter().skip(1).collect();
@@ -375,6 +392,8 @@ pub fn new_turn_cli() {
         return;
     }
     let hid = host_session_id();
+    // Comment (order): @SAID's note (r3/said.rs) comes first, before a repeated event continues, so every message of the user's is noted; it is silent
+    crate::engine::r3::said::note_from_env();
     let _ = crate::storage::make_dirs(gv(&HARNESS_DIR));
     let mut continued = false;
     let t = {
@@ -602,7 +621,7 @@ mod tests {
                      {"data": {"a": 3}, "spec": {"keys": {"a.b": 1}, "lists": {"p.q": [1]}}, "mine": {}, "off": false}]
         });
         let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../../..");
-        let py = format!("import sys, json; sys.path.insert(0, {:?}); import harness as h\nd = json.load(sys.stdin)\nh.codex_mcp_ids = lambda: d['ids']\nout = {{'toml': [h.trim_toml(t, off) for t, off in d['toml']], 'json': []}}\nfor c in d['json']:\n    data = c['data']; ch, rec = h.trim_json(data, c['spec'], c['mine'], c['off']); out['json'].append([ch, rec, data])\nprint(json.dumps(out))", root);
+        let py = format!("import sys, json; sys.path.insert(0, {:?} + '/archive'); import harness as h\nd = json.load(sys.stdin)\nh.codex_mcp_ids = lambda: d['ids']\nout = {{'toml': [h.trim_toml(t, off) for t, off in d['toml']], 'json': []}}\nfor c in d['json']:\n    data = c['data']; ch, rec = h.trim_json(data, c['spec'], c['mine'], c['off']); out['json'].append([ch, rec, data])\nprint(json.dumps(out))", root);
         let Ok(mut child) = Command::new("python3").arg("-c").arg(&py).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn() else { return };
         child.stdin.take().unwrap().write_all(d.to_string().as_bytes()).unwrap();
         let out = child.wait_with_output().unwrap();

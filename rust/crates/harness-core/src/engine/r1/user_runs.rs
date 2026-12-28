@@ -333,7 +333,7 @@ mod tests {
         assert_eq!(plain_run_lines(raw.as_array().unwrap()), vec!["red", "5"]);
         let pairs = json!([["=== A ===", "  | x"], ["h".repeat(50), "b".repeat(200)], ["h", "b"]]);
         let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../../..");
-        let code = format!("import sys, json, io, contextlib; sys.path.insert(0, {:?}); import harness as h\nd = json.load(sys.stdin)\nh.USER_RUNS_ROOM = 120\nres = []\nfor head, body in d:\n    buf = io.StringIO()\n    with contextlib.redirect_stdout(buf):\n        ok = h.user_runs_fit(head, body)\n    res.append([bool(ok), buf.getvalue().splitlines(), h.USER_RUNS_ROOM])\nprint(json.dumps(res))", root);
+        let code = format!("import sys, json, io, contextlib; sys.path.insert(0, {:?} + '/archive'); import harness as h\nd = json.load(sys.stdin)\nh.USER_RUNS_ROOM = 120\nres = []\nfor head, body in d:\n    buf = io.StringIO()\n    with contextlib.redirect_stdout(buf):\n        ok = h.user_runs_fit(head, body)\n    res.append([bool(ok), buf.getvalue().splitlines(), h.USER_RUNS_ROOM])\nprint(json.dumps(res))", root);
         let Ok(mut child) = Command::new("python3").arg("-c").arg(&code).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn() else { return };
         child.stdin.take().unwrap().write_all(pairs.to_string().as_bytes()).unwrap();
         let out = child.wait_with_output().unwrap();

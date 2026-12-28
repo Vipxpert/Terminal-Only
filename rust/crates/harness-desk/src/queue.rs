@@ -45,7 +45,7 @@ pub fn sibling_checkouts(workspace: &Path) -> Vec<(PathBuf, PathBuf)> {
             all.push((folder.to_path_buf(), t));
         }
     }
-    all.into_iter().filter(|(_, git)| git.canonicalize().ok() != own).map(|(folder, git)| (folder, git.join("llm_harness"))).collect()
+    all.into_iter().filter(|(_, git)| git.canonicalize().ok() != own).map(|(folder, git)| (folder, harness_core::storage::git_state_subdir(&git))).collect()
 }
 
 pub fn queue_dir(workspace: &Path) -> PathBuf {

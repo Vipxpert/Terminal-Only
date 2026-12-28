@@ -43,6 +43,12 @@ pub fn doomed_repo_op(git: &[Value], settles: bool) -> String {
     for op in git {
         let kind = op.get("kind").and_then(Value::as_str).unwrap_or("");
         let arg = op.get("arg").and_then(Value::as_str).unwrap_or("").trim();
+        if kind == "push" {
+            let why = super::repo_ops::push_target_problem(op.get("what").and_then(Value::as_str).unwrap_or(""));
+            if !why.is_empty() {
+                return why;
+            }
+        }
         if !["pull", "merge"].contains(&kind) || arg.starts_with("--") {
             continue;
         }
@@ -434,7 +440,7 @@ mod tests {
         let policy = json!({"branches": "(feat|release)/", "protected": ["hotfix"]});
         let input = json!({"c": cmdkey, "g": gh, "b": branches, "p": policy}).to_string();
         let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../../..");
-        let code = format!("import sys, json; sys.path.insert(0, {:?}); import harness as h\nd = json.load(sys.stdin)\nprint(json.dumps([h.parse_cmdkey_accounts(d['c'], 'github.com'), h.parse_gh_accounts(d['g'], 'github.com'), h.parse_gh_accounts('nope', 'github.com'), [h.new_branch_problem(b, d['p']) for b in d['b']]]))", root);
+        let code = format!("import sys, json; sys.path.insert(0, {:?} + '/archive'); import harness as h\nd = json.load(sys.stdin)\nprint(json.dumps([h.parse_cmdkey_accounts(d['c'], 'github.com'), h.parse_gh_accounts(d['g'], 'github.com'), h.parse_gh_accounts('nope', 'github.com'), [h.new_branch_problem(b, d['p']) for b in d['b']]]))", root);
         let Ok(mut child) = Command::new("python3").arg("-c").arg(&code).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn() else { return };
         child.stdin.take().unwrap().write_all(input.as_bytes()).unwrap();
         let out = child.wait_with_output().unwrap();

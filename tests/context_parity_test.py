@@ -45,6 +45,9 @@ def chat(mode):
         f.write("\n".join("row %05d %s" % (i, "z" * 70) for i in range(500)) + "\n")
     env = {k: v for k, v in os.environ.items() if not k.startswith("LLM_HARNESS_") and k != "CLAUDE_CODE_SESSION_ID"}
     env.update(LLM_HARNESS_HOME=home, LLM_HARNESS_AGENT="claude-code", CLAUDE_CODE_SESSION_ID=SID, LLM_HARNESS_NO_REAL_TABS="1", LLM_HARNESS_EXPERIMENTAL_CONTEXT=mode)
+    # Comment (decision): cli-redesign (PM-491): Claude Code's output is paged in every mode now (2b517db); the classic chat is the reference that gets everything in one output, so it runs unpaged
+    if mode == "0":
+        env["LLM_HARNESS_NO_PAGE"] = "1"
     subprocess.run(["git", "init", "-q", ws], capture_output=True)
     subprocess.run([sys.executable, HARNESS, "--workspace", ws, "--new-turn", "ev-1"], env=env, capture_output=True, text=True, timeout=120)
 

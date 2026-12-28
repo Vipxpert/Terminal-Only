@@ -309,7 +309,7 @@ mod tests {
         std::fs::write(dir.join("list").join(LAYERED_SKILL_FILE), "[1]").unwrap();
         let skill = json!({"id": "demo", "description": "  A \"quoted\"\n desc \\ here ", "rules": [{"id": "r", "layers": [{"id": "a", "text": "first", "exits": [{"when": {"any": ["dirty", "ledger"]}, "go": "next"}]}, {"id": "b", "retain": true, "exits": [{"when": {"none": ["dirty"]}, "go": "first"}, {"when": {"words": "done"}, "go": "a"}]}], "exits": [{"when": {"words": "stop"}, "go": "discard"}, {"when": {"words": "up"}, "go": "back"}]}]});
         let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../../..");
-        let py = format!("import sys, json, os; sys.path.insert(0, {:?}); import harness as h\ns = json.loads({:?}); d = {:?}\nprint(json.dumps([h.layer_skill_md(s), [list(h.layer_skill_read(os.path.join(d, n))) for n in ('ok', 'list', 'none')]]))", root, skill.to_string(), dir.to_string_lossy());
+        let py = format!("import sys, json, os; sys.path.insert(0, {:?} + '/archive'); import harness as h\ns = json.loads({:?}); d = {:?}\nprint(json.dumps([h.layer_skill_md(s), [list(h.layer_skill_read(os.path.join(d, n))) for n in ('ok', 'list', 'none')]]))", root, skill.to_string(), dir.to_string_lossy());
         let Ok(out) = Command::new("python3").arg("-c").arg(&py).output() else { return };
         assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
         let want: Value = serde_json::from_slice(&out.stdout).unwrap();

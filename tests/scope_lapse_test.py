@@ -16,7 +16,7 @@ def check(name, ok, out=""):
 def main():
     ws = tempfile.mkdtemp(prefix="harness-lapse-")
     home = tempfile.mkdtemp(prefix="harness-lapse-home-")
-    env = {"LLM_HARNESS_WORK_MODE": "collab"} | {k: v for k, v in os.environ.items() if not k.startswith(("LLM_HARNESS_", "CLAUDE_CODE_SESSION", "CODEX_", "OPENCODE_", "GIT_AUTHOR_", "GIT_COMMITTER_"))}
+    env = {"LLM_HARNESS_WORK_MODE": "collab", "LLM_HARNESS_ROLE": "developer"} | {k: v for k, v in os.environ.items() if not k.startswith(("LLM_HARNESS_", "CLAUDE_CODE_SESSION", "CODEX_", "OPENCODE_", "GIT_AUTHOR_", "GIT_COMMITTER_"))}
     env["LLM_HARNESS_HOME"] = home
     subprocess.run(["git", "init", "-q", ws])
     subprocess.run(["git", "-C", ws, "config", "user.email", "t@x"])
@@ -32,7 +32,7 @@ def main():
         return p.stdout.decode("utf-8", "replace")
 
     def age(name, hours):
-        path = (glob.glob(os.path.join(ws, ".git", "llm_harness", "sessions.json")) or glob.glob(os.path.join(ws, "**", "sessions.json"), recursive=True))[0]
+        path = (glob.glob(os.path.join(ws, ".git", "terminal-only", "sessions.json")) or glob.glob(os.path.join(ws, "**", "sessions.json"), recursive=True))[0]
         reg = json.load(open(path))
         reg[name]["last_active"] = time.time() - hours * 3600
         json.dump(reg, open(path, "w"))

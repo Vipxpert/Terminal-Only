@@ -14,9 +14,10 @@ OLD_DIR, NEW_DIR = ".llm_harness", ".terminal-only"
 
 def is_rust(harness):
     """True when the harness given is the suite shim that runs the Rust engine."""
+    # Comment: read as bytes, since a suite given the engine binary itself crashed here on UnicodeDecodeError
     try:
-        with open(harness, encoding="utf-8") as f:
-            return "LLM_RUST_BIN" in f.read()
+        with open(harness, "rb") as f:
+            return b"LLM_RUST_BIN" in f.read()
     except OSError:
         return False
 
@@ -45,7 +46,7 @@ def directives(harness):
 
 def approve_team(proj, names, leader="lead"):
     """Records a team the user approved, so a suite's leader may open these workers (each one needs the user's approval by name)."""
-    d = os.path.join(proj, ".git", "llm_harness")
+    d = os.path.join(proj, ".git", "terminal-only")
     os.makedirs(d, exist_ok=True)
     with open(os.path.join(d, "team.json"), "w", encoding="utf-8") as f:
         json.dump({"proposals": {"T": {"leader": leader, "status": "approved", "updated_at": 1.0, "members": [{"name": n} for n in names]}}}, f)

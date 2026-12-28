@@ -18,10 +18,10 @@ pub fn is_readonly_prefetch_line(line: &str) -> bool {
         "TREE" => arg.split_whitespace().next() == Some("check"),
         "GIT_STATUS" => arg.is_empty(),
         "GIT_COMPARE" | "SESSIONS" | "HISTORY" | "NOTE_LIST" | "CONTRACTS" | "HELP" => true,
-        // Comment (decision): PM-234 (2026-12-23): list_verdicts only lists, except its 'clear' form, which drops the verdicts it names; the same test as the handler's keeps the two in step
+        // Comment (decision): PM-234 (2026-12-23): list_verdicts only lists, except its 'clear' and 'prune-deleted' forms, which mutate verdicts.json; the same test as the handler's keeps the two in step
         "VERDICTS" => {
             let al = arg.to_lowercase();
-            !(al == "clear" || al.starts_with("clear "))
+            !(al == "clear" || al.starts_with("clear ") || al == "prune-deleted" || al == "prune")
         }
         _ => false,
     }
@@ -90,6 +90,10 @@ pub fn prefetch_approved(name: &str, approved: &[String]) {
 pub fn prefetch_store(name: &str, rec: &mut Value) {
     if !prefetch_given(name) && rec["scope"]["paths"].as_array().is_some_and(|p| !p.is_empty()) {
         println!("  [NO PREFETCH] {name} starts without the reads this chat already knows it needs: next time put '@PREFETCH {name}', @PROBE/@GREP/@XREF lines and '@END_PREFETCH' in the same script");
+    }
+    if prefetch_given(name) {
+        // Comment (invariant): a block, even an empty one, is a choice, so the harness makes no fallback for a record that has the key
+        rec["prefetch"] = json!([]);
     }
     let mut waiting = WAITING.lock().unwrap();
     let lines: Vec<String> = waiting.iter().filter(|(n, _)| n == name).flat_map(|(_, l)| l.clone()).collect();

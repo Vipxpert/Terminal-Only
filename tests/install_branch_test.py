@@ -16,7 +16,8 @@ target = os.path.join(home, ".llm_harness")
 for d in (src, home, fake, os.path.join(src, "knowledge")):
     os.makedirs(d)
 for name in ("harness.py", "harness_launcher.py", "workflow_commands.txt", "run.sh"):
-    with open(os.path.join(ROOT, name), "rb") as f, open(os.path.join(src, name), "wb") as g:
+    p = os.path.join(ROOT, name) if os.path.isfile(os.path.join(ROOT, name)) else os.path.join(ROOT, "archive", name)
+    with open(p, "rb") as f, open(os.path.join(src, name), "wb") as g:
         g.write(f.read().replace(b"\r\n", b"\n"))
 open(os.path.join(src, "knowledge", "a.txt"), "w").write("v1\n")
 for name in ("curl", "wget"):

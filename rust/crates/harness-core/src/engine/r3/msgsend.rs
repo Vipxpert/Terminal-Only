@@ -39,8 +39,7 @@ fn msgs(store: &Value) -> Vec<Value> {
 }
 
 fn clean(s: &str) -> String {
-    static RX: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"[^A-Za-z0-9_.-]+").unwrap());
-    RX.replace_all(s, "-").trim_matches('-').to_string()
+    crate::engine::r2::names::clean_session_name(s)
 }
 
 fn nap(deadline: f64) {
@@ -363,7 +362,8 @@ pub fn send_messages(p: &mut Value) -> Result<(), String> {
             create_session(&mut reg, &me, &kind, &arg);
             continue;
         }
-        let parts: Vec<String> = arg.split('|').map(|x| x.trim().to_string()).collect();
+        let mut parts: Vec<String> = arg.split('|').map(|x| x.trim().to_string()).collect();
+        let behind_ok = (kind == "message" || kind == "brake") && take_behind_ok(&mut parts);
         let raw_to = parts.first().cloned().unwrap_or_default();
         let mut text = parts[1..].join(" | ").trim().to_string();
         let mut wait_rule: Option<(String, Option<String>)> = None;
@@ -374,7 +374,11 @@ pub fn send_messages(p: &mut Value) -> Result<(), String> {
             }
         }
         let wr = wait_rule.as_ref().map(|(r, s)| (r.as_str(), s.as_deref()));
-        let to_clean = clean(&raw_to);
+        let mut to_clean = clean(&raw_to);
+        // Comment (decision): a renamed session keeps its old name as an alias (docs/specs/team-and-roles.md 1c), so a message to the old name goes to the session that holds it
+        if reg.get(&to_clean).is_none() {
+            if let Some(h) = crate::engine::r2::names::name_holder(&reg, &to_clean) { to_clean = h; }
+        }
         let swarm_ws = if kind == "message" && !text.is_empty() { swarm_route(&me, &to_clean) } else { None };
         // Comment (decision): the leader's brief (2026-12-22): a reply to a message that reached this chat through a redirect goes back to the sender's folder, whose mailbox the sender reads
         let back_ws = if kind == "message" && !text.is_empty() && swarm_ws.is_none() && raw_to != "*" && !raw_to.contains(':') { redirect_back_ws(&me, &to_clean, &text, reg.get(&to_clean).is_some()) } else { None };
@@ -382,7 +386,7 @@ pub fn send_messages(p: &mut Value) -> Result<(), String> {
             let wrec = vget(&load_json(Path::new(&swarm_path()), json!({})), &to_clean).clone();
             // Comment (decision): a brake on a worker would sit in the leader's registry, which the worker never reads (decision 9), and the worker could lift it itself with @BRAKE_ACK, so a leader's brake on its own worker stops its run instead (decision 8: paused = not resumed, messages wait)
             if wrec["leader"] == me.as_str() && (wrec["state"] == "running" || wrec["state"] == "paused") {
-                swarm_pause(&me, &to_clean, &text);
+                swarm_pause(&me, &to_clean, &text, behind_ok);
                 continue;
             }
             if messages_only {
@@ -416,7 +420,7 @@ pub fn send_messages(p: &mut Value) -> Result<(), String> {
             log_event(json!({"session": me, "kind": kind, "to": to, "text": text, "msg_id": mid}));
             println!("  [SENT{}] message [{mid}] to {to} (swarm, in {ws}): {text}", if dup { " (duplicate)" } else { "" });
             if !dup && is_mine() {
-                swarm_wake(&me, &to, None);
+                swarm_wake(&me, &to, None, behind_ok);
             }
             continue;
         }
@@ -458,15 +462,26 @@ pub fn send_messages(p: &mut Value) -> Result<(), String> {
             let (raw_peer, raw_sess) = raw_to.split_once(':').map(|(a, b)| (a.trim().to_string(), b.trim().to_string())).unwrap();
             let peer_alias = clean(&raw_peer);
             let target_sess = clean(&raw_sess);
-            let peers_doc = {
-                let d = load_json(Path::new(&peers_path()), json!({"peers": {}}));
-                if truthy(&d) { d } else { json!({"peers": {}}) }
-            };
-            let peers_map = vget(&peers_doc, "peers").clone();
-            let matched = peers_map.as_object().and_then(|o| o.keys().find(|k| k.to_lowercase() == peer_alias.to_lowercase()).cloned());
-            let Some(matched_alias) = matched.filter(|_| !target_sess.is_empty() && !text.is_empty()) else {
-                let why_peer = if peers_map.as_object().map(|o| !o.keys().any(|k| k.to_lowercase() == peer_alias.to_lowercase())).unwrap_or(true) {
-                    format!("unknown peer '{raw_peer}' (register it at the terminal with: harness.py --peer {} <workspace_path>)", if peer_alias.is_empty() { "<alias>" } else { &peer_alias })
+            let resolved = resolve_peer_workspace_in(
+                &peer_alias,
+                &peers_path(),
+                &crate::engine::r3::directives::folders_path(),
+            );
+            let Some((matched_alias, to_ws)) = resolved.filter(|_| !target_sess.is_empty() && !text.is_empty()) else {
+                let why_peer = if resolve_peer_workspace_in(
+                    &peer_alias,
+                    &peers_path(),
+                    &crate::engine::r3::directives::folders_path(),
+                )
+                .is_none()
+                {
+                    let known = list_known_peer_aliases(&peers_path(), &crate::engine::r3::directives::folders_path());
+                    let known_str = if known.is_empty() { String::new() } else { format!("; known: {}", known.join(", ")) };
+                    format!(
+                        "unknown peer '{raw_peer}' (register with @PEER {} <workspace_path> or @ATTACH {} inspect <workspace_path>{known_str})",
+                        if peer_alias.is_empty() { "<alias>" } else { &peer_alias },
+                        if peer_alias.is_empty() { "<alias>" } else { &peer_alias }
+                    )
                 } else if target_sess.is_empty() {
                     "no target session after ':'".into()
                 } else {
@@ -475,8 +490,6 @@ pub fn send_messages(p: &mut Value) -> Result<(), String> {
                 println!("  [NOT SENT] peer message to '{raw_to}': {why_peer}");
                 continue;
             };
-            let pinfo = &peers_map[&matched_alias];
-            let to_ws = if pinfo.is_object() { vtext(vget(pinfo, "path")) } else if truthy(pinfo) { py_str(pinfo) } else { String::new() };
             if to_ws.is_empty() || !isdir(&to_ws) {
                 println!("  [NOT SENT] peer message to '{raw_to}': registered workspace missing on disk ({to_ws})");
                 continue;
@@ -613,4 +626,80 @@ mod tests {
     }
 
     static WAIT_FORM: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^wait\s+(ack|reply|both|none)(?:\s+(\d+(?:\.\d+)?)s?)?$").unwrap());
+}
+
+/// Resolve a peer alias for `@MESSAGE <alias>:<session>` by checking `@PEER` (`peers.json`) first
+/// and falling back to `@ATTACH` (`folders.json`, both `inspect` and `normal` modes).
+pub(crate) fn resolve_peer_workspace_in(
+    alias: &str,
+    peers_file: &str,
+    folders_file: &str,
+) -> Option<(String, String)> {
+    if alias.is_empty() {
+        return None;
+    }
+    let want = alias.to_lowercase();
+    let pdoc = load_json(Path::new(peers_file), json!({"peers": {}}));
+    if let Some(o) = vget(&pdoc, "peers").as_object() {
+        if let Some((k, info)) = o.iter().find(|(k, _)| k.to_lowercase() == want) {
+            let p = if info.is_object() { vtext(vget(info, "path")) } else if truthy(info) { py_str(info) } else { String::new() };
+            return Some((k.clone(), p));
+        }
+    }
+    let fdoc = load_json(Path::new(folders_file), json!({"folders": {}}));
+    if let Some(o) = vget(&fdoc, "folders").as_object() {
+        if let Some((k, info)) = o.iter().find(|(k, _)| k.to_lowercase() == want) {
+            let p = vtext(vget(info, "path"));
+            return Some((k.clone(), p));
+        }
+    }
+    None
+}
+
+/// Sorted list of known cross-repo aliases from both `@PEER` (`peers.json`) and `@ATTACH` (`folders.json`).
+pub(crate) fn list_known_peer_aliases(peers_file: &str, folders_file: &str) -> Vec<String> {
+    let mut names: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
+    let pdoc = load_json(Path::new(peers_file), json!({"peers": {}}));
+    if let Some(o) = vget(&pdoc, "peers").as_object() {
+        for k in o.keys() {
+            names.insert(k.clone());
+        }
+    }
+    let fdoc = load_json(Path::new(folders_file), json!({"folders": {}}));
+    if let Some(o) = vget(&fdoc, "folders").as_object() {
+        for k in o.keys() {
+            names.insert(k.clone());
+        }
+    }
+    names.into_iter().collect()
+}
+
+#[cfg(test)]
+mod peer_attach_tests {
+    use super::*;
+
+    #[test]
+    fn resolve_peer_workspace_falls_back_to_attached_folders() {
+        let base = std::env::temp_dir().join(format!("peer-attach-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(&base).unwrap();
+        let pf = base.join("peers.json");
+        let ff = base.join("folders.json");
+        std::fs::write(&pf, json!({"peers": {"hala": {"path": "/ws/hala"}}}).to_string()).unwrap();
+        std::fs::write(&ff, json!({"folders": {"llm_harness": {"path": "/ws/llm", "mode": "inspect"}}}).to_string()).unwrap();
+
+        assert_eq!(
+            resolve_peer_workspace_in("hala", &pf.to_string_lossy(), &ff.to_string_lossy()),
+            Some(("hala".into(), "/ws/hala".into()))
+        );
+        assert_eq!(
+            resolve_peer_workspace_in("llm_harness", &pf.to_string_lossy(), &ff.to_string_lossy()),
+            Some(("llm_harness".into(), "/ws/llm".into()))
+        );
+        assert_eq!(
+            list_known_peer_aliases(&pf.to_string_lossy(), &ff.to_string_lossy()),
+            vec!["hala".to_string(), "llm_harness".to_string()]
+        );
+        let _ = std::fs::remove_dir_all(&base);
+    }
 }

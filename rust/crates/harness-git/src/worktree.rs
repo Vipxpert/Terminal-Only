@@ -11,9 +11,7 @@ pub fn create_trust_worktree(
     branch_name: &str,
 ) -> Result<PathBuf, String> {
     let slug = branch_name.replace('/', "-");
-    let wt_path = repo_root
-        .join(".git")
-        .join("llm_harness")
+    let wt_path = harness_core::storage::git_state_subdir(&repo_root.join(".git"))
         .join("worktrees")
         .join(slug);
     if let Some(parent) = wt_path.parent() {

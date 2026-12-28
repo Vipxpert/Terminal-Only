@@ -14,6 +14,7 @@ def check(name, ok, out=""):
         print("    ..." + str(out)[-900:].replace("\n", "\n    "))
 
 
+# Comment (constraint): a manual chat's @MESSAGE waits for the reply by default, inside the run, until BREAK is typed; these sends test delivery, not the wait, so they end with '| wait none'
 def run(ws, title, *lines):
     text = "\n".join(["@SCRIPT [C: %s]" % title, "@WORKSPACE " + ws] + list(lines)) + "\n"
     p = subprocess.run([sys.executable, HARNESS], input=text.encode("utf-8"), stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=120)
@@ -43,7 +44,7 @@ def main():
     ws2 = tempfile.mkdtemp(prefix="harness-msgmerge-")
     run(ws2, "alpha one", "@SESSION alpha | alpha work", "@LIST_DIR /")
     run(ws2, "gamma one", "@SESSION gamma | gamma work", "@LIST_DIR /")
-    run(ws2, "beta send", "@SESSION beta | beta work", "@MESSAGE alpha | " + MSG)
+    run(ws2, "beta send", "@SESSION beta | beta work", "@MESSAGE alpha | " + MSG + " | wait none")
     merged = merge(ws2, "alpha", "gamma")
     after = run(ws2, "gamma two", "@SESSION gamma | gamma work", "@LIST_DIR /")
     check("a message sent to a session that was merged into another reaches the other one", MSG in after, about(merged) + about(after))
@@ -51,7 +52,7 @@ def main():
     check("a message to a session that does not exist is refused to the sender", "NOT SENT" in sent, about(sent))
     ws3 = tempfile.mkdtemp(prefix="harness-msgside-")
     run(ws3, "alpha one", "@SESSION alpha | alpha work", "@LIST_DIR /")
-    run(ws3, "beta send", "@SESSION beta | beta work", "@MESSAGE alpha | " + MSG)
+    run(ws3, "beta send", "@SESSION beta | beta work", "@MESSAGE alpha | " + MSG + " | wait none")
     side = run(ws3, "side look", "@SIDE", "@SESSION alpha | alpha work", "@LIST_DIR /")
     numbered = run(ws3, "alpha two", "@SESSION alpha | alpha work", "@LIST_DIR /")
     check("a side script of the same chat shows the message without using it up: the numbered chat still gets it", MSG in side and MSG in numbered, about(side) + about(numbered))

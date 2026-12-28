@@ -13,7 +13,7 @@ use std::sync::LazyLock;
 pub const DIRECTIVES: &str = concat!(
     "@SCRIPT @WORKSPACE @GOAL @FILE @HUNK @NEW_FILE @DELETE_FILE @RENAME @RUN @RUN_ALWAYS @RUN_BLOCK ",
     "@PROBE @XREF @FIND @GREP @LIST_DIR @LIST_RECURSIVE @INIT_DEBUG @TREE @UNDO @GIT_INIT @GIT_STATUS @GIT_COMPARE @GIT_CONFLICTS @GIT_COMMIT @GIT_FOLD @GIT_BRANCH @GIT_WORKTREE @GIT_TAG @GIT_PUSH @GIT_PULL @GIT_MERGE @GIT_PICK @GIT_ACCOUNT @GIT_REMOTE @STEWARD @TAKEOVER @RELEASE @CHAT_LINK @WORK_MODE @KB @PLAYBOOK @SESSIONS @HISTORY @L1_REFRESH @HANDSHAKE @CONTEXT @MORE @UNSEND @MSG_REDIRECT @SIDE ",
-    "@NOTE_ADD @NOTE_EDIT @NOTE_REMOVE @NOTE_PIN @NOTE_BRIEF @NOTE_LIST @RULE_EXPAND @RULE_DISCARD @RULE_GO @DESK @RULES @HELP @SESSION @SCOPE @SCOPE_END @SESSION_END ",
+    "@NOTE_ADD @NOTE_EDIT @NOTE_REMOVE @NOTE_PIN @NOTE_BRIEF @NOTE_LIST @RULE_EXPAND @RULE_DISCARD @RULE_GO @DESK @RULES @HELP @SESSION @SESSION_NAME @SAID @SCOPE @SCOPE_END @SESSION_END ",
     "@PEER @ATTACH @INSPECT @AGENT_ALLOW @MESSAGE @MSG_ACK @WAIT_MSG @PING @SCOPE_REQUEST @DELEGATE @SPLIT @TEAM @GROUP @BORROW @RECLAIM @UNCLAIM @ROLE @DUTY @CONTRACT @CONTRACT_CLOSE @CONTRACTS @ASK_USER @MILESTONE @RETURN @BRAKE @BRAKE_ACK @REPEATABLE @TEXT_REPLACE @VERDICT @VERDICTS @CAMPAIGN @CAMPAIGN_END @PART @REDO @PREFETCH @CONFIRM"
 );
 pub const DEBUG_SKELETON: &str = "# Stage: Symptom & Target Invariant
@@ -103,8 +103,11 @@ pub fn parse_payload(txt: &str) -> Map<String, Value> {
     let lines: Vec<String> = txt.split('\n').map(String::from).collect();
     let n = lines.len();
     let (mut i, mut cur_file, mut stray): (usize, Option<String>, Vec<usize>) = (0, None, Vec::new());
-    let new_or_line: Vec<&str> = NEW_MS.iter().chain(LINE_MS.iter()).cloned().collect();
-    let all_markers: Vec<&str> = OLD_MS.iter().chain(NEW_MS.iter()).chain(LINE_MS.iter()).cloned().collect();
+    const NEW_FROM_M: &str = "=== NEW FROM ===";
+    let mut new_or_line: Vec<&str> = NEW_MS.iter().chain(LINE_MS.iter()).cloned().collect();
+    new_or_line.push(NEW_FROM_M);
+    let mut all_markers: Vec<&str> = OLD_MS.iter().chain(NEW_MS.iter()).chain(LINE_MS.iter()).cloned().collect();
+    all_markers.push(NEW_FROM_M);
     while i < n {
         let ln = &lines[i];
         let Some(m) = DIRECTIVE_RE.captures(ln) else {
@@ -140,7 +143,7 @@ pub fn parse_payload(txt: &str) -> Map<String, Value> {
             }
             "SESSION" => {
                 let (name, aim) = arg.split_once('|').unwrap_or((&arg, ""));
-                let nm = SESSION_NAME_BAD.replace_all(name.trim(), "-").trim_matches('-').to_string();
+                let nm = crate::engine::r2::names::clean_session_name(name);
                 p.insert("session".into(), if nm.is_empty() { Value::Null } else { json!(nm) });
                 // Comment (decision): a session tags its task at the end of its @SESSION line (docs/plan-library.md decision 4); None keeps the tags it has, an empty '| tags:' clears them
                 let mut aim = aim.to_string();
@@ -369,15 +372,39 @@ pub fn parse_payload(txt: &str) -> Map<String, Value> {
             }
             "FILE" => cur_file = Some(arg.clone()),
             "NEW_FILE" if NEW_FROM.is_match(&arg) => {
-                // Comment (decision): a copy is one line with no body, so a variant of a page costs one line plus hunks instead of the whole page sent again; '| <first> | <stop>' copies one stretch of lines, so a long section moves to another file without being retyped
+                // Comment (decision): owner 2026-12-25: extend existing @NEW_FILE ... from (zero new directive) to accept cross-workspace <project>:/<src>, folders, '| replace' snap-and-replace, and optional '| <first> | <stop>' slicing
                 let c = NEW_FROM.captures(&arg).unwrap();
                 let (dst, src) = (c[1].to_string(), c[2].to_string());
                 let rng = c.get(3).map_or("", |x| x.as_str());
-                let (first, stop) = rng.split_once('|').unwrap_or((rng, ""));
-                let (first, stop) = (first.trim(), stop.trim());
-                let label = format!("Copy of {}{}", src, if first.is_empty() { String::new() } else { format!(" from '{}'", first) });
+                let mut replace = false;
+                let mut slice_parts: Vec<&str> = Vec::new();
+                for tail in rng.split('|').map(str::trim) {
+                    if tail.eq_ignore_ascii_case("replace") || tail.eq_ignore_ascii_case("--replace") {
+                        replace = true;
+                    } else if !tail.is_empty() {
+                        slice_parts.push(tail);
+                    }
+                }
+                let first = slice_parts.first().copied().unwrap_or("");
+                let stop = slice_parts.get(1).copied().unwrap_or("");
                 let opt = |s: &str| if s.is_empty() { Value::Null } else { json!(s) };
-                push(&mut p, "ops", json!({"type": "new_file", "file": dst, "scope": "TOP", "label": label, "copy_from": src, "copy_first": opt(first), "copy_stop": opt(stop)}));
+                let has_proj = src.contains("::") || src.split_once(':').map_or(false, |(a, _)| a.len() > 1 && !a.contains('/') && !a.contains('\\'));
+                if has_proj || replace {
+                    let label = format!("Copy {} -> {}{}", src, dst, if replace { " (replace)" } else { "" });
+                    push(&mut p, "ops", json!({
+                        "type": "copy_from",
+                        "src": src,
+                        "file": dst,
+                        "replace": replace,
+                        "copy_first": opt(first),
+                        "copy_stop": opt(stop),
+                        "scope": "TOP",
+                        "label": label
+                    }));
+                } else {
+                    let label = format!("Copy of {}{}", src, if first.is_empty() { String::new() } else { format!(" from '{}'", first) });
+                    push(&mut p, "ops", json!({"type": "new_file", "file": dst, "scope": "TOP", "label": label, "copy_from": src, "copy_first": opt(first), "copy_stop": opt(stop)}));
+                }
             }
             "NEW_FILE" => {
                 let mut j = i + 1;
@@ -438,6 +465,15 @@ pub fn parse_payload(txt: &str) -> Map<String, Value> {
                         i = e;
                     } else if cf.as_deref().map_or(true, str::is_empty) {
                         bad(&mut p, "hunk", None, &label, "@HUNK before any @FILE", i);
+                        i = e;
+                    } else if lines[k].trim_end() == NEW_FROM_M {
+                        let find_s = old.join("\n").trim_matches('\n').to_string();
+                        let src_ref = new.join("\n").trim().to_string();
+                        if src_ref.is_empty() || src_ref.contains('\n') {
+                            bad(&mut p, "hunk", cf.as_deref(), &label, "=== NEW FROM === expects one reference line: '<project>:/<path>[#<scope>] [| <first> | <stop>]'", i);
+                        } else {
+                            push(&mut p, "ops", json!({"type": "hunk", "file": cf, "scope": scope, "label": label, "find": find_s, "replace": "", "new_from": src_ref, "line_edits": false}));
+                        }
                         i = e;
                     } else {
                         let find_s = old.join("\n").trim_matches('\n').to_string();
@@ -510,6 +546,9 @@ pub fn parse_payload(txt: &str) -> Map<String, Value> {
             }
             "DESK" => {
                 let a = arg.trim();
+                // Comment (order): the @DESK lines as they stand, so each request finds the recommendation written for it (recommendation_for)
+                let line = if a.starts_with("--run ") { format!("--run {}", a[6..].trim()) } else { a.to_string() };
+                push(&mut p, "desk_order", json!(line));
                 if a.starts_with("--run ") && !a[6..].trim().is_empty() {
                     push(&mut p, "desk_runs", json!(a[6..].trim()));
                 } else if a.split(' ').next() == Some("--take-back") {
@@ -593,6 +632,9 @@ pub fn parse_payload(txt: &str) -> Map<String, Value> {
             "HANDSHAKE" if !arg.trim().is_empty() => {
                 push(&mut p, "handshake_of", json!(arg.trim()));
             }
+            "CONTEXT" if arg.trim().split_whitespace().next().is_some_and(|w| w.eq_ignore_ascii_case("held")) => {
+                p.insert("context_held".into(), json!(arg.trim()[4..].trim()));
+            }
             "HANDSHAKE" | "CONTEXT" | "PING" | "GIT_STATUS" | "SIDE" => {
                 p.insert(d.to_lowercase(), json!(true));
             }
@@ -654,9 +696,20 @@ pub fn parse_payload(txt: &str) -> Map<String, Value> {
             "GROUP" => {
                 push(&mut p, "group", json!(if arg.is_empty() { "list" } else { arg.as_ref() }));
             }
+            "SAID" => {
+                push(&mut p, "saids", json!(arg.clone()));
+            }
+            "SESSION_NAME" => {
+                p.insert("session_name".into(), json!(arg.clone()));
+            }
             "ROLE" => {
                 let m_on = ROLE_ON.captures(&arg);
-                let role = m_on.as_ref().map_or(arg.clone(), |c| c[1].to_string()).to_lowercase();
+                let role = m_on.as_ref().map_or(arg.clone(), |c| c[1].to_string());
+                // Comment (decision): only the role's name is lowercased; what a role in its own words delivers and when it ends stays as the chat wrote it
+                let role = match role.split_once('|') {
+                    Some((name, rest)) => format!("{}|{rest}", name.to_lowercase()),
+                    None => role.to_lowercase(),
+                };
                 p.insert("role".into(), json!(if role.is_empty() { "list".to_string() } else { role }));
                 let terr: Vec<String> = m_on.as_ref().map_or(Vec::new(), |c| c[2].split(',').filter(|x| !x.trim().is_empty()).map(|x| x.trim().replace('\\', "/").trim_start_matches('/').to_string()).collect());
                 p.insert("territory".into(), json!(terr));
@@ -723,12 +776,14 @@ pub fn parse_payload(txt: &str) -> Map<String, Value> {
                 }
                 let closed = j < n && lines[j].trim_end() == "@END_GIT_COMMIT";
                 let paths: Vec<String> = lines[i + 1..j].iter().filter(|x| !x.trim().is_empty() && !x.starts_with('#')).map(|x| x.trim().to_string()).collect();
+                // Comment (invariant): "trailers" is set even when empty: it tells the commit that this parser reads them, which turns the release line rule on (githolder::commit_op_message)
+                let (paths, trailers) = crate::engine::r2::githolder::split_commit_lines(&paths);
                 if !closed {
                     warn(&mut p, format!("@GIT_COMMIT at payload line {} had no @END_GIT_COMMIT; its path list was closed at the {} -> end every path list with @END_GIT_COMMIT", i + 1, if j < n { "next directive" } else { "end of the script" }));
                 }
                 if !paths.is_empty() {
                     let (after_run, after_edit) = (truthy(&p["runs"]), truthy(&p["ops"]));
-                    push(&mut p, "git", json!({"kind": "commit", "msg": arg, "paths": paths, "after_run": after_run, "after_edit": after_edit}));
+                    push(&mut p, "git", json!({"kind": "commit", "msg": arg, "paths": paths, "trailers": trailers, "after_run": after_run, "after_edit": after_edit}));
                 } else {
                     warn(&mut p, format!("@GIT_COMMIT at payload line {} lists no paths; ignored", i + 1));
                 }
@@ -905,7 +960,7 @@ mod tests {
     #[test]
     fn parse_matches_python() {
         let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../../..");
-        let script = format!("import sys, json; sys.path.insert(0, {:?}); import harness as h\nP = h.parse_payload(sys.stdin.read())\nP['seen'] = sorted(P['seen'])\nprint(json.dumps(P))", root);
+        let script = format!("import sys, json; sys.path.insert(0, {:?} + '/archive'); import harness as h\nP = h.parse_payload(sys.stdin.read())\nP['seen'] = sorted(P['seen'])\nprint(json.dumps(P))", root);
         let Ok(mut child) = std::process::Command::new("python3").arg("-c").arg(&script).stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped()).spawn() else { return };
         use std::io::Write as _;
         child.stdin.take().unwrap().write_all(sample().as_bytes()).unwrap();
@@ -920,13 +975,18 @@ mod tests {
         assert_eq!(got.get("git_compare"), Some(&json!([])));
         assert_eq!(got.get("git_conflicts"), Some(&json!(false)));
         assert_eq!(got.get("team"), None);
+        assert!(got["desk_order"].is_array(), "the @DESK lines in their order, in Rust only");
         if let Some(m) = got.as_object_mut() {
+            m.remove("desk_order");
             m.remove("git_compare");
             m.remove("git_conflicts");
+            if let Some(Value::Array(ops)) = m.get_mut("git") {
+                ops.iter_mut().filter_map(Value::as_object_mut).for_each(|o| { o.remove("trailers"); });
+            }
             if let Some(Value::Array(ws)) = m.get_mut("warnings") {
                 for w in ws.iter_mut() {
                     if let Value::String(s) = w {
-                        *s = s.replace(" @GIT_COMPARE @GIT_CONFLICTS", "").replace(" @TEAM", "").replace(" @GROUP", "").replace(" @DUTY", "").replace(" @RELEASE", "").replace(" @MSG_REDIRECT", "").replace(" @PREFETCH", "").replace(" @CONFIRM", "");
+                        *s = s.replace(" @GIT_COMPARE @GIT_CONFLICTS", "").replace(" @TEAM", "").replace(" @GROUP", "").replace(" @DUTY", "").replace(" @RELEASE", "").replace(" @MSG_REDIRECT", "").replace(" @PREFETCH", "").replace(" @CONFIRM", "").replace(" @SESSION_NAME", "").replace(" @SAID", "");
                     }
                 }
             }

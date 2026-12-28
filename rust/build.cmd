@@ -47,6 +47,11 @@ if errorlevel 1 (
 
 echo cargo not found on Windows PATH -- falling back to cached Docker cross-compile ^(x86_64-pc-windows-gnu^)...
 :: Comment (decision): every checkout is mounted at /work, so a build folder shared between checkouts (the old llm-harness-cargo-target volume) let cargo take another checkout's newer binary as up to date; a main-branch placeholder engine was installed that way on 2026-12-21 and stopped every chat, so each checkout builds in its own rust\target\docker-windows
+:: Comment (decision): building on the Windows bind mount (rust\target\docker-windows) took ~10-12m on Docker Desktop (2026-12-25); a per-checkout named Linux volume keeps checkouts isolated while compiling/linking at native Linux speed
+for %%I in ("%ROOT%") do set "CHECKOUT_SLUG=%%~nxI"
+set "CHECKOUT_SLUG=%CHECKOUT_SLUG: =-%"
+if "%CHECKOUT_SLUG%"=="" set "CHECKOUT_SLUG=default"
+set "TARGET_VOL=llm-harness-target-%CHECKOUT_SLUG%"
 docker image inspect llm-harness-rust-dev >nul 2>&1
 if errorlevel 1 (
     docker build -t llm-harness-rust-dev -f "%ROOT%\rust\Dockerfile.dev" "%ROOT%\rust"
@@ -56,7 +61,7 @@ if errorlevel 1 (
         exit /b 1
     )
 )
-docker run --rm -e RUSTFLAGS -v "%ROOT%:/work" -v llm-harness-cargo-registry:/usr/local/cargo/registry llm-harness-rust-dev sh -c "cargo build --release --manifest-path rust/Cargo.toml --target x86_64-pc-windows-gnu --target-dir rust/target/docker-windows %CARGO_PKG% && mkdir -p rust/dist/windows-x86_64 && for f in llm_harness.exe llm_harness_engine.exe; do if [ -f rust/target/docker-windows/x86_64-pc-windows-gnu/release/$f ]; then cp rust/target/docker-windows/x86_64-pc-windows-gnu/release/$f rust/dist/windows-x86_64/$f && x86_64-w64-mingw32-strip rust/dist/windows-x86_64/$f; fi; done"
+docker run --rm -e RUSTFLAGS -v "%ROOT%:/work" -v llm-harness-cargo-registry:/usr/local/cargo/registry -v "%TARGET_VOL%:/cargo-target" llm-harness-rust-dev sh -c "cargo build --release --manifest-path rust/Cargo.toml --target x86_64-pc-windows-gnu --target-dir /cargo-target %CARGO_PKG% && mkdir -p rust/dist/windows-x86_64 && for f in llm_harness.exe llm_harness_engine.exe; do if [ -f /cargo-target/x86_64-pc-windows-gnu/release/$f ]; then cp /cargo-target/x86_64-pc-windows-gnu/release/$f rust/dist/windows-x86_64/$f && x86_64-w64-mingw32-strip rust/dist/windows-x86_64/$f; fi; done"
 if errorlevel 1 (
     echo [ERROR] Docker cross-compile failed with exit code %errorlevel%.
     if not defined NO_PAUSE pause

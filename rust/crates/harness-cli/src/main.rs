@@ -70,6 +70,7 @@ fn main() -> ExitCode {
         println!("  --install-hooks <agent> [--bin P]  Install native Rust hooks (antigravity|claude-code)");
         println!("  --hook-pretool <agent>             Native PreToolUse JSON guard (stdin)");
         println!("  --hook-turn <agent>                Native PreInvocation/UserPromptSubmit hook (stdin)");
+        println!("  --hook-stop <agent>                Native Stop end-of-turn hook (stdin)");
         println!("  --new-turn [<event>] [--last-only] Advance host prompt turn counter");
         println!("  --kb <query>                       Search shared knowledge/*.txt");
         println!("  --check-tree [path]                Check docs/trees/tree_master.txt");
@@ -523,8 +524,9 @@ fn main() -> ExitCode {
         let mut raw = String::new();
         let _ = io::stdin().read_to_string(&mut raw);
         let v: serde_json::Value = serde_json::from_str(&raw).unwrap_or_else(|_| serde_json::json!({}));
-        let sid = v["conversationId"]
+        let sid = v["rootConversationId"]
             .as_str()
+            .or_else(|| v["conversationId"].as_str())
             .or_else(|| v["session_id"].as_str())
             .unwrap_or("local");
         let fallback_cwd = env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
@@ -532,7 +534,10 @@ fn main() -> ExitCode {
         if !harness_desk::hooks::is_terminal_only_project(&cwd_path) {
             return ExitCode::SUCCESS;
         }
+        // Comment (order): noted before any early return below (a turn that continues returns early), so every message of the user's is noted
+        harness_desk::hooks::note_prompt_from_payload(agent, &v, sid);
         let cwd = cwd_path.display().to_string();
+        let mut bound_session: Option<String> = None;
         let computed_turn: String;
         let turn_out = match v["turnOutput"].as_str() {
             Some(s) if !s.is_empty() => s,
@@ -541,16 +546,28 @@ fn main() -> ExitCode {
                     .as_str()
                     .or_else(|| v["prompt"].as_str())
                     .unwrap_or("");
-                let turn_path = harness_core::storage::own_state_dir(&cwd_path).join("agent_turn_rs.json");
+                let turn_path = harness_core::storage::own_state_dir(&cwd_path).join("agent_turn.json");
                 let mut data: serde_json::Value = fs::read_to_string(&turn_path)
                     .ok()
                     .and_then(|s| serde_json::from_str(&s).ok())
+                    .filter(|val: &serde_json::Value| val.is_object())
                     .unwrap_or_else(|| serde_json::json!({"hosts": {}}));
+                if !data.get("hosts").map_or(false, serde_json::Value::is_object) {
+                    data["hosts"] = serde_json::json!({});
+                }
                 let host = data["hosts"]
                     .as_object_mut()
                     .unwrap()
                     .entry(sid.to_string())
                     .or_insert_with(|| serde_json::json!({"turn": 0, "events": []}));
+                if !host.is_object() {
+                    *host = serde_json::json!({"turn": 0, "events": []});
+                }
+                bound_session = host["session"]
+                    .as_str()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(String::from);
                 let last_ev = host["events"]
                     .as_array()
                     .and_then(|a| a.last())
@@ -561,24 +578,55 @@ fn main() -> ExitCode {
                     computed_turn = format!("AGENT TURN {n} continues ({ev})");
                 } else {
                     let n = host["turn"].as_u64().unwrap_or(0) + 1;
+                    let now_secs = std::time::SystemTime::now()
+                        .duration_since(std::time::UNIX_EPOCH)
+                        .map(|d| d.as_secs_f64())
+                        .unwrap_or(0.0);
                     host["turn"] = serde_json::json!(n);
+                    host["turn_at"] = serde_json::json!(now_secs);
                     if !ev.is_empty() {
+                        if !host.get("events").map_or(false, serde_json::Value::is_array) {
+                            host["events"] = serde_json::json!([]);
+                        }
                         if let Some(arr) = host["events"].as_array_mut() {
                             arr.push(serde_json::json!(ev));
                         }
                     }
+                    let bound = bound_session.as_deref().unwrap_or("none yet");
                     if let Some(parent) = turn_path.parent() {
                         let _ = harness_core::storage::make_dirs(parent);
                     }
                     let _ = fs::write(&turn_path, serde_json::to_string_pretty(&data).unwrap_or_default());
-                    computed_turn = format!("AGENT TURN {n} starts | harness session: none yet");
+                    computed_turn = format!("AGENT TURN {n} starts | harness session: {bound}");
                 }
                 &computed_turn
             }
         };
+        if agent == "antigravity" {
+            if let Some(sess) = bound_session.as_deref() {
+                harness_core::engine::r4::host::ensure_antigravity_desk_for(&cwd, sess);
+            }
+        }
         if let Some(resp) = harness_desk::hooks::evaluate_new_turn_hook(agent, &cwd, sid, turn_out) {
             println!("{resp}");
         }
+        return ExitCode::SUCCESS;
+    }
+
+    if args.first().map(|s| s.as_str()) == Some("--hook-stop") {
+        let mut raw = String::new();
+        let _ = io::stdin().read_to_string(&mut raw);
+        let v: serde_json::Value = serde_json::from_str(&raw).unwrap_or_else(|_| serde_json::json!({}));
+        let fallback_cwd = env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+        let cwd_path = harness_desk::hooks::resolve_hook_workspace(&v, &fallback_cwd);
+        if harness_desk::hooks::is_terminal_only_project(&cwd_path) {
+            let now_secs = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_secs_f64())
+                .unwrap_or(0.0);
+            let _ = harness_desk::hooks::record_hook_stop(&cwd_path, &v, now_secs);
+        }
+        println!("{{}}");
         return ExitCode::SUCCESS;
     }
 
@@ -721,16 +769,25 @@ fn main() -> ExitCode {
             }
         }
         let hid = env::var("LLM_HARNESS_HOST_SESSION").unwrap_or_else(|_| "local".to_string());
-        let turn_path = harness_core::storage::own_state_dir(&ws).join("agent_turn_rs.json");
+        // Comment (order): noted before a repeated event returns early, so every message of the user's is noted
+        harness_core::engine::r3::said::note_from_env();
+        let turn_path = harness_core::storage::own_state_dir(&ws).join("agent_turn.json");
         let mut data: serde_json::Value = fs::read_to_string(&turn_path)
             .ok()
             .and_then(|s| serde_json::from_str(&s).ok())
+            .filter(|val: &serde_json::Value| val.is_object())
             .unwrap_or_else(|| serde_json::json!({"hosts": {}}));
+        if !data.get("hosts").map_or(false, serde_json::Value::is_object) {
+            data["hosts"] = serde_json::json!({});
+        }
         let host = data["hosts"]
             .as_object_mut()
             .unwrap()
             .entry(hid.clone())
             .or_insert_with(|| serde_json::json!({"turn": 0, "events": []}));
+        if !host.is_object() {
+            *host = serde_json::json!({"turn": 0, "events": []});
+        }
         let events: Vec<String> = host["events"]
             .as_array()
             .map(|a| a.iter().filter_map(|v| v.as_str().map(|s| s.to_string())).collect())
@@ -746,7 +803,12 @@ fn main() -> ExitCode {
             return ExitCode::SUCCESS;
         }
         let next_turn = host["turn"].as_u64().unwrap_or(0) + 1;
+        let now_secs = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_secs_f64())
+            .unwrap_or(0.0);
         host["turn"] = serde_json::json!(next_turn);
+        host["turn_at"] = serde_json::json!(now_secs);
         if !event.is_empty() {
             let mut ev = events;
             ev.push(event);

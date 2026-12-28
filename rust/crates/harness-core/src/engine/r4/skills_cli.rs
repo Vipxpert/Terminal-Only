@@ -175,7 +175,7 @@ mod tests {
         let srcs = json!(["https://github.com/o/r", "https://github.com/o/r.git", "https://github.com/o/r/tree/main/skills/x/", "https://github.com/o/r/tree/v1#abc", " https://github.com/o/r#dev ", "git@host:o/r.git#t1", "./local/folder", "https://gitlab.com/o/r"]);
         let b = base.to_string_lossy().to_string();
         let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../../..");
-        let py = format!("import sys, json, os; sys.path.insert(0, {:?}); import harness as h\nS = json.loads({:?}); b = {:?}\nprint(json.dumps([[list(h.skill_source_parse(s)) for s in S], [h.license_line(os.path.join(b, x)) for x in ('a', 'b', 'c')]]))", root, srcs.to_string(), b);
+        let py = format!("import sys, json, os; sys.path.insert(0, {:?} + '/archive'); import harness as h\nS = json.loads({:?}); b = {:?}\nprint(json.dumps([[list(h.skill_source_parse(s)) for s in S], [h.license_line(os.path.join(b, x)) for x in ('a', 'b', 'c')]]))", root, srcs.to_string(), b);
         let Ok(out) = Command::new("python3").arg("-c").arg(&py).output() else { return };
         assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
         let want: Value = serde_json::from_slice(&out.stdout).unwrap();

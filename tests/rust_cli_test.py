@@ -34,7 +34,7 @@ def main():
         os.makedirs(ws)
         os.makedirs(home)
         env = {k: v for k, v in os.environ.items() if not k.startswith(("LLM_HARNESS_", "CLAUDE", "CODEX", "OPENCODE"))}
-        env.update(HOME=home, USERPROFILE=home, LLM_HARNESS_HOME=os.path.join(home, ".llm_harness"), LLM_HARNESS_FETCH="off", LLM_HARNESS_NO_REAL_TABS="1", LLM_HARNESS_WORK_MODE="solo")
+        env.update(HOME=home, USERPROFILE=home, LLM_HARNESS_HOME=os.path.join(home, ".llm_harness"), LLM_HARNESS_FETCH="off", LLM_HARNESS_NO_REAL_TABS="1", LLM_HARNESS_WORK_MODE="solo", LLM_HARNESS_ROLE="developer")
 
         def run(*args, **kw):
             e = dict(env, **kw.get("env", {}))

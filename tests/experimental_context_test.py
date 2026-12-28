@@ -33,17 +33,25 @@ def project():
     return ws
 
 
-def run(ws, body):
-    p = subprocess.run([sys.executable, HARNESS], input="@WORKSPACE %s\n@SESSION x1 | x test\n%s\n" % (ws, body), env=env, capture_output=True, text=True, timeout=120)
+def run(ws, body, **extra):
+    p = subprocess.run([sys.executable, HARNESS], input="@WORKSPACE %s\n@SESSION x1 | x test\n%s\n" % (ws, body), env=dict(env, **extra), capture_output=True, text=True, timeout=120)
     return p.stdout + p.stderr
 
 
 check("the mode is off by default", "EXPERIMENTAL CONTEXT MODE IS OFF" in cli("--experimental-context"))
 ws = project()
 run(ws, "@LIST_DIR /")
-out = run(ws, "@PROBE /big.txt | Lines | all")
-check("off: a big read comes whole, nothing cut", "=== OUTPUT CUT" not in out and "line 00899" in out, len(out))
-check("off: @MORE has nothing to give", "nothing waits" in run(ws, "@MORE"))
+# Comment (decision): cli-redesign (PM-491): Claude Code's limit holds in every mode, so its output is paged with the mode off too (2b517db); the unpaged side runs with LLM_HARNESS_NO_PAGE=1
+out = run(ws, "@PROBE /big.txt | Lines | all", LLM_HARNESS_NO_PAGE="1")
+check("off, unpaged: a big read comes whole, nothing cut", "=== OUTPUT CUT" not in out and "line 00899" in out, len(out))
+check("off, unpaged: @MORE has nothing to give", "nothing waits" in run(ws, "@MORE", LLM_HARNESS_NO_PAGE="1"))
+parts = [run(ws, "@PROBE /big.txt | Lines | all")]
+# Comment: the first part says OUTPUT CUT, each later one '=== MORE (<n> characters still wait: send @MORE again)', the last 'this is the last part'
+while ("=== OUTPUT CUT" in parts[-1] or "still wait" in parts[-1]) and len(parts) < 12:
+    parts.append(run(ws, "@MORE"))
+joined = "\n".join(parts)
+check("off, in Claude Code: a big read is cut with its OUTPUT CUT line, each output under 30,000 bytes", "=== OUTPUT CUT" in parts[0] and all(len(p.encode("utf-8")) <= 30000 for p in parts), [len(p.encode("utf-8")) for p in parts])
+check("off, in Claude Code: @MORE gives the rest whole, so nothing gets lost", all("line %05d" % i in joined for i in range(900)), [i for i in range(900) if "line %05d" % i not in joined][:10])
 check("on: the switch says so and is kept", "EXPERIMENTAL CONTEXT MODE IS ON" in cli("--experimental-context", "on") and "IS ON" in cli("--experimental-context"))
 ws2 = project()
 run(ws2, "@LIST_DIR /")

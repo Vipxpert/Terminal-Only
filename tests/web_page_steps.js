@@ -4,7 +4,7 @@ var OUT=[],CALLS=[],HANDLERS={},EL={},FAILNEXT='';
 function check(n,ok,x){OUT.push((ok?'PASS ':'FAIL ')+n+(ok?'':'\n   '+String(x).slice(0,900)));}
 function mk(id){
  var cl={};
- return {id:id,innerHTML:'',textContent:'',value:'',style:{setProperty:function(){}},clientWidth:900,clientHeight:600,scrollWidth:900,scrollHeight:600,offsetWidth:100,offsetHeight:30,offsetTop:0,offsetLeft:0,
+ return {id:id,dataset:{},animate:function(){return {cancel:function(){},finished:Promise.resolve()};},innerHTML:'',textContent:'',value:'',style:{setProperty:function(){}},clientWidth:900,clientHeight:600,scrollWidth:900,scrollHeight:600,offsetWidth:100,offsetHeight:30,offsetTop:0,offsetLeft:0,
   classList:{add:function(c){cl[c]=1;},remove:function(c){delete cl[c];},toggle:function(c,v){if(v===undefined)v=!cl[c];if(v)cl[c]=1;else delete cl[c];return v;},contains:function(c){return !!cl[c];}},
   addEventListener:function(){},setAttribute:function(){},getAttribute:function(){return null;},appendChild:function(){},insertBefore:function(){},get firstChild(){return mk('first');},remove:function(){},focus:function(){document.activeElement=this;},blur:function(){},
   querySelector:function(s){return mk(s);},querySelectorAll:function(){return [];},closest:function(){return null;},children:[],getBoundingClientRect:function(){return {left:0,top:0,width:900,height:600,right:900,bottom:600};}};
@@ -12,17 +12,24 @@ function mk(id){
 var document={activeElement:null,body:mk('body'),documentElement:mk('html'),getElementById:function(id){return EL[id]||(EL[id]=mk(id));},querySelector:function(){return null;},querySelectorAll:function(){return [];},createElement:mk,createElementNS:function(n,t){return mk(t);},addEventListener:function(k,f){(HANDLERS[k]=HANDLERS[k]||[]).push(f);}};
 var window={innerWidth:1200,innerHeight:800,addEventListener:function(){},confirm:function(){return true;},__HARNESS_API__:{live:true,token:'t'}};
 var location={hash:'#settings',pathname:'/',search:''},history={replaceState:function(){}},localStorage={getItem:function(){return null;},setItem:function(){}},navigator={},performance={now:function(){return 0;}},POLL=null;
-var setTimeout=function(){return 1;},clearTimeout=function(){},setInterval=function(f){POLL=f;return 1;},requestAnimationFrame=function(f){f(0);return 1;},cancelAnimationFrame=function(){};
+var setTimeout=function(){return 1;},clearTimeout=function(){},setInterval=function(f){POLL=f;return 1;},FRAME=0,requestAnimationFrame=function(f){if(!FRAME){FRAME=1;try{f(0);}finally{FRAME=0;}}return 1;},cancelAnimationFrame=function(){};
+var MutationObserver=function(){this.observe=this.disconnect=function(){};},ResizeObserver=MutationObserver,IntersectionObserver=MutationObserver;
 var PROJ={workspace:'/w/one',project:'one',branch:'main',sessions:[],notes:[],messages:[],waiting:[],contracts:[],desk_done:[],settings:{work_mode:'solo',portable_sessions:'on',steward:false},trust:{commits:[]},goal:'g',is_current:true};
 var SW={compact:'on',auto:'off',step:'off',experimental_context:'on',session_surgery:'shadow'},AL={own:[],defaults_on:true,defaults:['cargo  test *']};
 var CHAT={name:'worker',aim:'a',brief:'',host:'',status:'waiting',roles:['worker'],lens:'',dirty_files:[],scope_paths:[],contract_ids:[],unclaimed:false,unread_in:0,unread_out:0,last_active_ms:0,last_script:'S-1'};
 var ASK={key:'a:9-aaaaaa',id:'9-aaaaaa',kind:'ask',cat:'change',title:'\x1b[1;33mwaits\x1b[0m',waiting:true,running:false,console:false,review:false,choices:[],body:['\x1b[31mred <b>\x1b[0m plain'],out:[]},ENTRIES=[ASK];
+var CTXW=[{n:1,began:'compacted',from:'S-8',to:'S-9',at:1,runs:2},{n:2,began:'',from:'S-1',to:'S-7',at:1,runs:7}];
 function answer(path,b){
  if(path==='/api/projects')return [PROJ];
  if(path==='/api/switches'){if(b)SW[b.name]=b.value;return {result:SW};}
  if(path==='/api/allowlist'){if(b&&b.action==='add')AL.own.push(b.program+'  '+b.args);if(b&&b.action==='clear')AL.own=[];return {result:AL};}
  if(path==='/api/kb/search')return {result:{found:1,hits:[{id:'k1',technology:'rust',symptom:'<b>sticks</b>',fix:'oil'}]}};
  if(path==='/api/tree-check')return {result:{missing:['/gone.txt'],undocumented:[],badly_formatted:2}};
+ if(path==='/api/context'){
+  if(b.piece)return {result:{id:b.piece,text:'fn <main>()'}};
+  if(b.window===2)return {result:{session:'worker',window:2,windows:CTXW,chars:4,tokens:1,kinds:[],older_dropped:true,uncounted:1}};
+  return {result:{session:'worker',window:1,windows:CTXW,chars:4800,tokens:1200,older_dropped:false,uncounted:0,kinds:[{kind:'code',name:'Code read',chars:4800,tokens:1200,pieces:[{id:'S-9.2',run:'S-9',title:'/src/<a>.rs',part:'lines 1-9 of 90',chars:4800,flags:['file changed since']}]}]}};
+ }
  if(path==='/api/unfinished')return {result:'  worker | aim: <x>'};
  if(path==='/api/desk/console')return {result:{desks:[{session:'worker',entries:ENTRIES}]}};
  if(path==='/api/desk/answer')return {result:{state:'started'}};
@@ -65,6 +72,7 @@ async function steps(){
  check('and then lists the work, escaped',EL.dIn.innerHTML.indexOf('aim: &lt;x&gt;')>0,EL.dIn.innerHTML);
  click('go',{'data-view':'sessions'});click('drawer-close');click('go',{'data-view':'trust'});click('go',{'data-view':'settings'});await settle();
  check('the other screens still draw',EL.trustGrid.innerHTML.length>100&&EL.settingsGrid.innerHTML.length>100&&!EL.drawer.classList.contains('open'));
+ await contextSteps();
  function sent(line){return CALLS.indexOf(line)>=0;}
  // Comment: the stand-in page keeps only whole draws, so closing and opening the console shows what an update in place would
  async function con(){click('node-con',{'data-sess':'worker'});await settle();click('node-con',{'data-sess':'worker'});await settle();return EL.treeNodes.innerHTML;}
@@ -108,5 +116,22 @@ async function steps(){
  check('its x removes a member of another folder',sent('POST /api/groups {"action":"remove","group":"web","session":"api","folder":"two.lead"}'),CALLS.slice(-3));
  PROJ.groups=[];POLL();await settle();
  check('with no groups nothing is drawn',EL.groupBar.innerHTML==='',EL.groupBar.innerHTML);
+}
+async function contextSteps(){
+ var h,n;function sent(line){return CALLS.indexOf(line)>=0;}
+ PROJ.sessions=[CHAT];click('go',{'data-view':'sessions'});POLL();await settle();
+ click('ctx-back',{'data-sess':'worker'});await settle();
+ check('a chat has a Context button',EL.dIn.innerHTML.indexOf('data-act="ctx-open" data-sess="worker"')>0,EL.dIn.innerHTML);
+ click('ctx-open',{'data-sess':'worker'});check('its context opens at once',EL.dIn.innerHTML.indexOf('Looking...')>0,EL.dIn.innerHTML);await settle();h=EL.dIn.innerHTML;
+ check('it shows the size, the pieces by kind, escaped, and what changed since',h.indexOf('About 1,200 tokens')>0&&h.indexOf('since the compaction')>0&&h.indexOf('/src/&lt;a&gt;.rs')>0&&h.indexOf('<em>file changed since</em>')>0&&h.indexOf('data-piece="S-9.2"')>0,h);
+ check('and offers the context before the compaction',h.indexOf('<option value="2">The one before')>0,h);
+ n=CALLS.length;POLL();await settle();check('a poll does not close what is open in it',EL.dIn.innerHTML===h&&CALLS.length===n+1,CALLS.slice(n));
+ var box=mk('d'),pre=mk('pre');box.open=true;box.getAttribute=function(k){return k==='data-piece'?'S-9.2':null;};box.querySelector=function(){return pre;};
+ HANDLERS.toggle.forEach(function(f){f({target:box});});await settle();
+ check('a piece opened there fetches its text',pre.textContent==='fn <main>()'&&sent('POST /api/context {"session":"worker","piece":"S-9.2"}'),CALLS.slice(-2));
+ var pick=mk('ctxWin');pick.value='2';pick.hasAttribute=function(){return false;};HANDLERS.change.forEach(function(f){f({target:pick});});await settle();h=EL.dIn.innerHTML;
+ check('another context can be chosen',sent('POST /api/context {"session":"worker","window":2}')&&h.indexOf('S-1 to S-7')>0&&h.indexOf('Older runs')>0,h);
+ click('ctx-back',{'data-sess':'worker'});await settle();check('and back leads to the chat',EL.dIn.innerHTML.indexOf('data-act="node-con"')>0,EL.dIn.innerHTML.slice(0,300));
+ click('drawer-close');PROJ.sessions=[];POLL();await settle();
 }
 steps().catch(function(e){check('the page script runs',false,e&&e.stack||e);}).then(function(){if(typeof console!=='undefined')console.log(OUT.join('\n'));});

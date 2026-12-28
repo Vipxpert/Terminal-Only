@@ -403,7 +403,7 @@ pub fn print_kb(words: &str) {
         shown += 1;
         read.push(py_str(&e["id"]));
     }
-    working_set_add("kb", &read);
+    let _ = working_set_add("kb", &read);
     if hits.len() > shown {
         print(&format!("  ({} more match: {}; narrow the words to see them)", hits.len() - shown, hits[shown..].iter().take(12).map(|e| py_str(&e["id"])).collect::<Vec<_>>().join(", ")));
     }
@@ -431,7 +431,7 @@ mod tests {
         let qs = json!(["python asyncio hang", "docker", "freezes when the thread hands off", "all oauth redirect", "obsolete compactor", "the of and", "rust serde", "windows rename overwrite", "starter docker"]);
         let active = json!([["python-core", "x"], ["compactor", "y"], ["starter", "z"]]);
         let recs = json!([[{"aim": "new aim", "tags_aim": "old aim"}, {"stack": ["python"]}, {}], [{"aim": "same", "tags_aim": "same"}, {"stack": ["rust"], "area": ["testing"]}, {"noted": ["x"], "noted_for": 5}], [{"aim": "", "tags_aim": "old"}, {}, {}]]);
-        let py = format!("import sys, json; sys.path.insert(0, {:?}); import harness as h\nQ = json.loads({:?}); A = dict(json.loads({:?})); R = json.loads({:?})\nes = h.kb_entries({:?})\nout = []\nfor q in Q:\n    hs, hid = h.kb_rank(q, es, A)\n    out.append([[e['id'] for e in hs], hid])\nck = []\nfor rec, st, mine in R:\n    ck.append([h.tags_check(rec, st, mine), mine])\nprint(json.dumps([out, ck, [sorted(h.kb_stems(w)) for w in ('freezes', 'bus', 'tests', 'class')]]))", root, qs.to_string(), active.to_string(), recs.to_string(), kdir);
+        let py = format!("import sys, json; sys.path.insert(0, {:?} + '/archive'); import harness as h\nQ = json.loads({:?}); A = dict(json.loads({:?})); R = json.loads({:?})\nes = h.kb_entries({:?})\nout = []\nfor q in Q:\n    hs, hid = h.kb_rank(q, es, A)\n    out.append([[e['id'] for e in hs], hid])\nck = []\nfor rec, st, mine in R:\n    ck.append([h.tags_check(rec, st, mine), mine])\nprint(json.dumps([out, ck, [sorted(h.kb_stems(w)) for w in ('freezes', 'bus', 'tests', 'class')]]))", root, qs.to_string(), active.to_string(), recs.to_string(), kdir);
         let Ok(out) = Command::new("python3").arg("-c").arg(&py).env("LLM_HARNESS_KNOWLEDGE", &kdir).output() else { return };
         assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
         let want: Value = serde_json::from_slice(&out.stdout).unwrap();

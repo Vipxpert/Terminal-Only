@@ -126,7 +126,13 @@ pub fn check_files(changed: &[String], pre: &HashMap<String, PreImage>) -> (ODic
                     rolled.insert(rel.clone());
                     status.insert(rel, format!("GOFMT ERROR -> restored ({})", cut(&msg, 160)));
                 }
-                _ if sha_of(rel) != before => status.insert(rel, "PASS (formatted by gofmt, e.g. spaces from the chat turned back into tabs)".to_string()),
+                _ if sha_of(rel) != before => {
+                    // Comment (invariant): re-log formatted bytes in writes.log so concurrent @RUN scope checks recognize gofmt's rewrite as a harness write
+                    if let Ok(formatted) = std::fs::read(rel) {
+                        super::io::log_harness_write(rel, &formatted);
+                    }
+                    status.insert(rel, "PASS (formatted by gofmt, e.g. spaces from the chat turned back into tabs)".to_string());
+                }
                 _ => status.insert(rel, "PASS".to_string()),
             }
         } else if rel.ends_with(".json") {

@@ -163,6 +163,694 @@ pub fn expand_rename_ops(p: &mut Value) {
     p["ops"] = json!(out);
 }
 
+const COPY_SKIP_DIRS: &[&str] = &[
+    ".git",
+    "target",
+    "node_modules",
+    "__pycache__",
+    ".llm_harness",
+    ".terminal-only",
+    ".venv",
+    "venv",
+    "dist",
+    ".next",
+];
+
+/// Resolve a cross-project name in `@NEW_FILE ... from <project>:/<path>` or `=== NEW FROM ===`:
+/// checks `@ATTACH` (`folders.json`, both `inspect` and `normal` modes), `@PEER` (`peers.json`),
+/// and registered projects (`projects.json`), returning a diagnostic summary of known sources on miss.
+pub(crate) fn resolve_copy_source_root_from(
+    project: &str,
+    folders_file: &str,
+    peers_file: &str,
+    projs_file: &str,
+) -> Result<String, String> {
+    let want = project.trim();
+    if want.is_empty() {
+        return Err("empty source project name".to_string());
+    }
+    let mut attached_seen: Vec<String> = Vec::new();
+    let fdoc = load_json(Path::new(folders_file), json!({"folders": {}}));
+    if let Some(folders) = fdoc.get("folders").and_then(Value::as_object) {
+        for (name, rec) in folders {
+            let p = vtext(vget(rec, "path"));
+            let mode = vtext(vget(rec, "mode"));
+            let tag = if mode.is_empty() { name.clone() } else { format!("{name} ({mode})") };
+            attached_seen.push(tag);
+            if name.eq_ignore_ascii_case(want) && !p.is_empty() && isdir(&p) {
+                return Ok(p);
+            }
+        }
+    }
+    attached_seen.sort();
+
+    let mut peers_seen: Vec<String> = Vec::new();
+    let pdoc = load_json(Path::new(peers_file), json!({"peers": {}}));
+    let peers_map = pdoc.get("peers").and_then(Value::as_object).or_else(|| pdoc.as_object());
+    if let Some(peers) = peers_map {
+        for (name, rec) in peers {
+            if name == "peers" {
+                continue;
+            }
+            let p = rec.as_str().map(String::from).unwrap_or_else(|| vtext(vget(rec, "path")));
+            peers_seen.push(name.clone());
+            if name.eq_ignore_ascii_case(want) && !p.is_empty() && isdir(&p) {
+                return Ok(p);
+            }
+        }
+    }
+    peers_seen.sort();
+
+    let mut projs_seen: Vec<String> = Vec::new();
+    let projs = load_json(Path::new(projs_file), json!({}));
+    let list: Vec<String> = match &projs {
+        Value::Object(o) => o.keys().cloned().collect(),
+        Value::Array(a) => a.iter().filter_map(|v| v.as_str().map(String::from)).collect(),
+        _ => Vec::new(),
+    };
+    for p in list {
+        if !isdir(&p) {
+            continue;
+        }
+        let base = Path::new(&p).file_name().and_then(|s| s.to_str()).unwrap_or("");
+        if !base.is_empty() {
+            projs_seen.push(base.to_string());
+        }
+        if base.eq_ignore_ascii_case(want) {
+            return Ok(p);
+        }
+    }
+    projs_seen.sort();
+    projs_seen.dedup();
+    Err(format!(
+        "unknown source project '{}' (attached: [{}], peers: [{}], registered: [{}])",
+        want,
+        attached_seen.join(", "),
+        peers_seen.join(", "),
+        projs_seen.join(", ")
+    ))
+}
+
+fn resolve_copy_source_root(project: &str) -> Result<String, String> {
+    resolve_copy_source_root_from(
+        project,
+        &crate::engine::r3::directives::folders_path(),
+        &crate::engine::r3::peers::peers_path(),
+        &join(&[&home_dir(), "projects.json"]),
+    )
+}
+
+fn split_copy_source(src: &str) -> (Option<String>, String) {
+    let s = src.trim();
+    if let Some((proj, rest)) = s.split_once("::") {
+        if !proj.is_empty() && !proj.contains('/') && !proj.contains('\\') {
+            return (Some(proj.trim().to_string()), norm(rest));
+        }
+    }
+    if let Some((proj, rest)) = s.split_once(':') {
+        // Avoid treating Windows drive letters like C:\... as a project prefix.
+        if proj.len() > 1 && !proj.contains('/') && !proj.contains('\\') {
+            return (Some(proj.trim().to_string()), norm(rest));
+        }
+    }
+    (None, norm(s))
+}
+
+fn slice_copy_text(text: &str, first: &str, stop: &str) -> Result<String, String> {
+    if first.is_empty() {
+        return Ok(text.to_string());
+    }
+    let lines: Vec<&str> = text.split('\n').collect();
+    let hits: Vec<usize> = lines.iter().enumerate().filter(|(_, l)| l.trim_start().starts_with(first)).map(|(i, _)| i).collect();
+    if hits.len() != 1 {
+        return Err(format!("copy start '{}' matched {} lines, expected 1", first, hits.len()));
+    }
+    let start = hits[0];
+    let end = if stop.is_empty() {
+        lines.len()
+    } else {
+        match lines[start + 1..].iter().position(|l| l.trim_start().starts_with(stop)) {
+            Some(off) => start + 1 + off,
+            None => return Err(format!("copy stop '{}' not found after '{}'", stop, first)),
+        }
+    };
+    Ok(lines[start..end].join("\n"))
+}
+
+/// Resolve `@HUNK` `=== NEW FROM ===` (`<project>:/<path>[#<scope>] [| <first> | <stop>]`),
+/// `@NEW_FILE /<dst> from <project>:/<src> [| replace]` (files or folders), and same-workspace folder copies
+/// into standard per-file ops so every destination file gets @SCOPE and @UNDO coverage.
+/// Inspect a sibling git repo root and return a warning when it is not on `main`/`master`
+/// or has uncommitted changes, so cross-repo copies never silently pull feature-branch/dirty code.
+pub(crate) fn sibling_repo_warning(proj: &str, src_root: &str) -> Option<String> {
+    let br_out = std::process::Command::new("git")
+        .args(["-C", src_root, "rev-parse", "--abbrev-ref", "HEAD"])
+        .output()
+        .ok()?;
+    if !br_out.status.success() {
+        return None;
+    }
+    let branch = String::from_utf8_lossy(&br_out.stdout).trim().to_string();
+    let st_out = std::process::Command::new("git")
+        .args(["-C", src_root, "status", "--porcelain"])
+        .output()
+        .ok();
+    let dirty = st_out
+        .filter(|o| o.status.success())
+        .map_or(false, |o| !String::from_utf8_lossy(&o.stdout).trim().is_empty());
+    let non_main = !branch.is_empty() && branch != "main" && branch != "master";
+    if !non_main && !dirty {
+        return None;
+    }
+    let mut notes = Vec::new();
+    if non_main {
+        notes.push(format!("on branch '{}' (not main/master)", branch));
+    }
+    if dirty {
+        notes.push("has uncommitted changes".to_string());
+    }
+    Some(format!(
+        "  [WARNING] copying from sibling project '{}' ({}): {} -- verify this is the version you intend to copy",
+        proj,
+        src_root,
+        notes.join(", ")
+    ))
+}
+
+fn warn_sibling_once(proj: &str, src_root: &str, warned: &mut std::collections::HashSet<String>) {
+    let key = format!("{}::{}", proj, src_root);
+    if warned.insert(key) {
+        if let Some(msg) = sibling_repo_warning(proj, src_root) {
+            print(&msg);
+        }
+    }
+}
+
+pub fn expand_copy_from_ops(p: &mut Value) {
+    let mut out = vec![];
+    let mut warned_siblings: std::collections::HashSet<String> = std::collections::HashSet::new();
+    for op in ops_of(p) {
+        if truthy(vget(&op, "malformed")) || truthy(vget(&op, "blocked")) {
+            out.push(op);
+            continue;
+        }
+        if op["type"] == "hunk" && truthy(vget(&op, "new_from")) {
+            let spec = vtext(vget(&op, "new_from"));
+            let mut parts: Vec<&str> = spec.split('|').map(str::trim).collect();
+            let head = parts.first().copied().unwrap_or("");
+            let first = parts.get(1).copied().unwrap_or("");
+            let stop = parts.get(2).copied().unwrap_or("");
+            let (raw_src, scope_opt) = match head.split_once('#') {
+                Some((f, s)) => (f.trim(), Some(s.trim())),
+                None => (head.trim(), None),
+            };
+            let (proj_opt, rel_src) = split_copy_source(raw_src);
+            if rel_src.is_empty() || rel_src.split('/').any(|seg| seg == "..") {
+                out.push(blocked(&op, format!("invalid NEW FROM source '{}'", spec)));
+                continue;
+            }
+            let src_root = match &proj_opt {
+                Some(proj) => match resolve_copy_source_root(proj) {
+                    Ok(r) => {
+                        warn_sibling_once(proj, &r, &mut warned_siblings);
+                        r
+                    }
+                    Err(e) => {
+                        out.push(blocked(&op, format!("NEW FROM: {e}")));
+                        continue;
+                    }
+                },
+                None => abspath("."),
+            };
+            let src_abs = join(&[&src_root, &rel_src]);
+            if !isfile(&src_abs) {
+                out.push(blocked(&op, format!("NEW FROM source '{}' does not exist", raw_src)));
+                continue;
+            }
+            let Ok(bytes) = std::fs::read(&src_abs) else {
+                out.push(blocked(&op, format!("could not read NEW FROM source '{}'", raw_src)));
+                continue;
+            };
+            let (decoded, _) = crate::engine::r1::decode_bytes(&bytes);
+            let extracted = if let Some(sc) = scope_opt.filter(|s| !s.is_empty()) {
+                let flines: Vec<String> = decoded.split('\n').map(String::from).collect();
+                let (lo, hi, err) = crate::engine::r1::scope::resolve_code_scope(&flines, sc);
+                if let Some(e) = err {
+                    out.push(blocked(&op, format!("NEW FROM scope '{}' in '{}': {}", sc, raw_src, e)));
+                    continue;
+                }
+                flines[lo..hi.min(flines.len())].join("\n").trim_end_matches('\n').to_string()
+            } else {
+                match slice_copy_text(&decoded, first, stop) {
+                    Ok(b) => b.trim_end_matches('\n').to_string(),
+                    Err(e) => {
+                        out.push(blocked(&op, e));
+                        continue;
+                    }
+                }
+            };
+            let mut next = op.clone();
+            next["replace"] = json!(extracted);
+            if let Some(obj) = next.as_object_mut() {
+                obj.remove("new_from");
+            }
+            out.push(next);
+            continue;
+        }
+        // Same-workspace `@NEW_FILE /dst from /src_folder` (non-replace) when source is an existing directory
+        let op = if op["type"] == "new_file" && truthy(vget(&op, "copy_from")) {
+            let cf = vtext(vget(&op, "copy_from"));
+            let rel_cf = norm(&cf);
+            let src_abs = join(&[&abspath("."), &rel_cf]);
+            if !rel_cf.is_empty() && isdir(&src_abs) && !isfile(&src_abs) {
+                json!({
+                    "type": "copy_from",
+                    "src": cf,
+                    "file": vtext(vget(&op, "file")),
+                    "replace": false,
+                    "copy_first": vget(&op, "copy_first").clone(),
+                    "copy_stop": vget(&op, "copy_stop").clone(),
+                    "scope": "TOP",
+                    "label": vtext(vget(&op, "label"))
+                })
+            } else {
+                op
+            }
+        } else {
+            op
+        };
+        if op["type"] != "copy_from" {
+            out.push(op);
+            continue;
+        }
+        let raw_src = vtext(vget(&op, "src"));
+        let dst = norm(&vtext(vget(&op, "file")));
+        let replace = vget(&op, "replace").as_bool().unwrap_or(false);
+        let first = vtext(vget(&op, "copy_first"));
+        let stop = vtext(vget(&op, "copy_stop"));
+        if safe_rel(if dst.is_empty() { "." } else { &dst }, false).is_none() || dst.is_empty() {
+            out.push(blocked(&op, "copy destination must be a path inside this workspace, away from git and harness internals".into()));
+            continue;
+        }
+        let (proj_opt, rel_src) = split_copy_source(&raw_src);
+        if rel_src.is_empty() || rel_src.split('/').any(|seg| seg == "..") {
+            out.push(blocked(&op, format!("invalid copy source '{}'", raw_src)));
+            continue;
+        }
+        let src_root = match &proj_opt {
+            Some(proj) => match resolve_copy_source_root(proj) {
+                Ok(r) => {
+                    warn_sibling_once(proj, &r, &mut warned_siblings);
+                    r
+                }
+                Err(e) => {
+                    out.push(blocked(&op, e));
+                    continue;
+                }
+            },
+            None => abspath("."),
+        };
+        let src_abs = join(&[&src_root, &rel_src]);
+        if isfile(&src_abs) {
+            let Ok(bytes) = std::fs::read(&src_abs) else {
+                out.push(blocked(&op, format!("could not read copy source '{}'", raw_src)));
+                continue;
+            };
+            let (decoded, _) = crate::engine::r1::decode_bytes(&bytes);
+            let body = match slice_copy_text(&decoded, &first, &stop) {
+                Ok(b) => b,
+                Err(e) => {
+                    out.push(blocked(&op, e));
+                    continue;
+                }
+            };
+            out.push(json!({
+                "type": "new_file",
+                "file": dst,
+                "scope": "TOP",
+                "label": format!("Copy from {}{}", raw_src, if replace { " (replace)" } else { "" }),
+                "replace": body,
+                "overwrite": replace,
+                "from_copy": true
+            }));
+            continue;
+        }
+        if !isdir(&src_abs) {
+            out.push(blocked(&op, format!("copy source '{}' does not exist", raw_src)));
+            continue;
+        }
+        if !first.is_empty() {
+            out.push(blocked(&op, "line slicing (| <first> | <stop>) only applies to single-file @COPY_FROM, not folders".into()));
+            continue;
+        }
+        let mut files: Vec<(String, String)> = Vec::new();
+        let mut total_bytes: u64 = 0;
+        let mut sym_err = String::new();
+        let mut stack = vec![(src_abs.clone(), String::new())];
+        while let Some((cur_abs, cur_rel)) = stack.pop() {
+            let Ok(rd) = std::fs::read_dir(&cur_abs) else { continue };
+            let mut entries: Vec<_> = rd.flatten().collect();
+            entries.sort_by_key(|e| e.file_name());
+            for e in entries {
+                let name = e.file_name().to_string_lossy().into_owned();
+                let full = join(&[&cur_abs, &name]);
+                if std::fs::symlink_metadata(&full).map(|m| m.file_type().is_symlink()).unwrap_or(false) {
+                    sym_err = format!("source folder holds a symbolic link ({}); copy those by hand", full.replace('\\', "/"));
+                    break;
+                }
+                let next_rel = if cur_rel.is_empty() { name.clone() } else { format!("{cur_rel}/{name}") };
+                if isdir(&full) {
+                    if !COPY_SKIP_DIRS.contains(&name.as_str()) {
+                        stack.push((full, next_rel));
+                    }
+                } else {
+                    total_bytes += fsize(&full);
+                    files.push((full, next_rel));
+                }
+            }
+            if !sym_err.is_empty() {
+                break;
+            }
+        }
+        if !sym_err.is_empty() {
+            out.push(blocked(&op, format!("folder copy refused: {sym_err}")));
+            continue;
+        }
+        if files.is_empty() {
+            out.push(blocked(&op, format!("copy source '{}' holds no files", raw_src)));
+            continue;
+        }
+        if total_bytes > 50 * 1024 * 1024 {
+            out.push(blocked(&op, format!("copy source '{}' exceeds 50 MB undo-journal cap", raw_src)));
+            continue;
+        }
+        files.sort_by(|a, b| a.1.cmp(&b.1));
+        for (full, sub_rel) in files {
+            let dst_file = format!("{dst}/{sub_rel}");
+            let Ok(bytes) = std::fs::read(&full) else {
+                out.push(blocked(&op, format!("could not read '{}'", full)));
+                continue;
+            };
+            let (decoded, _) = crate::engine::r1::decode_bytes(&bytes);
+            out.push(json!({
+                "type": "new_file",
+                "file": dst_file,
+                "scope": "TOP",
+                "label": format!("Copy from {}/{}{}", raw_src, sub_rel, if replace { " (replace)" } else { "" }),
+                "replace": decoded,
+                "overwrite": replace,
+                "from_copy": true
+            }));
+        }
+    }
+    p["ops"] = json!(out);
+}
+
+#[cfg(test)]
+mod copy_from_tests {
+    use super::*;
+    static CWD_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    #[test]
+    fn copy_from_file_dir_slice_and_replace() {
+        let _guard = CWD_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let base = std::env::temp_dir().join(format!("copy-from-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let ws = base.join("ws");
+        std::fs::create_dir_all(ws.join("src_dir/sub")).unwrap();
+        std::fs::create_dir_all(ws.join("src_dir/target")).unwrap();
+        std::fs::write(ws.join("src_dir/a.txt"), "line1\nSTART\nmid\nSTOP\nend\n").unwrap();
+        std::fs::write(ws.join("src_dir/sub/b.txt"), "hello b\n").unwrap();
+        std::fs::write(ws.join("src_dir/target/skip.bin"), "ignored").unwrap();
+        let prev = std::env::current_dir().unwrap();
+        std::env::set_current_dir(&ws).unwrap();
+
+        let mut p = json!({"ops": [{"type": "copy_from", "src": "/src_dir", "file": "/dst_dir", "replace": true}]});
+        expand_copy_from_ops(&mut p);
+        let ops = ops_of(&p);
+        assert_eq!(ops.len(), 2, "copies a.txt and sub/b.txt while skipping target/");
+        assert_eq!(ops[0]["file"], json!("dst_dir/a.txt"));
+        assert_eq!(ops[0]["overwrite"], json!(true));
+        assert_eq!(ops[1]["file"], json!("dst_dir/sub/b.txt"));
+
+        let mut p2 = json!({"ops": [{"type": "copy_from", "src": "/src_dir/a.txt", "file": "/sliced.txt", "replace": false, "copy_first": "START", "copy_stop": "STOP"}]});
+        expand_copy_from_ops(&mut p2);
+        let ops2 = ops_of(&p2);
+        assert_eq!(ops2.len(), 1);
+        assert_eq!(ops2[0]["replace"], json!("START\nmid"));
+        assert_eq!(ops2[0]["overwrite"], json!(false));
+
+        std::fs::write(ws.join("src_dir/mod.rs"), "pub fn alpha() -> i32 {\n    1\n}\n\npub fn beta() -> i32 {\n    42\n}\n").unwrap();
+        let mut p3 = json!({"ops": [{"type": "hunk", "file": "/dst.rs", "scope": "beta", "label": "snap", "find": "old", "replace": "", "new_from": "/src_dir/mod.rs#beta", "line_edits": false}]});
+        expand_copy_from_ops(&mut p3);
+        let ops3 = ops_of(&p3);
+        assert_eq!(ops3.len(), 1);
+        assert!(ops3[0].get("new_from").is_none());
+        assert_eq!(ops3[0]["replace"], json!("pub fn beta() -> i32 {\n    42\n}"));
+
+        std::env::set_current_dir(prev).unwrap();
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn translate_shell_read_runs_converts_simple_cat_and_ls() {
+        let _guard = CWD_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let base = std::env::temp_dir().join(format!("translate-run-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(base.join("sub")).unwrap();
+        std::fs::write(base.join("a.txt"), "hello\n").unwrap();
+        let prev = std::env::current_dir().unwrap();
+        std::env::set_current_dir(&base).unwrap();
+
+        let mut p = json!({
+            "runs": [
+                {"cmd": "Get-Content a.txt"},
+                {"cmd": "Get-ChildItem -Recurse sub"},
+                {"cmd": "cat a.txt | wc -l"}
+            ],
+            "probes": [],
+            "list_dir": [],
+            "list_rec": []
+        });
+        translate_shell_read_runs(&mut p);
+        assert_eq!(vget(&p, "runs").as_array().unwrap().len(), 1, "piped command stays in runs");
+        assert_eq!(vget(&p, "probes"), &json!(["/a.txt | Lines | all"]));
+        assert_eq!(vget(&p, "list_rec"), &json!(["/sub"]));
+
+        std::env::set_current_dir(prev).unwrap();
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn sibling_repo_warning_flags_non_main_and_dirty() {
+        let base = std::env::temp_dir().join(format!("sibling-warn-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(&base).unwrap();
+        let root = base.to_string_lossy().to_string();
+        let git = |args: &[&str]| {
+            std::process::Command::new("git")
+                .args(["-C", &root])
+                .args(args)
+                .output()
+                .unwrap()
+        };
+        assert!(git(&["init", "-b", "main"]).status.success());
+        assert!(git(&["config", "user.email", "t@example.com"]).status.success());
+        assert!(git(&["config", "user.name", "Test"]).status.success());
+        std::fs::write(base.join("a.txt"), "v1\n").unwrap();
+        assert!(git(&["add", "a.txt"]).status.success());
+        assert!(git(&["commit", "-m", "init"]).status.success());
+
+        assert!(sibling_repo_warning("sib", &root).is_none(), "clean main should not warn");
+
+        std::fs::write(base.join("a.txt"), "v2\n").unwrap();
+        let w_dirty = sibling_repo_warning("sib", &root).expect("dirty main should warn");
+        assert!(w_dirty.contains("uncommitted changes"), "{w_dirty}");
+
+        assert!(git(&["checkout", "-b", "feat/test"]).status.success());
+        let w_both = sibling_repo_warning("sib", &root).expect("dirty feature branch should warn");
+        assert!(w_both.contains("feat/test") && w_both.contains("uncommitted changes"), "{w_both}");
+
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn cross_path_run_tip_flags_parent_escape_reads_only() {
+        let tip = cross_path_run_tip("Get-Content ..\\..\\llm_harness\\README.md").expect("should flag parent escape read");
+        assert!(tip.contains("@ATTACH"), "{tip}");
+        assert!(cross_path_run_tip("cargo test --manifest-path ../../Cargo.toml").is_none(), "build command should not trigger reader tip");
+        assert!(cross_path_run_tip("Get-Content README.md").is_none(), "local read has no parent escape");
+    }
+
+    #[test]
+    fn inspect_attached_copy_resolves_both_colons_and_lists_known_sources() {
+        let base = std::env::temp_dir().join(format!("attach-copy-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let sib = base.join("sib_repo");
+        std::fs::create_dir_all(sib.join("sub/.git")).unwrap();
+        std::fs::create_dir_all(sib.join("sub/target")).unwrap();
+        std::fs::write(sib.join("sub/lib.rs"), "pub fn ok() {}\n").unwrap();
+        std::fs::write(sib.join("sub/.git/HEAD"), "ref: main\n").unwrap();
+        std::fs::write(sib.join("sub/target/junk"), "x").unwrap();
+
+        let folders_file = base.join("folders.json");
+        let peers_file = base.join("peers.json");
+        let projs_file = base.join("projects.json");
+        std::fs::write(
+            &folders_file,
+            json!({"folders": {"llm_harness": {"path": sib.to_string_lossy(), "mode": "inspect"}}}).to_string(),
+        )
+        .unwrap();
+        std::fs::write(&peers_file, json!({"peers": {}}).to_string()).unwrap();
+        std::fs::write(&projs_file, json!({}).to_string()).unwrap();
+
+        let root = resolve_copy_source_root_from(
+            "llm_harness",
+            &folders_file.to_string_lossy(),
+            &peers_file.to_string_lossy(),
+            &projs_file.to_string_lossy(),
+        )
+        .expect("inspect-mode attachment must resolve");
+        assert_eq!(root, sib.to_string_lossy());
+
+        assert_eq!(split_copy_source("llm_harness:/sub"), (Some("llm_harness".into()), "sub".into()));
+        assert_eq!(split_copy_source("llm_harness::/sub"), (Some("llm_harness".into()), "sub".into()));
+
+        let miss = resolve_copy_source_root_from(
+            "typo_proj",
+            &folders_file.to_string_lossy(),
+            &peers_file.to_string_lossy(),
+            &projs_file.to_string_lossy(),
+        )
+        .unwrap_err();
+        assert!(miss.contains("attached: [llm_harness (inspect)]"), "{miss}");
+
+        let _guard = CWD_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let prev = std::env::current_dir().unwrap();
+        std::env::set_current_dir(&sib).unwrap();
+        let mut p = json!({"ops": [{"type": "copy_from", "src": "/sub", "file": "/out_sub", "replace": true}]});
+        expand_copy_from_ops(&mut p);
+        let ops = ops_of(&p);
+        assert_eq!(ops.len(), 1, "must skip .git and target");
+        assert_eq!(ops[0]["file"], json!("out_sub/lib.rs"));
+        assert_eq!(ops[0]["overwrite"], json!(true));
+        std::env::set_current_dir(prev).unwrap();
+
+        let _ = std::fs::remove_dir_all(&base);
+    }
+}
+
+/// Detect shell file-read/list `@RUN` commands that reach outside `@WORKSPACE` via parent traversal (`../..` or `..\..`)
+/// and return a `[TIP]` pointing to `@ATTACH <alias> inspect <path>` or `@NEW_FILE ... from <project>:/<src>`.
+pub(crate) fn cross_path_run_tip(cmd: &str) -> Option<String> {
+    let low = cmd.to_ascii_lowercase();
+    let has_parent_escape = low.contains("../..") || low.contains("..\\..");
+    let is_reader = [
+        "get-content",
+        "get-childitem",
+        "select-string",
+        "cat ",
+        "ls ",
+        "dir ",
+        "find ",
+        "grep ",
+        "rg ",
+    ]
+    .iter()
+    .any(|kw| low.contains(kw));
+    if has_parent_escape && is_reader {
+        Some("  [TIP] this @RUN reads/lists outside @WORKSPACE via parent traversal: use '@ATTACH <alias> inspect <path>' (then @PROBE <alias>::/<file>) or '@NEW_FILE /<dst> from <project>:/<src>' instead of raw shell.".to_string())
+    } else {
+        None
+    }
+}
+
+/// Auto-translate simple single-line shell file-read (`cat`, `Get-Content`, `type`) and
+/// directory-listing (`ls`, `dir`, `Get-ChildItem`) `@RUN` commands into native `@PROBE` / `@LIST_DIR` / `@LIST_RECURSIVE`
+/// with a `[TIP]` so the AI's turn isn't wasted; complex piped/multi-line shell reads still run with a gentle `[TIP]`.
+pub fn translate_shell_read_runs(p: &mut Value) {
+    let runs = match vget(p, "runs").as_array() {
+        Some(a) if !a.is_empty() => a.clone(),
+        _ => return,
+    };
+    let mut kept: Vec<Value> = Vec::new();
+    let mut add_probes: Vec<Value> = Vec::new();
+    let mut add_list_dir: Vec<Value> = Vec::new();
+    let mut add_list_rec: Vec<Value> = Vec::new();
+    for r in runs {
+        let cmd = py_str(vget(&r, "cmd")).trim().to_string();
+        let has_shell_ops = cmd.contains('\n') || ["|", "&", ";", ">", "<", "`", "$("].iter().any(|op| cmd.contains(op));
+        if !has_shell_ops {
+            let toks: Vec<String> = cmd
+                .split_whitespace()
+                .map(|t| t.trim_matches(|c| c == '"' || c == '\'').to_string())
+                .filter(|t| !t.is_empty())
+                .collect();
+            if let Some(first) = toks.first() {
+                let prog = first.to_ascii_lowercase();
+                if matches!(prog.as_str(), "cat" | "get-content" | "gc" | "type") {
+                    let args: Vec<&str> = toks[1..].iter().map(String::as_str).filter(|a| !a.starts_with('-')).collect();
+                    if args.len() == 1 {
+                        let rel_raw = norm(args[0]);
+                        if let Some(rel) = safe_rel(&rel_raw, false).filter(|s| !s.is_empty() && isfile(s)) {
+                            println!("  [TIP] ran '@RUN {cmd}' as '@PROBE /{rel} | Lines | all' instead of raw shell — use @PROBE directly next time.");
+                            add_probes.push(json!(format!("/{rel} | Lines | all")));
+                            continue;
+                        }
+                    }
+                } else if matches!(prog.as_str(), "ls" | "dir" | "get-childitem" | "gci") {
+                    let recursive = toks[1..].iter().any(|a| {
+                        let al = a.to_ascii_lowercase();
+                        al == "-r" || al == "-recurse" || al == "-la" && false || (a.starts_with('-') && !a.starts_with("--") && a.contains('R'))
+                    });
+                    let args: Vec<&str> = toks[1..].iter().map(String::as_str).filter(|a| !a.starts_with('-')).collect();
+                    if args.len() <= 1 {
+                        let raw_dir = args.first().copied().unwrap_or(".");
+                        let rel_raw = norm(raw_dir);
+                        let target = if rel_raw.is_empty() || rel_raw == "." {
+                            Some(String::new())
+                        } else {
+                            safe_rel(&rel_raw, false).filter(|s| isdir(s))
+                        };
+                        if let Some(rel) = target {
+                            let display = if rel.is_empty() { "/".to_string() } else { format!("/{rel}") };
+                            let directive = if recursive { "@LIST_RECURSIVE" } else { "@LIST_DIR" };
+                            println!("  [TIP] ran '@RUN {cmd}' as '{directive} {display}' instead of raw shell — use {directive} directly next time.");
+                            if recursive {
+                                add_list_rec.push(json!(display));
+                            } else {
+                                add_list_dir.push(json!(display));
+                            }
+                            continue;
+                        }
+                    }
+                }
+            }
+        }
+        if let Some(tip) = cross_path_run_tip(&cmd) {
+            println!("{tip}");
+        } else {
+            let low = cmd.to_ascii_lowercase();
+            if low.contains("get-content") || low.contains("get-childitem") || low.contains("select-string") {
+                println!("  [TIP] this @RUN reads/lists files with shell commands — prefer @PROBE / @FIND / @GREP / @LIST_DIR (or <name>::/<path> for @ATTACHed folders) next time.");
+            }
+        }
+        kept.push(r);
+    }
+    p["runs"] = json!(kept);
+    let append_to = |p: &mut Value, key: &str, items: Vec<Value>| {
+        if items.is_empty() {
+            return;
+        }
+        let mut arr = vget(p, key).as_array().cloned().unwrap_or_default();
+        arr.extend(items);
+        p[key] = json!(arr);
+    };
+    append_to(p, "probes", add_probes);
+    append_to(p, "list_dir", add_list_dir);
+    append_to(p, "list_rec", add_list_rec);
+}
+
 /// @DELETE_FILE on a folder or glob becomes one delete per file.
 pub fn expand_delete_ops(p: &mut Value) {
     let mut out = vec![];
@@ -317,12 +1005,112 @@ pub fn expand_redo(raw: &str) -> (String, Option<String>) {
     }
     let mut text = payload.split('\n').filter(|l| !HEAD.is_match(l.trim())).collect::<Vec<_>>().join("\n");
     let mut j = i + 1;
+    // Comment (invariant): the refusals that offer @REDO put '@WORKSPACE <path>' on line 2, so header lines right after @REDO belong to the new script and the corrections go on after them; they ended the block, and the corrections were dropped as stray lines while the uncorrected script ran again (2026-12-27)
+    let mut heads: Vec<String> = vec![];
+    while j < lines.len() && (HEAD.is_match(lines[j].trim()) || lines[j].trim().is_empty()) {
+        heads.push(lines[j].to_string());
+        j += 1;
+    }
     // Comment (decision): two chats guessed the closing marker (=== [END REDO] ===, === END ===) because the refusals that offer @REDO named only its first two markers (2026-12-19); any '=== [END <word>] ===' but the hunk's own closes a correction now, and the refusal shows the whole shape
     // Comment (constraint): the bare === OLD === / === NEW === / === END === are a hunk's own markers and appear inside the text a correction quotes, so only the bracketed forms mark a correction
     let opener: Vec<String> = TXT_OLD_MS.iter().filter(|m| **m != TXT_OLD).map(|m| m.to_string()).collect();
     let middle: Vec<String> = TXT_NEW_MS.iter().filter(|m| **m != TXT_NEW).map(|m| m.to_string()).collect();
     let closer = |s: &str| CLOSE.is_match(s) && !END_MS.iter().any(|m| *m == s);
-    while j < lines.len() && opener.iter().any(|o| o == lines[j].trim()) {
+    while j < lines.len() {
+        let cur = lines[j].trim();
+        if cur.starts_with("@DROP ") || cur.starts_with("@DROP\t") {
+            let rest = cur["@DROP".len()..].trim();
+            if rest.starts_with("@FILE ") || rest.starts_with("@FILE\t") {
+                let target = rest["@FILE".len()..].trim().trim_start_matches('/');
+                let mut kept: Vec<&str> = Vec::new();
+                let mut in_hunk = false;
+                let mut dropping = false;
+                let mut found = 0usize;
+                for l in text.split('\n') {
+                    let t = l.trim();
+                    if !in_hunk && t.starts_with('@') && !t.starts_with("@HUNK") {
+                        if let Some(after) = t.strip_prefix("@FILE").filter(|s| s.starts_with(char::is_whitespace)) {
+                            let path = after.trim().trim_start_matches('/');
+                            if path == target {
+                                dropping = true;
+                                found += 1;
+                                continue;
+                            }
+                        }
+                        dropping = false;
+                    }
+                    if TXT_OLD_MS.iter().any(|m| *m == t) {
+                        in_hunk = true;
+                    } else if END_MS.iter().any(|m| *m == t) {
+                        in_hunk = false;
+                    }
+                    if !dropping {
+                        kept.push(l);
+                    }
+                }
+                if found == 0 {
+                    return (raw.to_string(), Some(format!("@REDO {num}: @DROP @FILE /{target} matched no @FILE block in script {num}")));
+                }
+                text = kept.join("\n");
+                j += 1;
+                continue;
+            }
+            if rest.starts_with("@RUN ") || rest.starts_with("@RUN\t") {
+                let prefix = rest["@RUN".len()..].trim();
+                let mut kept: Vec<&str> = Vec::new();
+                let mut in_hunk = false;
+                let mut dropping_block = false;
+                let mut found = 0usize;
+                let src_lines: Vec<&str> = text.split('\n').collect();
+                let mut idx = 0usize;
+                while idx < src_lines.len() {
+                    let l = src_lines[idx];
+                    let t = l.trim();
+                    if dropping_block {
+                        if t == "@END_RUN_BLOCK" {
+                            dropping_block = false;
+                        }
+                        idx += 1;
+                        continue;
+                    }
+                    if TXT_OLD_MS.iter().any(|m| *m == t) {
+                        in_hunk = true;
+                    } else if END_MS.iter().any(|m| *m == t) {
+                        in_hunk = false;
+                    }
+                    if !in_hunk {
+                        if let Some(cmd) = t.strip_prefix("@RUN_ALWAYS").or_else(|| t.strip_prefix("@RUN")).filter(|s| s.starts_with(char::is_whitespace)) {
+                            if cmd.trim().starts_with(prefix) {
+                                found += 1;
+                                idx += 1;
+                                continue;
+                            }
+                        }
+                        if t.starts_with("@RUN_BLOCK") {
+                            let next_body = src_lines.get(idx + 1).map(|s| s.trim()).unwrap_or("");
+                            if t.contains(prefix) || next_body.starts_with(prefix) {
+                                dropping_block = true;
+                                found += 1;
+                                idx += 1;
+                                continue;
+                            }
+                        }
+                    }
+                    kept.push(l);
+                    idx += 1;
+                }
+                if found == 0 {
+                    return (raw.to_string(), Some(format!("@REDO {num}: @DROP @RUN {prefix} matched no @RUN line in script {num}")));
+                }
+                text = kept.join("\n");
+                j += 1;
+                continue;
+            }
+            return (raw.to_string(), Some(format!("@REDO {num}: @DROP expects '@DROP @FILE /<path>' or '@DROP @RUN <prefix>'")));
+        }
+        if !opener.iter().any(|o| o == cur) {
+            break;
+        }
         let k = (j + 1..lines.len()).find(|x| middle.iter().any(|m| m == lines[*x].trim()));
         let e = k.and_then(|k| (k + 1..lines.len()).find(|x| closer(lines[*x].trim())));
         let (Some(k), Some(e)) = (k, e) else {
@@ -338,6 +1126,7 @@ pub fn expand_redo(raw: &str) -> (String, Option<String>) {
         j = e + 1;
     }
     let mut outl: Vec<String> = lines[..i].iter().map(|s| s.to_string()).collect();
+    outl.extend(heads);
     outl.push(text);
     outl.extend(lines[j..].iter().map(|s| s.to_string()));
     (outl.join("\n"), None)
@@ -374,7 +1163,11 @@ pub fn save_run(p: &Value, raw_txt: &str, body: &str) {
     }
     static BAD: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"[^A-Za-z0-9_-]").unwrap());
     let name = format!("{num:06}_{}.json", BAD.replace_all(&id, "_"));
-    let _ = save_json(Path::new(&join(&[&d, &name])), &json!({"id": id, "key": payload_key(raw_txt), "output": body, "payload": raw_txt}));
+    let mut file = crate::engine::r3::ctxview::run_facts(&vtext(vget(p, "session")));
+    for (k, v) in [("id", json!(id)), ("key", json!(payload_key(raw_txt))), ("output", json!(body)), ("payload", json!(raw_txt))] {
+        file[k] = v;
+    }
+    let _ = save_json(Path::new(&join(&[&d, &name])), &file);
     // Comment (constraint): numbered runs and side runs are pruned separately; sorted together, every name that starts with a digit sorts before "side_" and a flood of side runs would delete all the numbered runs first, breaking @REDO and replay
     prune_runs(&d, "[0-9]*_*.json", false);
 }

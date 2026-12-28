@@ -7,7 +7,8 @@ import tempfile
 
 HARNESS = os.path.abspath(sys.argv[1]) if len(sys.argv) > 1 else os.path.join(os.path.expanduser("~"), ".llm_harness", "harness.py")
 ENV = {k: v for k, v in os.environ.items() if not k.startswith(("LLM_HARNESS_", "CLAUDE_CODE", "CODEX_", "OPENCODE")) or k in ("LLM_HARNESS_SELF", "LLM_HARNESS_BIN")}
-ENV.update(LLM_HARNESS_HOME=tempfile.mkdtemp(prefix="harness-guard-home-"), LLM_SKIP_DOCKER="1", LLM_HARNESS_FETCH="0")
+# Comment: LLM_HARNESS_ROLE stands in for a recorded role, which the role gate asks of every session that changes something (PM-292); role_gate_test checks the gate itself
+ENV.update(LLM_HARNESS_ROLE="developer", LLM_HARNESS_HOME=tempfile.mkdtemp(prefix="harness-guard-home-"), LLM_SKIP_DOCKER="1", LLM_HARNESS_FETCH="0")
 GIT = ["git", "-c", "user.name=t", "-c", "user.email=t@t"]
 RESULTS = []
 

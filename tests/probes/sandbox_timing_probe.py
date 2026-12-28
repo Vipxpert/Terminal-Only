@@ -34,7 +34,7 @@ if __name__ == "__main__":
     timed("git status --porcelain in the workspace", lambda: cmd(["git", "status", "--porcelain"], ws))
     timed("git worktree list", lambda: cmd(["git", "worktree", "list"], ws))
     timed("git rev-parse HEAD", lambda: cmd(["git", "rev-parse", "HEAD"], ws))
-    timed("list the workspace's .git/llm_harness", lambda: "%d entries" % len(os.listdir(os.path.join(ws, ".git", "llm_harness"))))
+    timed("list the workspace's .git/terminal-only", lambda: "%d entries" % len(os.listdir(os.path.join(ws, ".git", "terminal-only"))))
     timed("powershell -NoProfile -Command 1", lambda: cmd(["powershell", "-NoProfile", "-Command", "1"]))
     timed("pwsh -Command 1 (with its profile)", lambda: cmd(["pwsh", "-Command", "1"]))
     timed("pwsh -NoProfile -Command 1", lambda: cmd(["pwsh", "-NoProfile", "-Command", "1"]))

@@ -67,12 +67,12 @@ mod posix {
 
 static ANSI_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\x1b\[[0-9;?]*[A-Za-z]").unwrap());
 
-/// sys.stdout as a Write: every byte goes through write_out, so a capture or a swapped stdout sees it (PM-030).
+/// The terminal as a Write: a capture sees what is written (PM-030), else it goes to the screen at once.
 pub struct OutStream;
 
 impl Write for OutStream {
     fn write(&mut self, b: &[u8]) -> std::io::Result<usize> {
-        write_out(&String::from_utf8_lossy(b));
+        crate::engine::r1::tee::screen_write(&String::from_utf8_lossy(b));
         Ok(b.len())
     }
     fn flush(&mut self) -> std::io::Result<()> {

@@ -44,9 +44,9 @@ with tempfile.TemporaryDirectory() as base:
     for n in ("a.txt", "b.txt"):
         with open(os.path.join(ws, n), "w") as f:
             f.write("needle\n")
-    run("other", "@WORK_MODE solo", "@CAMPAIGN sweep | done = LEGENDWORD; keep = stays", e=env)
     prompt("p1")
     run("me", "@LIST_DIR /")
+    run("other", "@WORK_MODE solo", "@CAMPAIGN sweep | done = LEGENDWORD; keep = stays", e=env)
     long_text = "START " + "word " * 60 + "TAILWORD"
     sent = run("other", "@MESSAGE me | " + long_text + " | wait none", e=env)
 

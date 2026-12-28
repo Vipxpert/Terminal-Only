@@ -350,6 +350,19 @@ pub fn fitting_recommendation(p: &Value, review: bool) -> Option<(String, String
     strs(vget(p, "desk_cmds")).iter().filter_map(|a| ASK_RECOMMEND_RE.captures(a).map(|m| (m[1].to_lowercase(), m[2].trim().to_string()))).find(|(k, _)| REVIEW_RECOMMEND_KEYS.contains(&k.as_str()) == review)
 }
 
+/// The y or n recommendation written for one request of the script (its @DESK line without '@DESK', '' for the script itself): the nearest line before it, or after it in a script that puts each recommendation behind its request.
+// Comment (decision): 2026-12-28: a merge and a push in one script both showed the merge's reason, since every request read the script's first recommendation
+pub fn recommendation_for(p: &Value, request: &str) -> Option<(String, String)> {
+    let order = strs(vget(p, "desk_order"));
+    let rec = |a: &String| ASK_RECOMMEND_RE.captures(a).map(|m| (m[1].to_lowercase(), m[2].trim().to_string())).filter(|(k, _)| !REVIEW_RECOMMEND_KEYS.contains(&k.as_str()));
+    let found = order.iter().position(|a| a == request).and_then(|at| {
+        let before = order[..at].iter().rev().find_map(rec);
+        let after = order[at + 1..].iter().find_map(rec);
+        if order.first().is_some_and(|a| a.starts_with("--recommend")) { before.or(after) } else { after.or(before) }
+    });
+    found.or_else(|| fitting_recommendation(p, false))
+}
+
 /// Refuse a request to the user that does not say which key the chat recommends and why; nothing is queued then. -> True when it was refused.
 // Comment (decision): owner 2026-12-24: a --trust review sent with '@DESK --trust review' and a pull sent with '@DESK' both reached the tab with no recommendation, since only a commit or a merge asked for one; every way into the desk tab now goes through this one check
 pub fn desk_unrecommended(p: &Value, what: &str, review: bool) -> bool {
@@ -379,8 +392,8 @@ pub fn recommend_ahead(p: &Value) {
 }
 
 /// Keep the recommended answer on a queued request, so the tab shows it beside the keys.
-pub fn keep_recommendation(item: &mut Value, p: &Value) {
-    if let Some((k, why)) = fitting_recommendation(p, false) {
+pub fn keep_recommendation(item: &mut Value, p: &Value, request: &str) {
+    if let Some((k, why)) = recommendation_for(p, request) {
         item["recommend"] = json!({"key": k, "why": why});
         let _ = save_json(Path::new(&desk_item_path(item)), item);
     }
@@ -609,12 +622,14 @@ pub fn desk_send_cmd(p: &mut Value, args: &str) -> bool {
     let ws = cwd();
     makedirs(&desk_dir());
     // Comment (order): verify/open the desk tab before queuing a fresh command item so an older-stamp tab cannot grab it during desk_open()'s restart wait
-    if !desk_open(&session, &ws).map(|v| truthy(&v)).unwrap_or(false) {
+    let opened = desk_open(&session, &ws).map(|v| truthy(&v)).unwrap_or(false);
+    let rec = load_json(Path::new(&desk_tab_path(&session)), json!({}));
+    if !opened && desk_tab_alive(if rec.is_object() { &rec } else { &Value::Null }) {
         print(&format!("  [REFUSED] @DESK {}: no desk tab could open: hand the user the ready command {} --workspace '{}' {}", args, harness_call(shell), ws, args));
         return false;
     }
     let existing = desk_queued_same(&session, &format!("@DESK {args}"));
-    let item = match existing {
+    let mut item = match existing {
         Some(i) => {
             print(&desk_same_note(&i));
             i
@@ -623,7 +638,14 @@ pub fn desk_send_cmd(p: &mut Value, args: &str) -> bool {
     };
     let mut item = item;
     if !review {
-        keep_recommendation(&mut item, p);
+        keep_recommendation(&mut item, p, args.trim());
+    }
+    if !opened && vget(&item, "unseen").as_bool() != Some(true) {
+        item["unseen"] = json!(true);
+        let _ = save_json(Path::new(&desk_item_path(&item)), &item);
+    }
+    if crate::engine::r2::deskguard::desk_waits_unseen(&item, &session, &ws, &format!("the harness command '{args}'")) {
+        return true;
     }
     print(&format!("  [DESK] the harness command '{args}' went to the tab 'chat {session}' of this project's desk window; the user runs it there with y (or cancels with n) and answers its own questions at that console."));
     let wait = std::env::var("LLM_HARNESS_DESK_WAIT").ok().filter(|v| !v.is_empty()).and_then(|v| v.parse::<f64>().ok()).unwrap_or(900.0);
@@ -669,6 +691,15 @@ mod tests {
         assert_eq!(fitting_recommendation(&both, false), Some(("y".into(), "a".into())), "each request reads the line that fits it");
         assert_eq!(fitting_recommendation(&both, true), Some(("c".into(), "b".into())));
         assert_eq!(fitting_recommendation(&json!({"desk_cmds": ["--recommend y | x"]}), true), None, "a y or n key does not answer a review");
+        let why = |lines: &[&str], req: &str| {
+            let text = lines.iter().map(|l| format!("@DESK {l}")).collect::<Vec<_>>().join("\n");
+            recommendation_for(&Value::Object(crate::engine::r1::payload::parse_payload(&text)), req).map(|r| r.1)
+        };
+        let lead = ["--recommend y | one", "--run a", "--recommend n | two", "--run b", "--run c"];
+        assert_eq!([why(&lead, "--run a"), why(&lead, "--run b"), why(&lead, "--run c")], [Some("one".into()), Some("two".into()), Some("two".into())]);
+        let trail = ["--run a", "--recommend y | one", "--run b", "--recommend y | two"];
+        assert_eq!([why(&trail, "--run a"), why(&trail, "--run b")], [Some("one".into()), Some("two".into())]);
+        assert_eq!(why(&["--recommend c | review", "--run a", "--recommend y | run"], "--run a"), Some("run".into()), "a review's key never stands for a y or n question");
         assert_eq!(desk_keys_hint(&json!({"script": "@GIT_PULL", "recommend": {"key": "y", "why": "3 commits"}})), "y runs it as you | n cancels it | THE CHAT RECOMMENDS y: 3 commits");
         assert_eq!(desk_keys_hint(&json!({"script": "@GIT_PULL"})), "y runs it as you | n cancels it");
         assert_eq!(desk_not_applied(&["  [MISMATCH] /a | Scope: x".into()]), Some("mismatch".into()));

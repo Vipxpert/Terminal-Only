@@ -39,7 +39,9 @@ pub fn swarm_compact_move(name: &str, w: &Value, old: &str, new: &str) {
         rec["host_session_id"] = json!(new);
         save_trust(&key, Some(rec));
     }
-    let mut reg = obj(load_json(Path::new(&sessions_path()), json!({})));
+    // Comment (decision): PM-257: the leader runs this, and its sessions_path() is the leader's registry, while the worker's own rules anchor lives in its worktree's registry, which its next run reads
+    let sp = worker_sessions_path(w);
+    let mut reg = obj(load_json(Path::new(&sp), json!({})));
     if let Some(r) = reg.get_mut(name).filter(|r| r.is_object()) {
         for k in ["l1_anchor", "l1_token", "turn_seen", "l1_shown_full"] {
             r.as_object_mut().unwrap().remove(k);
@@ -47,8 +49,22 @@ pub fn swarm_compact_move(name: &str, w: &Value, old: &str, new: &str) {
         r["l1_compact_turns"] = json!(0);
         r["host_session_id"] = json!(new);
         r["compacted_reason"] = json!("COMPACTED: the harness cut the old standing-rule prints out of this worker's history, so the rules print in full again");
-        let _ = save_json(Path::new(&sessions_path()), &reg);
+        let _ = save_json(Path::new(&sp), &reg);
     }
+}
+
+/// The session registry in a worker's own worktree: the roster's git_dir, else what git says the worktree's git folder is, else this checkout's.
+pub fn worker_sessions_path(w: &Value) -> String {
+    let mut gd = vtext(vget(w, "git_dir"));
+    let wt = vtext(vget(w, "worktree"));
+    if gd.is_empty() && !wt.is_empty() && Path::new(&wt).is_dir() {
+        if let Ok(o) = Command::new("git").args(["-C", &wt, "rev-parse", "--absolute-git-dir"]).stdin(Stdio::null()).stderr(Stdio::null()).output() {
+            if o.status.success() {
+                gd = String::from_utf8_lossy(&o.stdout).trim().to_string();
+            }
+        }
+    }
+    if gd.is_empty() { sessions_path() } else { crate::storage::state_file(&gd, &["sessions.json"]) }
 }
 
 /// Start a worker run detached, its output appended to its log. -> (pid, None) or (None, why).
@@ -103,7 +119,7 @@ pub const SWARM_CONTINUE_MAX: i64 = 60;
 
 /// The run files this worker has saved, in its own worktree's git folder.
 pub fn swarm_runs(w: &Value) -> HashSet<String> {
-    py_glob(&join(&[&vtext(vget(w, "git_dir")), "llm_harness", "runs", "*.json"])).into_iter().collect()
+    py_glob(&crate::storage::state_file(&vtext(vget(w, "git_dir")), &["runs", "*.json"])).into_iter().collect()
 }
 
 /// The harness runs this worker saved that are not among before, oldest first, each a dict with its id, output and payload.
@@ -496,18 +512,39 @@ mod tests {
         assert_eq!(agy_stream_args(&a), (vec!["agy".to_string(), "--log-file".into(), "f".into()], Some("hi".into()), Some("c1".into())));
         assert_eq!(swarm_env("lead", "w")["LLM_HARNESS_SWARM_WORKER"], "lead/w");
         let d = std::env::temp_dir().join(format!("r3run-{}", uuid4_hex()));
-        crate::storage::make_dirs(d.join("llm_harness/runs")).unwrap();
+        crate::storage::make_dirs(d.join("terminal-only/runs")).unwrap();
         let log = d.join("w.log");
         std::fs::write(&log, "a\n\n  b  \nPrint mode: conversation=abc-1, x\nPrint mode: conversation=zz9\n").unwrap();
         let w = json!({"log": log.to_string_lossy(), "host": "antigravity", "git_dir": d.to_string_lossy()});
         assert_eq!(swarm_log_tail(&w, Some(2)), "    | Print mode: conversation=abc-1, x\n    | Print mode: conversation=zz9");
         assert_eq!(swarm_host_conversation(&w).as_deref(), Some("zz9"));
         assert_eq!(swarm_host_conversation(&json!({"host": "codex"})), None);
-        std::fs::write(d.join("llm_harness/runs/0002.json"), "{\"id\": \"S-2\"}").unwrap();
-        std::fs::write(d.join("llm_harness/runs/0001.json"), "{\"id\": \"S-1\"}").unwrap();
+        std::fs::write(d.join("terminal-only/runs/0002.json"), "{\"id\": \"S-2\"}").unwrap();
+        std::fs::write(d.join("terminal-only/runs/0001.json"), "{\"id\": \"S-1\"}").unwrap();
         let ids: Vec<String> = swarm_new_runs(&w, &HashSet::new()).iter().map(|r| vtext(&r["id"])).collect();
         assert_eq!(ids, vec!["S-1", "S-2"]);
         assert!(SWARM_CUT_OFF_RE.is_match("waiting for 2 background tasks"));
         let _ = std::fs::remove_dir_all(&d);
+    }
+}
+
+#[cfg(test)]
+mod compact_move_tests {
+    use super::*;
+
+    #[test]
+    fn the_anchor_is_cleared_in_the_workers_own_registry() {
+        let dir = std::env::temp_dir().join(format!("compact_move_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let gd = dir.join("gitdir");
+        std::fs::create_dir_all(gd.join("terminal-only")).unwrap();
+        let own = gd.join("terminal-only").join("sessions.json");
+        std::fs::write(&own, json!({"w-compact-pm257": {"host_session_id": "old-pm257", "l1_anchor": "x", "turn_seen": 3}}).to_string()).unwrap();
+        let w = json!({"worktree": dir.join("wt").to_string_lossy(), "git_dir": gd.to_string_lossy()});
+        swarm_compact_move("w-compact-pm257", &w, "old-pm257", "new-pm257");
+        let rec = load_json(&own, json!({}))["w-compact-pm257"].clone();
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(rec.get("l1_anchor").is_none() && rec.get("turn_seen").is_none(), "PM-257: the worker's own registry forgets the anchor: {rec}");
+        assert_eq!(rec["host_session_id"], "new-pm257");
     }
 }

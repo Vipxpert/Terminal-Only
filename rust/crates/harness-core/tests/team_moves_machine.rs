@@ -29,14 +29,15 @@ impl Pc {
 
     fn run(&self, dir: &Path, envs: &[(&str, &str)], sess: &str, body: &str) -> String {
         let mut p = self.engine(dir, envs, &[]).stdin(Stdio::piped()).spawn().unwrap();
-        let text = format!("@SCRIPT [C: move test]\n@WORKSPACE {}\n@SESSION {sess} | {sess} work\n{body}\n", dir.display());
+        // Comment: the role gate refuses edits, commits and merges until the session has picked a role; @ROLE counts in the same script. A role in its own words, since a test's engine has no workflow_commands.txt beside it and so knows no catalogue role
+        let text = format!("@SCRIPT [C: move test]\n@WORKSPACE {}\n@SESSION {sess} | {sess} work\n@ROLE fixture | delivers the test's change | ends when the test ends\n{body}\n", dir.display());
         p.stdin.take().unwrap().write_all(text.as_bytes()).unwrap();
         let o = p.wait_with_output().unwrap();
         String::from_utf8_lossy(&o.stdout).into_owned() + &String::from_utf8_lossy(&o.stderr)
     }
 
     fn state(&self, f: &str) -> PathBuf {
-        self.ws.join(".git/llm_harness").join(f)
+        self.ws.join(".git/terminal-only").join(f)
     }
 }
 
@@ -84,7 +85,7 @@ fn a_team_goes_home_through_git() {
         git(&a.ws, &["worktree", "add", "-q", "-b", &format!("swarm/lead/{w}"), wt.to_str().unwrap()]);
         let gd = a.ws.join(".git/worktrees").join(w);
         let rec = json!({"aim": "check", "brief": "opened to check", "created_by": "lead", "job": "qa", "skills": ["s1"], "scope": {"aim": "check", "paths": [format!("{w}.txt")]}, "last_active": 1.0});
-        save(&gd.join("llm_harness/sessions.json"), json!({w: rec.clone()}));
+        save(&gd.join("terminal-only/sessions.json"), json!({w: rec.clone()}));
         reg[w] = rec;
         reg[w]["prefetch"] = json!(["@GIT_STATUS"]);
         roster[w] = json!({"leader": "lead", "host": "claude-code", "worktree": wt, "git_dir": gd, "branch": format!("swarm/lead/{w}"), "state": "running", "pid": 0});

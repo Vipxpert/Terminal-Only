@@ -87,7 +87,7 @@ def main():
               and m.get("dirty_files") == 1 and "scope" not in m and "host_session_id" not in m and "layer_pos" not in m, m)
 
         # Simulate Machine B: wipe local .git/llm_harness/sessions.json (fresh checkout after git pull)
-        local_sess = os.path.join(ws, ".git", "llm_harness", "sessions.json")
+        local_sess = os.path.join(ws, ".git", "terminal-only", "sessions.json")
         if os.path.isfile(local_sess):
             os.remove(local_sess)
 

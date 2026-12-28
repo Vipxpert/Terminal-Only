@@ -265,6 +265,18 @@ pub fn format_hook_json(agent: &str, decision: &HookDecision) -> Value {
     }
 }
 
+/// Notes this chat's transcript for @SAID from a prompt hook's input; silent, and nothing for a host whose transcript field is not confirmed.
+pub fn note_prompt_from_payload(agent: &str, v: &Value, sid: &str) {
+    // Comment (constraint): Claude Code puts a UserPromptSubmit hook's output into the chat, so this prints nothing and swallows every failure; only Claude Code's transcript_path is confirmed (leader PM-327), so no other host's field is guessed
+    if agent != "claude-code" {
+        return;
+    }
+    if let Some(t) = v["transcript_path"].as_str() {
+        let at = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+        let _ = harness_core::engine::r3::said::note_prompt(sid, t, at);
+    }
+}
+
 /// Evaluate `--hook-turn <agent>`: implements the silent-by-default Antigravity PreInvocation
 /// policy (silent on `continues` and bound Turn 2+ unless fresh, `HOST TRIM`, or desk run occurred).
 pub fn evaluate_new_turn_hook(
@@ -392,13 +404,16 @@ pub fn install_host_hooks(
     }
     let pretool_cmd = format!("\"{bin}\" --hook-pretool {agent}");
     let turn_cmd = format!("\"{bin}\" --hook-turn {agent}");
+    let stop_cmd = format!("\"{bin}\" --hook-stop {agent}");
+    // Comment (decision): Antigravity native hooks.json supports Stop (rootConversationId/conversationId) as of Dec 2026, so register --hook-stop for both Antigravity and Claude Code so desk tabs flip immediately to CHAT DONE
     let (target, patch) = match agent.trim().to_ascii_lowercase().as_str() {
         "antigravity" => (
             home_or_root.join(".gemini").join("config").join("hooks.json"),
             json!({
                 "llm-harness": {
                     "PreInvocation": [{"type": "command", "command": turn_cmd}],
-                    "PreToolUse": [{"matcher": "*", "hooks": [{"type": "command", "command": pretool_cmd}]}]
+                    "PreToolUse": [{"matcher": "*", "hooks": [{"type": "command", "command": pretool_cmd}]}],
+                    "Stop": [{"type": "command", "command": stop_cmd}]
                 }
             }),
         ),
@@ -407,7 +422,8 @@ pub fn install_host_hooks(
             json!({
                 "hooks": {
                     "PreToolUse": [{"matcher": "*", "hooks": [{"type": "command", "command": pretool_cmd}]}],
-                    "UserPromptSubmit": [{"hooks": [{"type": "command", "command": turn_cmd}]}]
+                    "UserPromptSubmit": [{"hooks": [{"type": "command", "command": turn_cmd}]}],
+                    "Stop": [{"hooks": [{"type": "command", "command": stop_cmd}]}]
                 }
             }),
         ),
@@ -430,7 +446,7 @@ pub fn install_host_hooks(
     };
     let is_claude = matches!(agent.trim().to_ascii_lowercase().as_str(), "claude-code" | "claude");
     if is_claude {
-        merge_dedup_claude_hooks(&mut existing, &pretool_cmd, &turn_cmd);
+        merge_dedup_claude_hooks(&mut existing, &pretool_cmd, &turn_cmd, &stop_cmd);
     } else if let (Some(dst_obj), Some(src_obj)) = (existing.as_object_mut(), patch.as_object()) {
         for (k, v) in src_obj {
             dst_obj.insert(k.clone(), v.clone());
@@ -486,7 +502,7 @@ fn is_llm_harness_hook_entry(entry: &Value) -> bool {
 
 /// Replace any existing Python or Rust llm_harness hook entries in Claude Code `settings.json`
 /// with a single native Rust PreToolUse + UserPromptSubmit pair, preserving non-harness hooks.
-fn merge_dedup_claude_hooks(existing: &mut Value, pretool_cmd: &str, turn_cmd: &str) {
+fn merge_dedup_claude_hooks(existing: &mut Value, pretool_cmd: &str, turn_cmd: &str, stop_cmd: &str) {
     if !existing.is_object() {
         *existing = json!({});
     }
@@ -522,11 +538,142 @@ fn merge_dedup_claude_hooks(existing: &mut Value, pretool_cmd: &str, turn_cmd: &
     if let Some(arr) = turn {
         arr.push(json!({"hooks": [{"type": "command", "command": turn_cmd}]}));
     }
+    let stop = hooks_obj
+        .entry("Stop")
+        .or_insert_with(|| json!([]))
+        .as_array_mut();
+    if let Some(arr) = stop {
+        arr.push(json!({"hooks": [{"type": "command", "command": stop_cmd}]}));
+    }
+}
+
+/// Extract host conversation/session ID from an Antigravity (native/portable) or Claude Code Stop payload
+/// and stamp `ended_at` in the workspace's `agent_turn.json` so desk tabs flip immediately to `CHAT DONE`.
+pub fn record_hook_stop(workspace: &Path, payload: &Value, now_secs: f64) -> bool {
+    let sid = payload
+        .get("rootConversationId")
+        .or_else(|| payload.get("conversationId"))
+        .or_else(|| payload.get("session_id"))
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    let Some(sid) = sid else {
+        return false;
+    };
+    let state_dir = harness_core::storage::own_state_dir(workspace);
+    let _ = harness_core::storage::make_dirs(&state_dir);
+    let turn_path = state_dir.join("agent_turn.json");
+    let mut data: Value = fs::read_to_string(&turn_path)
+        .ok()
+        .and_then(|s| serde_json::from_str(&s).ok())
+        .filter(|v: &Value| v.is_object())
+        .unwrap_or_else(|| json!({}));
+    if !data.get("hosts").map_or(false, Value::is_object) {
+        data["hosts"] = json!({});
+    }
+    let hosts = data["hosts"].as_object_mut().unwrap();
+    let rec = hosts.entry(sid.to_string()).or_insert_with(|| json!({}));
+    if !rec.is_object() {
+        *rec = json!({});
+    }
+    rec["ended_at"] = json!(now_secs);
+    fs::write(&turn_path, serde_json::to_string_pretty(&data).unwrap_or_default()).is_ok()
+}
+
+/// Inspect whether native Rust hooks (including Stop) are installed for a given host platform.
+/// Returns `(short_status_badge, human_detail)`.
+pub fn host_hook_status(home_or_root: &Path, agent: &str) -> (String, String) {
+    match agent.trim().to_ascii_lowercase().as_str() {
+        "antigravity" => {
+            let path = home_or_root.join(".gemini").join("config").join("hooks.json");
+            let Ok(raw) = fs::read_to_string(&path) else {
+                return ("not installed".into(), format!("No hooks file at {}. Press Enter to install Antigravity hooks.", path.display()));
+            };
+            let Ok(v) = serde_json::from_str::<Value>(&raw) else {
+                return ("invalid".into(), format!("Could not parse {}. Press Enter to reinstall.", path.display()));
+            };
+            let lh = &v["llm-harness"];
+            let has_turn = lh["PreInvocation"].to_string().contains("--hook-turn");
+            let has_pre = lh["PreToolUse"].to_string().contains("--hook-pretool");
+            let has_stop = lh["Stop"].to_string().contains("--hook-stop");
+            if has_turn && has_pre && has_stop {
+                ("installed".into(), format!("Active in {} (PreInvocation, PreToolUse, Stop). Press Enter to reinstall.", path.display()))
+            } else if has_turn || has_pre || has_stop {
+                ("outdated".into(), format!("Partial hooks in {} (missing {}). Press Enter to update.", path.display(), if !has_stop { "Stop" } else { "native hooks" }))
+            } else {
+                ("not installed".into(), format!("No llm-harness entry in {}. Press Enter to install.", path.display()))
+            }
+        }
+        "claude-code" | "claude" => {
+            let path = home_or_root.join(".claude").join("settings.json");
+            let Ok(raw) = fs::read_to_string(&path) else {
+                return ("not installed".into(), format!("No settings file at {}. Press Enter to install Claude Code hooks.", path.display()));
+            };
+            let Ok(v) = serde_json::from_str::<Value>(&raw) else {
+                return ("invalid".into(), format!("Could not parse {}. Press Enter to reinstall.", path.display()));
+            };
+            let h = &v["hooks"];
+            let has_pre = h["PreToolUse"].to_string().contains("--hook-pretool");
+            let has_turn = h["UserPromptSubmit"].to_string().contains("--hook-turn");
+            let has_stop = h["Stop"].to_string().contains("--hook-stop");
+            if has_pre && has_turn && has_stop {
+                ("installed".into(), format!("Active in {} (PreToolUse, UserPromptSubmit, Stop). Press Enter to reinstall.", path.display()))
+            } else if has_pre || has_turn || has_stop || raw.contains("auto_shell_hook") || raw.contains("harness.py") {
+                ("outdated".into(), format!("Older or partial hooks in {}. Press Enter to update and deduplicate.", path.display()))
+            } else {
+                ("not installed".into(), format!("No llm-harness hooks in {}. Press Enter to install.", path.display()))
+            }
+        }
+        other => ("unknown".into(), format!("Unsupported agent '{other}'.")),
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn stop_hook_installed_for_antigravity_and_records_ended_at() {
+        let tmp = std::env::temp_dir().join(format!("to-stop-hook-test-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&tmp);
+        let _ = fs::create_dir_all(tmp.join(".llm_harness"));
+        let hooks_file = install_host_hooks(&tmp, "antigravity", "C:/bin/llm_harness.exe").unwrap();
+        let cfg: Value = serde_json::from_str(&fs::read_to_string(&hooks_file).unwrap()).unwrap();
+        assert_eq!(cfg["llm-harness"]["Stop"][0]["command"], "\"C:/bin/llm_harness.exe\" --hook-stop antigravity");
+        assert_eq!(host_hook_status(&tmp, "antigravity").0, "installed");
+        assert_eq!(host_hook_status(&tmp, "claude-code").0, "not installed");
+
+        let payload = json!({
+            "hookEventName": "Stop",
+            "conversationId": "sub-1",
+            "rootConversationId": "root-conv-123",
+            "fullyIdle": true
+        });
+        assert!(record_hook_stop(&tmp, &payload, 1798000123.5));
+        let turn_path = harness_core::storage::own_state_dir(&tmp).join("agent_turn.json");
+        let saved: Value = serde_json::from_str(&fs::read_to_string(&turn_path).unwrap()).unwrap();
+        assert_eq!(saved["hosts"]["root-conv-123"]["ended_at"], json!(1798000123.5));
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn the_prompt_hook_notes_claude_codes_transcript_and_no_other_hosts() {
+        let root = std::env::temp_dir().join(format!("hook-said-{}", std::process::id()));
+        let prev = std::env::var("LLM_HARNESS_HOME").ok();
+        std::env::set_var("LLM_HARNESS_HOME", &root);
+        let v = json!({"session_id": "s-1", "transcript_path": "/p/s-1.jsonl", "prompt": "hi", "hook_event_name": "UserPromptSubmit"});
+        note_prompt_from_payload("codex", &v, "s-1");
+        assert!(!root.join("said").join("s-1.json").exists(), "no other host's field is guessed");
+        note_prompt_from_payload("claude-code", &v, "s-1");
+        let rec: Value = serde_json::from_str(&std::fs::read_to_string(root.join("said").join("s-1.json")).unwrap()).unwrap();
+        assert_eq!(rec["transcript"], "/p/s-1.jsonl");
+        assert!(!rec.to_string().contains("hi\""), "the prompt's text is never kept: {rec}");
+        let _ = std::fs::remove_dir_all(&root);
+        match prev {
+            Some(p) => std::env::set_var("LLM_HARNESS_HOME", p),
+            None => std::env::remove_var("LLM_HARNESS_HOME"),
+        }
+    }
 
     #[test]
     fn new_turn_hook_stays_silent_on_continues_and_bound_turn_2() {
@@ -769,7 +916,9 @@ mod tests {
         let saved: Value = serde_json::from_str(&fs::read_to_string(&p).unwrap()).unwrap();
         let hooks = saved["hooks"].as_object().unwrap();
         assert!(!hooks.contains_key("SessionStart"), "stale SessionStart hook should be removed");
-        assert!(!hooks.contains_key("Stop"), "stale Stop auto_shell_hook.cmd should be removed");
+        let stop = hooks["Stop"].as_array().unwrap();
+        assert_eq!(stop.len(), 1, "expected stale Stop auto_shell_hook.cmd replaced by 1 native Stop hook, got {stop:?}");
+        assert!(stop[0].to_string().contains("--hook-stop claude-code") && !stop[0].to_string().contains("auto_shell_hook.cmd"));
         assert!(hooks.contains_key("Notification"), "non-harness user hook should be preserved");
         let pre = hooks["PreToolUse"].as_array().unwrap();
         assert_eq!(pre.len(), 2, "expected user custom hook + 1 native PreToolUse hook, got {pre:?}");

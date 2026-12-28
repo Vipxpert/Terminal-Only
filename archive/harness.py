@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# /llm_harness/harness.py
+# /llm_harness/archive/harness.py
 # llm_harness: declarative patch / probe / undo / git harness for LLM-driven edits.
 # Stdlib only, OS-agnostic, pure-ASCII source. Reads one payload from stdin per run.
 # Install: save next to workflow_commands.txt in one folder (e.g. ~/.llm_harness), then run:

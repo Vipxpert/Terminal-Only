@@ -1,4 +1,4 @@
-// /llm_harness.swarm-readme-intro-integrate/rust/crates/harness-core/src/engine/r2/sessiontree.rs
+// /llm_harness/rust/crates/harness-core/src/engine/r2/sessiontree.rs
 // harness.py 7992-8178: the last footer session rules (LENT, BORROWING, MILESTONES, OTHER SESSIONS) and the session tree as data and text.
 
 use super::advisors::*;
@@ -85,7 +85,34 @@ pub fn _foot_others(_why: &str) -> Value {
     let my_unclaimed: Vec<String> = others.iter().filter(|(_, r)| truthy(vget(r, "unclaimed")) && session_owned_by_me(r, None)).map(|(n, _)| n.clone()).collect();
     let unc = if my_unclaimed.is_empty() { String::new() } else { format!("; UNCLAIMED, waiting for a new chat: {}", my_unclaimed.join(", ")) };
     let gl = if gloss_due("OTHER SESSIONS") { format!(" | {}", vstr(vget(&GLOSSARY, "OTHER SESSIONS"))) } else { String::new() };
-    json!(format!("OTHER SESSIONS: {} ({} active): {}{}{}", others.len(), active, names, unc, gl))
+    let peer_list = {
+        let mut aliases: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
+        let cur = crate::engine::r3::peers::_norm_ws(&abspath("."));
+        let pdoc = load_json(std::path::Path::new(&crate::engine::r3::peers::peers_path()), json!({"peers": {}}));
+        if let Some(o) = vget(&pdoc, "peers").as_object() {
+            for (k, info) in o {
+                let p = if info.is_object() { vtext(vget(info, "path")) } else { py_str(info) };
+                if !p.is_empty() && crate::engine::r3::peers::_norm_ws(&p) != cur {
+                    aliases.insert(k.clone());
+                }
+            }
+        }
+        let fdoc = load_json(std::path::Path::new(&crate::engine::r3::directives::folders_path()), json!({"folders": {}}));
+        if let Some(o) = vget(&fdoc, "folders").as_object() {
+            for (k, info) in o {
+                let p = vtext(vget(info, "path"));
+                if !p.is_empty() && crate::engine::r3::peers::_norm_ws(&p) != cur {
+                    aliases.insert(k.clone());
+                }
+            }
+        }
+        if aliases.is_empty() {
+            String::new()
+        } else {
+            format!(" | PEERS: {} (@MESSAGE <peer>:<session>)", aliases.into_iter().collect::<Vec<_>>().join(", "))
+        }
+    };
+    json!(format!("OTHER SESSIONS: {} ({} active): {}{}{}{}", others.len(), active, names, unc, peer_list, gl))
 }
 
 /// The sessions as a tree, from the registry alone: [(depth, name, record, note)] in drawing order.

@@ -5,7 +5,7 @@ import subprocess
 import sys
 import tempfile
 
-HARNESS = os.path.abspath("harness.py")
+HARNESS = os.path.abspath(sys.argv[1] if len(sys.argv) > 1 else os.path.join("archive", "harness.py"))
 
 
 def run_script(ws, session, title, body):

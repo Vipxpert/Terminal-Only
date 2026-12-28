@@ -32,7 +32,7 @@ def main():
         open(os.path.join(ws, f), "w").write("one\n")
     git(ws, "add", "-A")
     git(ws, "commit", "-q", "-m", "start")
-    out = run(ws, "alpha", "@LIST_DIR /")
+    out = run(ws, "beta", "@LIST_DIR /")
     check("a clean project with no session in the middle of something says none in one line", "=== UNFINISHED WORK: none" in out and "=== UNFINISHED WORK (" not in out, out[-1500:])
     run(ws, "alpha", "@SCOPE alpha work | a.txt", "@TEXT_REPLACE /a.txt", "=== OLD ===", "one", "=== NEW ===", "two", "=== END ===")
     open(os.path.join(ws, "b.txt"), "w").write("new\n")

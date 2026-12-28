@@ -68,7 +68,9 @@ pub fn merge_sessions(src: &str, dst: &str) -> Result<(), String> {
             }
         }
         if moved_notes > 0 {
-            write_workspace_notes(&notes, next_id, None);
+            if let Err(e) = write_workspace_notes(&notes, next_id, None) {
+                print(&format!("  [NOTE ERROR] {e}"));
+            }
         }
         let vdata = load_json(Path::new(&verdicts_path()), json!({}));
         if let Some(verdicts) = vdata.get("verdicts").and_then(|v| v.as_object()) {
@@ -117,6 +119,10 @@ pub fn merge_sessions(src: &str, dst: &str) -> Result<(), String> {
         }
         if let Some(f) = src_facts {
             reg[dst]["handoff"] = f;
+        }
+        // Comment (order): the taker's next script runs the reads (r3/fallback.rs), since this one is past its session step
+        if let Some(sr) = src_rec.as_ref().filter(|r| truthy(vget(r, "trail"))) {
+            reg[dst]["taken_over"] = json!({"name": src, "trail": sr["trail"], "scope": vget(sr, "scope")});
         }
         let mf: BTreeSet<String> = strs(vget(&reg[dst], "merged_from")).into_iter().chain([src.to_string()]).collect();
         reg[dst]["merged_from"] = json!(mf.into_iter().collect::<Vec<_>>());
@@ -490,6 +496,7 @@ mod tests {
 
     #[test]
     fn clip_bits() {
+        let _g = crate::engine::suite_ports::SERIAL.lock().unwrap_or_else(|e| e.into_inner());
         let t: HashMap<u32, u32> = [(5, 4), (4, 3), (3, 4)].into_iter().collect();
         assert_eq!(ancestors(5, &t), [4, 3].into_iter().collect());
         assert!(ancestors(9, &t).is_empty());

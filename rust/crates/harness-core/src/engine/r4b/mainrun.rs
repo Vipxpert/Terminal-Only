@@ -135,7 +135,9 @@ fn main_run() -> Result<i32, String> {
     // Comment (decision): every command that works on a project (a script on stdin, --workspace, --shell) is captured once here, so offer_copy at the end copies its output the same way for all of them (--trust, --agent-allow, --steward, the handshake, a script); the menu and the launcher run many things over a long time and stay uncaptured
     if !(has(&argv, "--menu") || has(&argv, "--launch")) && (has(&argv, "--workspace") || has(&argv, "--shell") || !stdin_tty) {
         tee_install();
-        if agent_mode() && experimental_context() && env("LLM_HARNESS_DESK_SESSION").map_or(true, |s| s.is_empty()) && env("LLM_HARNESS_NO_PAGE").map_or(true, |s| s.is_empty()) {
+        // Comment (decision): PM-454 (owner via the leader, 2026-12-24): the host's limit does not depend on our mode: in the plain mode a lone @L1_REFRESH wrote one 75 KB output to Claude Code, which kept a 2 KB preview; the output is held and paged for every host whose limit is known (OUTPUT_BUDGET is Claude Code's), and the experimental switch still holds it for the others, as before; a person at a terminal is no host
+        let limit_known = crate::engine::r3::agentrun::host_name() == "claude-code";
+        if agent_mode() && (limit_known || experimental_context()) && env("LLM_HARNESS_DESK_SESSION").map_or(true, |s| s.is_empty()) && env("LLM_HARNESS_NO_PAGE").map_or(true, |s| s.is_empty()) {
             tee_hold();
         }
     }
@@ -149,9 +151,12 @@ fn main_run() -> Result<i32, String> {
     if has(&argv, "--merge-memory") { return sys_exit(merge_memory_cli(&after("--merge-memory"))); }
     if has(&argv, "--check") { check_cli()?; return Ok(0); }
     if has(&argv, "--steward") { steward_cli(); return Ok(0); }
+    if has(&argv, "--pace") { pace_cli(); return Ok(0); }
     if has(&argv, "--step") { step_cli(); return Ok(0); }
     if has(&argv, "--work-mode") { solo_cli(); return Ok(0); }
     if has(&argv, "--session-role") { session_role_cli()?; return Ok(0); }
+    if has(&argv, "--session-name") { crate::engine::r3::roledirs::session_name_cli()?; return Ok(0); }
+    if has(&argv, "--git-holder") { crate::engine::r2::githolder::git_holder_cli()?; return Ok(0); }
     if has(&argv, "--contract-close") { contract_close_cli()?; return Ok(0); }
     if has(&argv, "--group") { crate::engine::r3::groups::group_cli()?; return Ok(0); }
     if has(&argv, "--swarm-hosts") { swarm_hosts_cli(); return Ok(0); }
@@ -203,6 +208,7 @@ fn main_run() -> Result<i32, String> {
     if has(&argv, "--pick") { pick_cli(); return Ok(0); }
     if has(&argv, "--tell") { tell_cli(); return Ok(0); }
     if has(&argv, "--unfinished") { unfinished_cli(); return Ok(0); }
+    if has(&argv, "--context-view") { return Ok(crate::engine::r3::ctxview::context_view_cli()); }
     if has(&argv, "--peer") { peer_cli(); return Ok(0); }
     if has(&argv, "--merge") { merge_session_cli()?; return Ok(0); }
     for flag in ["--release", "--unbrake"] {
@@ -212,6 +218,12 @@ fn main_run() -> Result<i32, String> {
         }
     }
     if has(&argv, "--grant") || has(&argv, "--revoke") { grant_cli()?; return Ok(0); }
+    if has(&argv, "--allow-parked") { return crate::engine::r1::footer_more::allow_parked_branch_cli(); }
+    if has(&argv, "--backup") { return crate::maintenance::backup_cli(); }
+    if has(&argv, "--restore") { return crate::maintenance::restore_cli(); }
+    if has(&argv, "--reset-project") { return crate::maintenance::reset_project_cli(); }
+    if has(&argv, "--reset-harness") { return crate::maintenance::reset_harness_cli(); }
+    if has(&argv, "--uninstall") { return crate::maintenance::uninstall_cli(); }
     if has(&argv, "--confirm-verdict") { confirm_verdict_cli(); return Ok(0); }
     // Comment (decision): a bare call at a terminal opens the menu; any flag, a piped script and --workspace keep their exact behaviour, since chats and host apps rely on that output; --menu asks for the menu explicitly, for a launcher or a test
     if has(&argv, "--menu") || (argv.len() == 1 && stdin_tty) {
@@ -242,6 +254,7 @@ fn main_run() -> Result<i32, String> {
     }
     start_tty_focus(false);
     let mut p = Value::Object(parse_payload(&raw_txt));
+    mark_wait_only(&p);
     if agent_mode() {
         // Comment (decision): @SESSIONS only lists, and the footer itself tells chats to use it, yet a read-only script holding it went to the desk for y or n (Gemini, 2026-12-12); N011 blocks managing sessions, not reading them
         let blocked = ["@SPLIT", "@BORROW", "@RECLAIM", "@UNCLAIM", "@TAKEOVER", "@CHAT_LINK", "@DELEGATE", "@SCOPE_REQUEST", "@MESSAGE", "@RETURN", "@BRAKE", "@BRAKE_ACK", "@SIDE"];
@@ -281,11 +294,17 @@ fn main_run() -> Result<i32, String> {
             return Ok(0);
         }
     }
-    script_run(p, raw_txt, shell)
+    let me_due = vtext(vget(&p, "session"));
+    let rc = script_run(p, raw_txt, shell);
+    // Comment (order): an approved rename moves the session's record, so it is taken only after the whole run, never while later steps still read the record under the old name
+    if !me_due.is_empty() {
+        crate::engine::r3::roledirs::rename_when_due(&me_due);
+    }
+    rc
 }
 
 /// The branch HEAD names, read from the repository's HEAD file as 'git rev-parse --abbrev-ref HEAD' prints it ("HEAD" when detached); None when there is no readable HEAD file.
-fn head_file_branch(root: &Path) -> Option<String> {
+pub(crate) fn head_file_branch(root: &Path) -> Option<String> {
     let dot = root.join(".git");
     let git_dir = if dot.is_dir() {
         dot
@@ -384,16 +403,42 @@ fn script_run(mut p: Value, mut raw_txt: String, shell: String) -> Result<i32, S
             println!("  (no @WORKSPACE line: session {s} is registered in {d}, so it runs there)");
             place = Some(d);
         }
+    } else if place.is_none() {
+        static REDO_LINE: std::sync::LazyLock<Regex> = std::sync::LazyLock::new(|| Regex::new(r"(?m)^@REDO\s+(\d+)\s*$").unwrap());
+        if let Some(cap) = REDO_LINE.captures(&raw_txt) {
+            if let Ok(num) = cap[1].parse::<i64>() {
+                let mut d = abspath(".");
+                while !d.is_empty() && !(isdir(&join(&[&d, crate::storage::project_dir_name(Path::new(&d))])) || Path::new(&join(&[&d, ".git"])).exists()) {
+                    d = if dirname(&d) != d { dirname(&d) } else { String::new() };
+                }
+                if !d.is_empty() && !is_install_home(&d) {
+                    let pat = format!("{num:06}_*.json");
+                    let run_dirs = [
+                        crate::storage::state_file(&join(&[&d, ".git"]), &["runs"]),
+                        join(&[&d, crate::storage::project_dir_name(Path::new(&d)), "runs"]),
+                    ];
+                    if run_dirs.iter().any(|rd| !crate::engine::mainrun::py_glob(&join(&[rd, &pat])).is_empty()) {
+                        println!("  (no @WORKSPACE line: script {num} is saved in {d}, so @REDO runs there)");
+                        place = Some(d);
+                    }
+                }
+            }
+        }
     }
     let err = enter_workspace(place.as_deref());
     if !err.is_empty() {
         println!("  [REFUSED] {err} Nothing was run.");
         // Comment (decision): with no workspace there is no session and no state, so the footer would print every standing rule and note again on each refusal; the refusal and one pointer are enough, and a run with a workspace prints the rules as usual
-        println!("  -> add '@WORKSPACE <project folder>' as line 2 of the payload (see the SYNTAX CARD, or @HELP SCRIPT); the standing rules print on the next run that has one.");
+        println!("  -> add '@WORKSPACE <project folder>' as line 2 of the payload (see the SYNTAX CARD, or @HELP REDO); the standing rules print on the next run that has one.");
         return Ok(0);
     }
     println!("  Workspace: {} | {}", abspath("."), mode_label());
     *RUN_WORKSPACE.lock().unwrap() = abspath(".");
+    if g(&MODE) == "git" {
+        if let Some(st) = crate::engine::r1::footer_git::upstream_early() {
+            println!("{}", crate::engine::r1::footer_git::new_commits_line(&st));
+        }
+    }
     resolve_auto_tree_ops_with(&mut p, &|s| crate::engine::r1::tree::tree_find_sync_target(s));
     // Comment (decision): a low-tier model in Antigravity often leaves out @SESSION after its first script (2026-12-07), and a session-less run reprinted every standing rule since the once-per-prompt briefing is kept per session; an auto-shell script with no @SESSION now continues the session its own host chat last used, and only while that session is still bound to this host id, so a new chat never takes over another chat's session unseen
     if agent_mode() && !t(&p, "session") && !t(&p, "side") {
@@ -450,6 +495,44 @@ fn script_run(mut p: Value, mut raw_txt: String, shell: String) -> Result<i32, S
     for pk in arr(&p, "picks") {
         git_pick_directive(&mut p, &pk);
     }
+    // Comment (invariant): expand @REDO before role_hold, desk_cmds/COMMIT_RECOMMEND, WORK MODE, tree-prune, desk_send, and untrusted-edit guards so a @REDO targeting a @GIT_COMMIT + @DESK --recommend, edit, tree_sync, or desk_ops script sees its expanded directives and cannot bypass guards
+    name_session(&p);
+    if Regex::new(r"(?m)^@REDO\s+\d+\s*$").unwrap().is_match(&raw_txt) {
+        let (txt, redo_err) = expand_redo(&raw_txt);
+        if let Some(e) = redo_err {
+            println!("  [REFUSED] {e}. Nothing was run.");
+            return footer(&state);
+        }
+        let prev_session = opt_str(&p, "session");
+        raw_txt = txt;
+        p = Value::Object(parse_payload(&raw_txt));
+        if !t(&p, "session") {
+            if let Some(s) = prev_session {
+                p["session"] = json!(s);
+            }
+        }
+        mark_wait_only(&p);
+        resolve_auto_tree_ops_with(&mut p, &|s| crate::engine::r1::tree::tree_find_sync_target(s));
+        name_session(&p);
+        println!("  [REDO] runs the saved text of an earlier script, with its corrections");
+    }
+    // Comment (decision): PM-335 (rename-qa, 2026-12-24): the desk path ran before the role gate, so the owner was asked to approve the work of a session with no role; before a role is picked only the owner's answer about the role itself reaches the desk
+    if agent_mode() && !t(&p, "role") && !t(&p, "side") {
+        if let Some(line) = crate::engine::r3::messages::carry_role(&vtext(vget(&p, "session"))) {
+            println!("{line}");
+        }
+    }
+    let role_hold = agent_mode() && crate::engine::r3::duty::desk_role_hold(&p);
+    if role_hold {
+        let (keep, drop): (Vec<String>, Vec<String>) = strs(vget(&p, "desk_cmds")).into_iter().partition(|a| a.starts_with("--session-role") || a.starts_with("--recommend"));
+        let runs = strs(vget(&p, "desk_runs"));
+        if !drop.is_empty() || !runs.is_empty() {
+            let what: Vec<String> = drop.iter().chain(runs.iter()).cloned().collect();
+            println!("  [REFUSED] ROLE NOT PICKED: '@DESK {}' did not go to the desk tab, since this session has no role yet: pick one first with '@ROLE <name>' (@ROLE list describes them); only the owner's answer about the role itself (--session-role) reaches the desk before that. Nothing was queued.", what.join("', '@DESK "));
+        }
+        p["desk_cmds"] = json!(keep);
+        p["desk_runs"] = json!([]);
+    }
     if agent_mode() && (t(&p, "desk_cmds") || t(&p, "desk_runs") || t(&p, "desk_takebacks")) {
         for tb in strs(vget(&p, "desk_takebacks")) {
             desk_take_back(&p, &tb);
@@ -470,20 +553,6 @@ fn script_run(mut p: Value, mut raw_txt: String, shell: String) -> Result<i32, S
             return footer(&state);
         }
     }
-    // Comment (invariant): expand @REDO before WORK MODE, tree-prune, desk_send, and untrusted-edit guards so a @REDO targeting an edit, tree_sync, or desk_ops script cannot bypass them
-    name_session(&p);
-    if Regex::new(r"(?m)^@REDO\s+\d+\s*$").unwrap().is_match(&raw_txt) {
-        let (txt, redo_err) = expand_redo(&raw_txt);
-        if let Some(e) = redo_err {
-            println!("  [REFUSED] {e}. Nothing was run.");
-            return footer(&state);
-        }
-        raw_txt = txt;
-        p = Value::Object(parse_payload(&raw_txt));
-        resolve_auto_tree_ops_with(&mut p, &|s| crate::engine::r1::tree::tree_find_sync_target(s));
-        name_session(&p);
-        println!("  [REDO] runs the saved text of an earlier script, with its corrections");
-    }
     // Comment (decision): owner 2026-12-14: a project with no work mode chosen blocks the harness, not only shows a footer line, for a chat run by hand as much as for one that runs its own scripts; reads, searches and @RUN still work, so the chat can ask the user and send @WORK_MODE
     let solo_has_on = solo_state().get("on").is_some();
     if g(&MODE) == "git" && !g(&HARNESS_DIR).is_empty() && !solo_has_on && (t(&p, "ops") || t(&p, "git")) {
@@ -500,8 +569,29 @@ fn script_run(mut p: Value, mut raw_txt: String, shell: String) -> Result<i32, S
             vget(op, "kind").as_str() == Some("push")
                 && crate::engine::r1::repo_ops::is_checkpoint_base_push(vget(op, "what").as_str().unwrap_or(""))
         });
+    if role_hold {
+        let me = vtext(vget(&p, "session"));
+        let reg = load_json(Path::new(&sessions_path()), json!({}));
+        let defs = crate::engine::r3::duty::l1_duties(None);
+        let aim = vtext(vget(vget(&reg, &me), "aim"));
+        let ops = strs(vget(&p, "desk_ops"));
+        if !ops.is_empty() {
+            let held = format!("session operations {}", ops.join(", "));
+            println!("{}", crate::engine::r3::duty::role_not_picked(&me, &aim, &[held.as_str()], &defs));
+            println!("  -> nothing of this script ran and nothing went to the desk tab, since its session operations wait for the owner there; send them again once a role is picked");
+            return footer(&state);
+        }
+        let had_desk = t(&p, "desk");
+        let gated = crate::engine::r3::duty::role_gate(&mut p, &me, &reg, &defs);
+        if had_desk {
+            p["desk"] = json!(false);
+            if !gated {
+                println!("{}", crate::engine::r3::duty::role_not_picked(&me, &aim, &["the @DESK line (this script ran here, not in the desk tab)"], &defs));
+            }
+        }
+    }
     let team_approve = crate::engine::r2::team::team_has_approve(&p);
-    let for_desk = agent_mode() && (t(&p, "desk_ops") || t(&p, "desk") || trusted_base_push || team_approve || crate::engine::r3::groups::group_needs_user(&p) || (!truthy(&trusted) && desk_wanted(&p) && !desk_trust_elsewhere(&p)));
+    let for_desk = agent_mode() && !role_hold && (t(&p, "desk_ops") || t(&p, "desk") || trusted_base_push || team_approve || crate::engine::r3::groups::group_needs_user(&p) || (!truthy(&trusted) && desk_wanted(&p) && !desk_trust_elsewhere(&p)));
     if for_desk && t(&p, "git") {
         name_session(&p);
         let gits = arr(&p, "git");
@@ -528,7 +618,7 @@ fn script_run(mut p: Value, mut raw_txt: String, shell: String) -> Result<i32, S
         return footer(&state);
     }
     let edits = ["@FILE", "@NEW_FILE", "@DELETE_FILE", "@RENAME", "@TEXT_REPLACE"];
-    if agent_mode() && !truthy(&trusted) && (seen(&p).iter().any(|d| edits.contains(&d.as_str())) || arr(&p, "ops").iter().any(|op| vget(op, "type").as_str() == Some("tree_sync"))) {
+    if agent_mode() && !role_hold && !truthy(&trusted) && (seen(&p).iter().any(|d| edits.contains(&d.as_str())) || arr(&p, "ops").iter().any(|op| vget(op, "type").as_str() == Some("tree_sync"))) {
         println!("  [REFUSED] auto-shell: code changes are applied only when you run this script yourself in your terminal; paste it there. Nothing was run.");
         // Comment (decision): a chat that lost trust to a new host id handed the user a script, which the user had to paste and fix, when the user only wanted to trust it again (2026-12-08); while the session holds trust under another host id the refusal leads with the --trust command, and every handed script carries the @WORKSPACE line
         let tr = vget(&load_json(Path::new(&trust_path()), json!({})), &trust_key()).clone();
@@ -579,7 +669,10 @@ fn script_number(mut p: Value, raw_txt: String, shell: String, mut state: Value,
             println!("  [REFUSED] a @SIDE script may only read, search and @RUN; file changes, notes, goal, git and undo belong to the numbered scripts of the chat that drives this project. Nothing was run.");
             return footer(&state);
         }
-        let prior = if no_replay { Value::Null } else { load_json(Path::new(&side_run_path(&raw_txt)), Value::Null) };
+        let prior = if no_replay { Value::Null } else {
+            let pr = load_json(Path::new(&side_run_path(&raw_txt)), Value::Null);
+            if prior_was_refused(&pr) { Value::Null } else { pr }
+        };
         if truthy(&prior) {
             println!("  [REPLAY] this @SIDE script {REPLAY_AI}");
             print_replay_output(&prior, &session);
@@ -589,7 +682,8 @@ fn script_number(mut p: Value, raw_txt: String, shell: String, mut state: Value,
     } else if vget(&p, "num").is_null() {
         // Comment (decision): owner 2026-12-15: a chat re-sent a status check and got the saved output of the first one, so it read an old git status as now and told the user to press y on a script that had already run; replay guards against a duplicated human paste, and a host chat's read-only script is no paste, so it runs fresh
         let fresh_read = agent_mode() && read_only(&p);
-        let mut prior = if no_replay || fresh_read { None } else { find_run_by_key(&payload_key(&raw_txt)) };
+        // Comment (decision): a script the harness refused with nothing applied must run again when resent word for word after the user lifts the cause, instead of replaying the stale refusal
+        let mut prior = if no_replay || fresh_read { None } else { find_run_by_key(&payload_key(&raw_txt)).filter(|pr| !prior_was_refused(pr)) };
         let choice = match &prior { Some(pr) => repaste_choice(&py_str(vget(pr, "id")), sess_opt), None => "R".into() };
         if let Some(pr) = prior.as_ref().filter(|_| choice == "U") {
             if let Some(c) = Regex::new(r"-(\d+)$").unwrap().captures(&py_str(vget(pr, "id"))) {
@@ -690,6 +784,7 @@ fn script_body(mut p: Value, raw_txt: String, shell: String, mut state: Value, t
     *CURRENT_RUN.lock().unwrap() = Some(format!("{id}@{}", fmt_f(now(), 6)));
     *CURRENT_PART.lock().unwrap() = crate::engine::r1::refs::part_text(vget(&p, "part"));
     *L1_REFRESH.lock().unwrap() = t(&p, "l1_refresh");
+    crate::engine::r4::footer_body::REFRESHING.store(false, std::sync::atomic::Ordering::Relaxed);
     *crate::engine::r3::glossary::L1_REFRESH_WHY.lock().unwrap() = vget(&p, "l1_refresh").as_str().unwrap_or("").to_string();
     *PROOF_TITLE.lock().unwrap() = Some(py_str(vget(&p, "title")));
     CONTEXT_WANTED.store(t(&p, "context"), std::sync::atomic::Ordering::SeqCst);
@@ -698,6 +793,20 @@ fn script_body(mut p: Value, raw_txt: String, shell: String, mut state: Value, t
     // Comment (order): the auto-shell guards above read every message, so the waiting ones leave the list only here
     let waiting_msgs = super::steps::take_waiting_messages(&mut p);
     let mut reached = super::steps::Reached { ok: arr(&p, "warnings").is_empty(), ..Default::default() };
+    // Comment (order): PM-285: @ROLE runs before messages, @SPLIT and @SCOPE, so a role picked anywhere in this script counts for the role gate right after it
+    // Comment (order): beside @SCOPE_END the pick waits only when files are held, which a change to a read-only role needs released first; a session that holds none picks here too: its first script with @ROLE, @SCOPE, edits and '@SCOPE_END | if ok' was refused for having no role
+    let holds = truthy(vget(vget(&load_json(Path::new(&sessions_path()), json!({})), &vtext(vget(&p, "session"))), "scope"));
+    let role_early = t(&p, "role") && !(holds && t(&p, "scope_end"));
+    if role_early { role_directive(&p)?; }
+    if t(&p, "session_name") { crate::engine::r3::roledirs::session_name_directive(&p)?; }
+    {
+        let me = vtext(vget(&p, "session"));
+        let reg = load_json(Path::new(&sessions_path()), json!({}));
+        crate::engine::r3::duty::role_gate(&mut p, &me, &reg, &crate::engine::r3::duty::l1_duties(None));
+    }
+    for w in strs(vget(&p, "saids")) {
+        print!("{}", crate::engine::r3::said::said_command(&w));
+    }
     unsend_messages(&mut p)?;
     msg_redirect(&mut p)?;
     enforce_session_wait(&mut p)?;
@@ -705,13 +814,16 @@ fn script_body(mut p: Value, raw_txt: String, shell: String, mut state: Value, t
     if t(&p, "peer") {
         peer_directive(&p);
     }
+    // Comment (order): apply @ATTACH before expand_copy_from_ops so a single script with @ATTACH + @NEW_FILE ... from resolves the new attachment in one turn
+    if t(&p, "attach") {
+        attach_directive(&p);
+    }
     send_messages(&mut p)?;
     crate::engine::r3::passreads::pass(&p)?;
     apply_msg_acks(&p)?;
     crate::engine::r3::passreads::take(&mut p)?;
     print_ping(&p);
-    // Comment (order): run @ROLE before @SCOPE so a manual-chat script with '@ROLE ba' + '@SCOPE ... | docs/...' confirms [y/N] first and claims scope in the same run
-    if t(&p, "role") && !t(&p, "scope_end") { role_directive(&p)?; }
+    // Comment (order): @ROLE ran above, before @SCOPE, so a manual-chat script with '@ROLE ba' + '@SCOPE ... | docs/...' confirms [y/N] first and claims scope in the same run
     if !vget(&p, "scope").is_null() {
         let mut q = p.clone();
         q["scope_end"] = json!(false);
@@ -722,6 +834,7 @@ fn script_body(mut p: Value, raw_txt: String, shell: String, mut state: Value, t
         }
     }
     expand_rename_ops(&mut p);
+    expand_copy_from_ops(&mut p);
     guard_attached_ops(&mut p);
     expand_text_ops(&mut p);
     expand_delete_ops(&mut p);
@@ -740,7 +853,6 @@ fn script_body(mut p: Value, raw_txt: String, shell: String, mut state: Value, t
     if t(&p, "team") { crate::engine::r2::team::team_directive(&p)?; }
     if t(&p, "group") { crate::engine::r3::groups::group_directive(&p)?; }
     if t(&p, "contracts") { contract_directive(&p)?; }
-    if t(&p, "attach") { attach_directive(&p); }
     if t(&p, "inspect") { inspect_directive(&p); }
     if t(&p, "agent_allow") { agent_allow_directive(&p); }
     if !vget(&p, "milestone").is_null() { milestone_directive(&p)?; }
@@ -748,6 +860,15 @@ fn script_body(mut p: Value, raw_txt: String, shell: String, mut state: Value, t
         git_init(vget(&p, "git_init").as_str());
     }
     commit_order_warning(&mut p);
+    if !agent_mode() && !arr(&p, "git").is_empty() {
+        let added_lines: usize = arr(&p, "ops")
+            .iter()
+            .map(|o| vtext(vget(o, "replace")).lines().count())
+            .sum();
+        if added_lines > 250 {
+            println!("  [WARN] large manual-chat slice ({added_lines} new lines) with same-script @GIT_COMMIT -- consider reviewing test output before locking git history (or use @CONFIRM).");
+        }
+    }
     let mut git_ok = false;
     let gits = arr(&p, "git");
     let kind = |op: &Value| py_str(vget(op, "kind"));
@@ -845,6 +966,7 @@ fn script_body(mut p: Value, raw_txt: String, shell: String, mut state: Value, t
     if t(&p, "notes") {
         execute_note_ops(&arr(&p, "notes"));
     }
+    translate_shell_read_runs(&mut p);
     let run_shell = opt_str(&state, "shell").unwrap_or_else(|| shell.clone());
     let prior_failed = (t(&p, "git") && !git_ok) || (t(&p, "ops") && RUN_FAILED.load(std::sync::atomic::Ordering::SeqCst));
     let watched = if t(&p, "runs") { watch_other_scopes(sess_opt) } else { None };
@@ -935,7 +1057,7 @@ fn script_body(mut p: Value, raw_txt: String, shell: String, mut state: Value, t
         apply_scope_change(&mut q)?;
     }
     // Comment (order): owner 2026-12-16: when a script has both @SCOPE_END and @ROLE, run @ROLE after @SCOPE_END so releasing held files and switching roles works in one script
-    if t(&p, "role") && t(&p, "scope_end") {
+    if t(&p, "role") && !role_early {
         role_directive(&p)?;
     }
     // Comment (order): @DUTY checks for uncommitted work, so it runs after this script's own commits, as @SCOPE_END does
@@ -1008,6 +1130,9 @@ fn script_reads(p: Value, raw_txt: String, shell: String, state: Value, t_start:
         }
     }
     let st_shell = opt_str(&state, "shell").unwrap_or_else(|| shell.clone());
+    if let Some(what) = vget(&p, "context_held").as_str() {
+        crate::engine::r3::ctxview::print_held(what, &session_of(&p));
+    }
     for h in strs(vget(&p, "helps")) {
         print_help(&h, &machine_shell(Some(&st_shell)));
     }
@@ -1026,6 +1151,7 @@ fn script_reads(p: Value, raw_txt: String, shell: String, state: Value, t_start:
     save_state(&state)?;
     let body = tee_text().map(|s| s.get(start..).unwrap_or("").to_string()).unwrap_or_default();
     save_run(&p, &raw_txt, &body);
+    crate::engine::r3::fallback::note_run(&p, &raw_txt);
     let _ = desk_feed_add(&p, &raw_txt, &body);
     desk_track(&p);
     let others = ["ops", "runs", "probes", "xrefs", "greps", "finds", "list_dir", "list_rec", "notes", "helps", "scope_end", "session_end", "msgs"].iter().any(|k| t(&p, k)) || !vget(&p, "scope").is_null();
@@ -1377,14 +1503,74 @@ static START_BRANCH: std::sync::Mutex<String> = std::sync::Mutex::new(String::ne
 /// Set when main ended through Python's sys.exit (or an error), so entry() skips the user-run record and the clipboard offer.
 pub static SYS_EXIT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
+/// A run whose script only waits (@WAIT_MSG, with nothing read or changed): the output pager gives it none of what waits for the chat.
+pub static WAIT_ONLY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+// Comment (decision): PM-461 (owner via the leader, 2026-12-24): a listener run (@WAIT_MSG inbox, often in the host's background) between a refresh and the chat's next run took about 12,000 characters of waiting rules and notes into an output the chat never reads; a run that only waits takes none of the held-back text, cut results or unread notices, and they stay for the chat's next ordinary run, word for word and in order
+fn mark_wait_only(p: &Value) {
+    WAIT_ONLY.store(wait_only_script(p), std::sync::atomic::Ordering::SeqCst);
+}
+
+// Comment (constraint): PM-500 (leader, 2026-12-24): idle_script is being changed to count a script of only @WAIT_MSG, @PING or @MORE as not idle (page-ui-dev 6d92c66), so the mark looks at the script's own directives and depends on nothing else
+/// True for a script whose directives are @WAIT_MSG and, besides it, only @SESSION, @WORKSPACE or @SCRIPT.
+fn wait_only_script(p: &Value) -> bool {
+    let d: Vec<String> = seen(p).into_iter().collect();
+    d.iter().any(|x| x == "@WAIT_MSG") && d.iter().all(|x| ["@WAIT_MSG", "@SESSION", "@WORKSPACE", "@SCRIPT"].contains(&x.as_str()))
+}
+
+#[cfg(test)]
+mod wait_only_tests {
+    use super::*;
+
+    #[test]
+    fn only_a_script_that_just_waits_is_marked() {
+        let of = |s: &str| wait_only_script(&Value::Object(parse_payload(s)));
+        assert!(of("@SCRIPT [P: x]\n@WORKSPACE /w\n@SESSION a | b\n@WAIT_MSG inbox | 2\n"));
+        assert!(of("@SESSION a | b\n@WAIT_MSG inbox\n"));
+        assert!(!of("@SESSION a | b\n@WAIT_MSG inbox\n@MORE\n"));
+        assert!(!of("@SESSION a | b\n@WAIT_MSG inbox\n@L1_REFRESH x | High\n"));
+        assert!(!of("@SESSION a | b\n@WAIT_MSG inbox\n@PROBE /a.txt | Lines | 1-2\n"));
+        assert!(!of("@SESSION a | b\n@LIST_DIR /\n"));
+        assert!(!of("@SESSION a | b\n"));
+    }
+}
+
 fn sys_exit(code: i32) -> Result<i32, String> {
     SYS_EXIT.store(true, std::sync::atomic::Ordering::SeqCst);
     Ok(code)
 }
 
+/// True when a saved run ended in a refusal with no applied edits or git mutations, so resending it word for word runs fresh.
+pub(crate) fn prior_was_refused(pr: &Value) -> bool {
+    let out = vtext(vget(pr, "output"));
+    if out.is_empty() {
+        return false;
+    }
+    let refused = ["[REFUSED]", "[SCOPE_REFUSED]", "[COMMIT REFUSED]", "[PULL REFUSED]", "[PUSH REJECTED]"]
+        .iter()
+        .any(|tag| out.contains(tag));
+    if !refused {
+        return false;
+    }
+    let applied = ["[COMMITTED]", "[OK]", "[CREATED]", "[DELETED]", "[RENAMED]", "[PUSHED]", "[MERGED]"]
+        .iter()
+        .any(|tag| out.contains(tag));
+    !applied
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn prior_was_refused_skips_replay_for_pure_refusals_only() {
+        assert!(prior_was_refused(&json!({"output": "  [REFUSED] ROLE NOT PICKED. Nothing was run."})));
+        assert!(prior_was_refused(&json!({"output": "  [SCOPE_REFUSED] another session holds /a.rs"})));
+        assert!(prior_was_refused(&json!({"output": "  [COMMIT REFUSED] missing recommendation"})));
+        assert!(!prior_was_refused(&json!({"output": "  [OK] /a.rs | edit\n  [COMMIT REFUSED] missing recommendation"})));
+        assert!(!prior_was_refused(&json!({"output": "  [COMMITTED] abc1234 feat: ok"})));
+        assert!(!prior_was_refused(&json!({"output": ""})));
+    }
 
     #[test]
     fn a_confirmation_with_nothing_to_read_is_told_so() {

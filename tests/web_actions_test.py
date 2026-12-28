@@ -64,6 +64,16 @@ def main():
 
         code, r = ask("/api/unfinished")
         check("unfinished work answers for the project", code == 200 and "no session is in the middle of something" in r["result"], r)
+        script = "@SCRIPT [P: look]\n@WORKSPACE %s\n@SESSION reader | reading\n@PROBE /a.txt | Lines | 1-1\n" % ws
+        engine = os.path.join(os.path.dirname(program), "llm_harness_engine")
+        subprocess.run([engine if os.path.exists(engine) else engine + ".exe"], input=script.encode(), env=dict(env, LLM_HARNESS_NO_COPY="1", LLM_SKIP_DOCKER="1", LLM_HARNESS_FETCH="0", LLM_HARNESS_NO_PROMPT="1"), cwd=ws, capture_output=True, timeout=60)
+        code, r = ask("/api/context", {"session": "reader"})
+        code_kind = [k for k in r.get("result", {}).get("kinds", []) if k["kind"] == "code"]
+        check("a chat's expected context lists the code it read", code == 200 and code_kind and code_kind[0]["pieces"][0]["title"] == "/a.txt", r)
+        if code_kind:
+            r = ask("/api/context", {"session": "reader", "piece": code_kind[0]["pieces"][0]["id"]})[1]
+            check("and gives a piece's text", r["result"]["text"].strip().startswith("a"), r)
+        check("an unknown session, an empty one and an option are refused", [ask("/api/context", {"session": s})[0] for s in ("nobody", "", "--trust")] == [400] * 3)
         code, r = ask("/api/tree-check")
         check("the tree check names a file that is gone and one not in the tree", code == 200 and any("gone.txt" in p for p in r["result"]["missing"]) and any("a.txt" in p for p in r["result"]["undocumented"]), r)
         code, r = ask("/api/kb/search", {"query": "widget"})
@@ -71,8 +81,8 @@ def main():
         check("an empty search is refused", ask("/api/kb/search", {"query": " "})[0] == 400)
 
         code, r = ask("/api/switches")
-        names = {"compact", "auto", "step", "experimental_context", "session_surgery"}
-        check("all five switches report a value", code == 200 and set(r["result"]) == names, r)
+        names = {"compact", "auto", "pace", "step", "experimental_context", "session_surgery"}
+        check("all six switches report a value", code == 200 and set(r["result"]) == names, r)
         for name, values in [("step", ["on", "off"]), ("compact", ["off", "on"]), ("auto", ["on", "off"]), ("experimental_context", ["on", "off"]), ("session_surgery", ["shadow", "on", "off"])]:
             seen = []
             for v in values:

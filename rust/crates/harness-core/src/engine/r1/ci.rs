@@ -1,4 +1,4 @@
-// /llm_harness.swarm-readme-intro-integrate/rust/crates/harness-core/src/engine/r1/ci.rs
+// /llm_harness/rust/crates/harness-core/src/engine/r1/ci.rs
 //! harness.py L3060-3345: after a push to GitHub, wait at the user's terminal for the CI/CD checks it started
 //! (asked through gh, else GitHub's REST API with the sign-in git keeps) and say how they ended.
 
@@ -569,7 +569,7 @@ mod tests {
             "wf": {"workflows": [{"path": ".github/workflows/a.yml", "state": "active"}, {"path": ".github/workflows/b.yml", "state": "disabled_manually"}, "junk"]}
         });
         let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../../..");
-        let code = format!("import sys, json, io, contextlib; sys.path.insert(0, {:?}); import harness as h\nd = json.load(sys.stdin)\nask = lambda p: (d['runs'], None) if 'check-runs' in p else ((d['wf'], None) if 'workflows' in p else (d['status'], None))\nrows, why = h.ci_checks('o/r', 'abcdef123', d['since'], ask)\nlast = dict(h.CI_LAST)\nnone = [h.ci_none_text('abcdef123', 61.7, [], 'P'), h.ci_none_text('abcdef123', 300.2, ['a.yml', 'b.yml', 'c.yml', 'd.yml'], 'P')]\nbuf = io.StringIO()\nwith contextlib.redirect_stdout(buf):\n    lw = h.ci_live_workflows(ask, 'o/r', ['a.yml', 'b.yml', 'c.yml'], 60.0, 15.0)\nbad = h.ci_checks('o/r', 's', 0, lambda p: ([1], None))\nprint(json.dumps([rows, why, last, none, lw, bad]))", root);
+        let code = format!("import sys, json, io, contextlib; sys.path.insert(0, {:?} + '/archive'); import harness as h\nd = json.load(sys.stdin)\nask = lambda p: (d['runs'], None) if 'check-runs' in p else ((d['wf'], None) if 'workflows' in p else (d['status'], None))\nrows, why = h.ci_checks('o/r', 'abcdef123', d['since'], ask)\nlast = dict(h.CI_LAST)\nnone = [h.ci_none_text('abcdef123', 61.7, [], 'P'), h.ci_none_text('abcdef123', 300.2, ['a.yml', 'b.yml', 'c.yml', 'd.yml'], 'P')]\nbuf = io.StringIO()\nwith contextlib.redirect_stdout(buf):\n    lw = h.ci_live_workflows(ask, 'o/r', ['a.yml', 'b.yml', 'c.yml'], 60.0, 15.0)\nbad = h.ci_checks('o/r', 's', 0, lambda p: ([1], None))\nprint(json.dumps([rows, why, last, none, lw, bad]))", root);
         let Ok(mut child) = Command::new("python3").arg("-c").arg(&code).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn() else { return };
         child.stdin.take().unwrap().write_all(d.to_string().as_bytes()).unwrap();
         let out = child.wait_with_output().unwrap();

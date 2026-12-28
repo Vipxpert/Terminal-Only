@@ -143,3 +143,11 @@ Discovered during live Antigravity execution after switching host hooks to `llm_
   1. Engine-wide path constants across `rust/crates/harness-core/src/engine/**` (~100 refs to `.llm_harness`) and `.git/llm_harness` -> `.git/terminal-only` / `~/.llm_harness` -> `~/.terminal-only` cutover.
   2. Installer scripts (`run.cmd`, `run.sh`) and host hook paths (`~/.gemini/config/hooks.json`, `~/.claude/settings.json`) migration from `~/.llm_harness` -> `~/.terminal-only`.
   3. Native OS folder picker (`POST /api/workspace/pick`) uses PowerShell `FolderBrowserDialog` on Windows, `osascript` on macOS, and `zenity`/`kdialog` on Linux; the Windows dialog path is compile-checked on Linux sandbox and untested interactively on Windows host.
+
+## 2026-12-25 — Overnight Unattended Run (`worker`, zero overlap with `origin/trust/cli-redesign-20261224-170515`)
+- **Completed & verified:**
+  1. Fixed both failing `harness-core` tests (`r4b::card::tests::card_bits` + `r3::sandbox::tests::sandbox_cache_includes_cargo_and_busy_guard_tracks_pid`).
+  2. Implemented `N059` LAN device address rediscovery (`rust/crates/harness-core/src/engine/r1/lan.rs` + `r1/run.rs` hook + `fake_neighbor_table_suggests_moved_ip_31_for_failed_30` unit test).
+- **Deferred / Nuances logged:**
+  1. Live OS `arp -a` (Windows) and SSHFS disconnected drive-letter auto-detection (e.g. `X:` hanging on a moved LAN host) are unit-tested via `parse_neighbor_table()` / `diagnose_lan_failure_with()` in the Linux sandbox and remain unverified live on a Windows host with a moved LAN device.
+  2. `N058` (git holder, `docs/specs/team-and-roles.md 1d`) and `run.cmd`/`run.sh` `--install-step` cutover were held for the next interactive session (N058 explicitly notes "after the current round is on main"; launcher cutover requires a live Windows install check).

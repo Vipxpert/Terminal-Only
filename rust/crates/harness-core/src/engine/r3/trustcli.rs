@@ -25,6 +25,42 @@ fn args_after(flag: &str) -> Vec<String> {
     rest
 }
 
+/// When --trust off runs on a clean checkpoint branch with 0 commits ahead of its base, switch back to base and delete the empty branch. -> true if cleaned up.
+fn cleanup_empty_checkpoint(cp: &Value) -> bool {
+    if g(&MODE) != "git" {
+        return false;
+    }
+    let br = py_str(vget(cp, "branch"));
+    let base = py_str(vget(cp, "base"));
+    if br.is_empty() || base.is_empty() || br == base {
+        return false;
+    }
+    let cur = run_git(&["rev-parse", "--abbrev-ref", "HEAD"]).1.trim().to_string();
+    if cur != br {
+        return false;
+    }
+    let ahead = run_git(&["rev-list", "--count", &format!("{base}..{br}")]).1.trim().to_string();
+    if ahead != "0" {
+        return false;
+    }
+    let excl = format!(":(exclude){}", g(&WORKSPACE_NOTES_DIR));
+    let dirty = run_git(&["status", "--porcelain", "--", ".", excl.as_str()]).1;
+    if !dirty.trim().is_empty() {
+        return false;
+    }
+    let parked = park_tokens(&run_git(&["diff", "--name-only", "HEAD", &base]).1.lines().map(String::from).collect::<Vec<_>>());
+    let (code, _, _) = run_git(&["checkout", &base]);
+    if truthy(&parked) {
+        unpark_tokens(&parked, code == 0);
+    }
+    if code != 0 {
+        return false;
+    }
+    let _ = run_git(&["branch", "-d", &br]);
+    println!("  [CHECKPOINT] empty checkpoint {br} had no commits, so switched back to {base} and deleted it");
+    true
+}
+
 /// User-only command: harness.py --workspace <folder> --trust <session> [hours] [--sandbox <docker image> | --no-sandbox] | off | show | review.
 pub fn trust_cli() {
     let mut rest = args_after("--trust");
@@ -62,8 +98,8 @@ pub fn trust_cli() {
             sandbox_stop();
         }
         let cp = vget(vget(&data, &key), "checkpoint").clone();
-        // Comment (decision): ending trust keeps its checkpoint, so the user can still review, keep, discard or roll back the trusted work afterwards
-        if truthy(&cp) {
+        // Comment (decision): ending trust keeps its checkpoint when it holds commits or uncommitted work so the user can still review/keep/discard/roll back; an empty, clean checkpoint switches back to base and is deleted so wrap-up leaves the repo on main
+        if truthy(&cp) && !cleanup_empty_checkpoint(&cp) {
             data[&key] = json!({"checkpoint": cp});
         } else {
             data.as_object_mut().unwrap().remove(&key);

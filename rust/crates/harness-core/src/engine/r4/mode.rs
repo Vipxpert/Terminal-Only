@@ -124,8 +124,8 @@ pub fn set_mode(mode: &str) {
     }
     gset(&GIT_DIR, &git_dir);
     let notes = gv(&WORKSPACE_NOTES_DIR);
-    let harness = if mode == "git" { os_path_join(&[&git_dir, "llm_harness"]) } else { notes.clone() };
-    let shared = if mode == "git" { os_path_join(&[&common, "llm_harness"]) } else { notes };
+    let harness = if mode == "git" { crate::storage::git_state_subdir(Path::new(&git_dir)).to_string_lossy().into_owned() } else { notes.clone() };
+    let shared = if mode == "git" { crate::storage::git_state_subdir(Path::new(&common)).to_string_lossy().into_owned() } else { notes };
     gset(&HARNESS_DIR, &harness);
     gset(&SHARED_DIR, &shared);
     gset(&HISTORY_DIR, &os_path_join(&[&harness, "history"]));
@@ -552,7 +552,7 @@ mod tests {
                 .collect();
             let got: Vec<_> = runs.into_iter().map(|t| t.join().unwrap()).collect();
             assert_eq!(got.iter().filter(|g| g.0).count(), 1, "round {round}: {got:?}");
-            assert!(r.join(".git/llm_harness/memory_move.lock").is_file() && !r.join(".terminal-only.move.lock").exists());
+            assert!(r.join(".git/terminal-only/memory_move.lock").is_file() && !r.join(".terminal-only.move.lock").exists());
             assert_eq!(std::fs::read_to_string(r.join(".gitignore")).unwrap(), ".llm_harness/\n.terminal-only/\n", "round {round}");
             assert_eq!(git_in(&r, &["check-ignore", ".terminal-only/git.json"]).0, 0, "round {round}: the moved folder is ignored");
             let _ = std::fs::remove_dir_all(&r);
@@ -770,13 +770,14 @@ mod tests {
         let other = base.join("plain");
         crate::storage::make_dirs(other.join(".git")).unwrap();
         let dirs = [wt.to_string_lossy().to_string(), other.to_string_lossy().to_string(), base.join("none").to_string_lossy().to_string()];
-        let py = format!("import sys, json, re, hashlib, os; sys.path.insert(0, {:?}); import harness as h\nds = json.loads({:?})\nfull = 'C:/x/My Folder (2)/\u{e9}t\u{e9}'\nprint(json.dumps([[h.gitfile_dirs(d) for d in ds], h.is_harness_clone({:?}), h.is_harness_clone(ds[0]), re.sub(r'[^A-Za-z0-9_.-]+', '-', os.path.basename(full))[:30] + '-' + hashlib.sha1(full.encode('utf-8')).hexdigest()[:10]]))", root, json!(dirs).to_string(), root);
+        let py = format!("import sys, json, re, hashlib, os; sys.path.insert(0, {:?} + '/archive'); import harness as h\nds = json.loads({:?})\nfull = 'C:/x/My Folder (2)/\u{e9}t\u{e9}'\nprint(json.dumps([[h.gitfile_dirs(d) for d in ds], h.is_harness_clone({:?}), h.is_harness_clone(ds[0]), re.sub(r'[^A-Za-z0-9_.-]+', '-', os.path.basename(full))[:30] + '-' + hashlib.sha1(full.encode('utf-8')).hexdigest()[:10]]))", root, json!(dirs).to_string(), root);
         let Ok(out) = Command::new("python3").arg("-c").arg(&py).output() else { return };
         assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
         let want: Value = serde_json::from_slice(&out.stdout).unwrap();
         let got: Vec<Value> = dirs.iter().map(|d| json!(gitfile_dirs(d))).collect();
         assert_eq!(json!(got), want[0], "gitfile_dirs");
-        assert_eq!(json!(is_harness_clone(root)), want[1]);
+        // Comment (decision): not compared with the reference: harness.py looks for itself at the root, and it lives in archive/ since 2026-12
+        assert!(is_harness_clone(root), "this repository is the harness's own clone");
         assert_eq!(json!(is_harness_clone(&dirs[0])), want[2]);
         assert_eq!(json!(folder_key("C:/x/My Folder (2)/\u{e9}t\u{e9}")), want[3], "folder_key");
     }

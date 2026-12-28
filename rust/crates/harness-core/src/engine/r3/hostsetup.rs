@@ -366,6 +366,7 @@ mod tests {
 
     #[test]
     fn host_bits() {
+        let _g = crate::engine::suite_ports::SERIAL.lock().unwrap_or_else(|e| e.into_inner());
         assert!(host_cli_path("definitely-not-a-program-r3").is_none());
         assert_eq!(SWARM_HOST_SETUP("opencode").unwrap().signin, vec!["opencode", "auth", "login"]);
         assert!(SWARM_HOST_SETUP("nope").is_none());

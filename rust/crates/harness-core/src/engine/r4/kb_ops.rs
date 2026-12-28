@@ -67,7 +67,7 @@ pub fn kb_add(tech: Option<&str>, text: &str) {
     // Comment (constraint): kb_entries keeps a folder's entries for 2 seconds, so without this the entry just added was not found by an @KB in the next 2 seconds (rename-qa, 2026-12-23)
     super::knowledge::kb_forget_cache();
     let ids: Vec<String> = new.iter().map(|e| py_str(&e["id"])).collect();
-    working_set_add("kb", &ids);
+    let _ = working_set_add("kb", &ids);
     if to_global {
         print(&format!("  [KB ADDED] {}, kept in {} (global inbox) and searchable now with @KB; a chat in the harness repository folds it into knowledge/{}.txt and commits it, which is how it reaches other machines", ids.join(", "), path, name));
     } else {
