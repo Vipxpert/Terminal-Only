@@ -10,7 +10,7 @@ use crate::engine::r3::swarmlife::{closed_worker_chat, closed_worker_unreachable
 use serde_json::{json, Value};
 use std::path::Path;
 
-fn app_name(host: &str) -> String {
+pub fn app_name(host: &str) -> String {
     match host {
         "" => "unknown",
         "claude-code" => "Claude Code",

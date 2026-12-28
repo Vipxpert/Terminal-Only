@@ -515,6 +515,7 @@ pub fn send_messages(p: &mut Value) -> Result<(), String> {
                 continue;
             }
             println!("  [SENT] peer message [{mid}] to {matched_alias}:{target_sess}: {text}");
+            println!("{}", crate::engine::r3::address::reach(&target_sess, &to_ws, &me));
             continue;
         }
         let to = to_clean;

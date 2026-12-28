@@ -396,6 +396,9 @@ pub fn checkpoint_act(data: &mut Value, key: &str, word: &str, args: &[String]) 
     git_change(&["branch", "-d", &br]);
     remove_key(data, key);
     println!("KEPT: {br} merged into {base}, and its branch deleted");
+    if let Some(line) = super::address::ready_for_main(&base, &vtext(vget(&t, "session"))) {
+        println!("  {line}");
+    }
     install_after_keep();
 }
 

@@ -37,6 +37,7 @@ pub mod messages;
 pub use messages::*;
 pub mod waits;
 pub use waits::*;
+pub mod address;
 pub mod msgsend;
 pub mod msgtext;
 pub use msgsend::*;

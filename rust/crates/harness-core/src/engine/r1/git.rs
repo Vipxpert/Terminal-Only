@@ -399,6 +399,10 @@ pub fn git_status_report() {
         }
     }
     print(&line);
+    let me = crate::engine::CURRENT_SESSION.lock().unwrap().clone().unwrap_or_default();
+    if let Some(l) = crate::engine::r3::address::ready_for_main(base.as_deref().unwrap_or(&branch), &me) {
+        print(&format!("  {l}"));
+    }
     if rc == 0 {
         let fh = run_git(&["rev-parse", "--git-path", "FETCH_HEAD"]).1;
         let age = if !fh.is_empty() && os_path_isfile(&fh) { mtime(&fh).map(|m| now() - m) } else { None };
