@@ -99,9 +99,85 @@ pub fn upstream_seen_set(v: Option<Value>) {
     *UPSTREAM_SEEN.lock().unwrap_or_else(|e| e.into_inner()) = Some(v);
 }
 
-/// The line under the Workspace line when this checkout lacks commits of its upstream.
+/// The lines under the Workspace line when this checkout lacks commits of its upstream: the full report once per chat and upstream commit, then one line.
 pub fn new_commits_line(st: &Value) -> String {
-    format!("  [NEW COMMITS] {} has {} commit(s) this folder lacks: work was done elsewhere; pull and read them before you plan or hand out work", st["up"].as_str().unwrap_or("the upstream"), st["behind"])
+    new_commits_for(st, crate::engine::r3::agentrun::host_session_id())
+}
+
+/// new_commits_line for the chat with this host id ('' where the host gives none, such as a manual chat).
+fn new_commits_for(st: &Value, chat: String) -> String {
+    let up = st["up"].as_str().unwrap_or("the upstream");
+    let line = format!("  [NEW COMMITS] {} has {} commit(s) this folder lacks: work was done elsewhere; pull and read them before you plan or hand out work", up, st["behind"]);
+    let tip = run_git(&["rev-parse", "-q", "--verify", up]).1.trim().to_string();
+    let stamp = os_path_join(&[&gv(&SHARED_DIR), "fetch.json"]);
+    let mut seen = load_json(&stamp, json!({}));
+    if !chat.is_empty() && !tip.is_empty() && seen["_told"][&chat] == json!(tip) {
+        return format!("{line} (listed in full earlier in this chat; @GIT_COMPARE HEAD {up} shows them again)");
+    }
+    if !chat.is_empty() && !tip.is_empty() && seen.is_object() {
+        // Comment (invariant): only the 20 chats told last are kept, so the file of fetch times does not grow with every chat
+        let mut told: Vec<(String, Value)> = seen["_told"].as_object().map_or(Vec::new(), |m| m.iter().filter(|(k, _)| **k != chat).map(|(k, v)| (k.clone(), v.clone())).collect());
+        told.push((chat, json!(tip)));
+        let drop = told.len().saturating_sub(20);
+        seen["_told"] = Value::Object(told.into_iter().skip(drop).collect());
+        let _ = crate::engine::common::save_json(std::path::Path::new(&stamp), &seen);
+    }
+    std::iter::once(line).chain(arrival_report(st)).collect::<Vec<_>>().join("\n")
+}
+
+/// One side of the split as text: its commits by subject, the harness's own memory commits only counted; a git that fails says so.
+fn side_commits(range: &str, n: usize) -> String {
+    let (rc, out, _) = run_git(&["log", "--no-merges", "--format=%h %s (%an, %ar)", range]);
+    if rc != 0 {
+        return "git could not list them".into();
+    }
+    let all = py_splitlines(&out);
+    let work: Vec<String> = all.iter().filter(|l| !l.split_once(' ').is_some_and(|(_, s)| s.starts_with("chore(shared)"))).map(|l| l.to_string()).collect();
+    let mut parts: Vec<String> = work.iter().take(n).cloned().collect();
+    if work.len() > n {
+        parts.push(format!("+{} more", work.len() - n));
+    }
+    if all.len() > work.len() {
+        parts.push(format!("{} update(s) of notes, trees and other shared files", all.len() - work.len()));
+    }
+    if parts.is_empty() { "only merges".into() } else { parts.join("; ") }
+}
+
+// Comment (decision): owner, 2026-12-28: "That was really many turn to just bring the work back and check the contents. Could the turns be reduced with conditional gates and combine many of them all at once?": what a chat asked git for in separate turns comes with the line itself
+/// What a chat needs to know before it pulls: what landed, what only this folder has, which uncommitted files here the pull would touch and who holds them, and whether joining the two sides conflicts.
+pub fn arrival_report(st: &Value) -> Vec<String> {
+    let up = st["up"].as_str().unwrap_or("@{u}");
+    let ahead = st["ahead"].as_i64().unwrap_or(0);
+    let mut rows = vec![format!("    landed there: {}", side_commits(&format!("HEAD..{up}"), 10))];
+    rows.push(if ahead == 0 { "    only here: no commit".into() } else { format!("    only here, {ahead} commit(s): {}", side_commits(&format!("{up}..HEAD"), 5)) });
+    let (rc_d, changed, _) = run_git(&["diff", "--name-only", "HEAD"]);
+    let (rc_o, untracked, _) = run_git(&["ls-files", "--others", "--exclude-standard"]);
+    if rc_d != 0 || rc_o != 0 {
+        rows.push("    uncommitted here: git could not say, so check with @GIT_STATUS before pulling".into());
+    } else {
+        let incoming: Vec<&str> = st["files"].as_array().map_or(Vec::new(), |a| a.iter().filter_map(Value::as_str).collect());
+        let reg = load_json(&sessions_path(), json!({}));
+        let holder = |f: &str| -> String {
+            let names: Vec<String> = reg.as_object().map_or(Vec::new(), |m| m.iter().filter(|(_, r)| r["scope"]["paths"].as_array().is_some_and(|a| a.iter().filter_map(Value::as_str).any(|e| super::stubs::scope_path_covers(f, e)))).map(|(n, _)| n.clone()).collect());
+            if names.is_empty() { "no session holds it".into() } else { format!("held by {}", names.join(", ")) }
+        };
+        let clash: Vec<String> = py_splitlines(&changed).iter().chain(py_splitlines(&untracked).iter()).filter(|f| incoming.contains(&f.trim())).map(|f| format!("{} ({})", f.trim(), holder(f.trim()))).collect();
+        rows.push(match clash.len() {
+            0 => "    uncommitted here: nothing the pull would touch".into(),
+            n => format!("    uncommitted here and changed there, so these block the pull until they are committed: {}{}", clash[..n.min(6)].join(", "), if n > 6 { format!(" +{} more", n - 6) } else { String::new() }),
+        });
+    }
+    let (rc, out, _) = if ahead == 0 { (0, String::new(), String::new()) } else { run_git(&["merge-tree", "--write-tree", "--name-only", "HEAD", up]) };
+    rows.push(match (ahead, rc) {
+        (0, _) => "    joining them: a plain @GIT_PULL is enough".into(),
+        (_, 0) => "    joining them: no conflict in the committed work".into(),
+        (_, 1) => {
+            let names: Vec<String> = py_splitlines(&out).iter().skip(1).take_while(|l| !l.trim().is_empty()).map(|l| l.trim().to_string()).collect();
+            format!("    joining them conflicts in: {}{}", names[..names.len().min(8)].join(", "), if names.len() > 8 { format!(" +{} more", names.len() - 8) } else { String::new() })
+        }
+        _ => "    joining them: this git cannot preview the merge".into(),
+    });
+    rows
 }
 
 /// What upstream_early found in this script, or a fresh look when it did not run (or a pull or merge came since).
@@ -201,6 +277,22 @@ mod early_tests {
         assert_eq!(st["behind"], json!(1));
         assert!(new_commits_line(&st).starts_with("  [NEW COMMITS] origin/main has 1 commit(s) this folder lacks: work was done elsewhere"), "{}", new_commits_line(&st));
         assert_eq!(upstream_status(), Some(st.clone()), "the footer asks no second time");
+        let shown = |chat: &str| new_commits_for(&st, chat.into()).contains("landed there: ");
+        assert_eq!([shown("chat-1"), shown("chat-1"), shown("chat-2"), shown(""), shown("")], [true, false, true, true, true], "in full once per chat, and always where the chat is not known");
+        let report = arrival_report(&st).join("\n");
+        assert!(report.contains("landed there: ") && report.contains(" two (") && report.contains("only here: no commit") && report.contains("nothing the pull would touch") && report.contains("a plain @GIT_PULL is enough"), "{report}");
+        std::fs::write(a.join("f.txt"), "mine\n").unwrap();
+        let report = arrival_report(&st).join("\n");
+        assert!(report.contains("block the pull until they are committed: f.txt (no session holds it)"), "{report}");
+        git(&a, &["commit", "-qam", "chore(shared): update f.txt"]);
+        std::fs::write(a.join("g.txt"), "g\n").unwrap();
+        git(&a, &["add", "g.txt"]);
+        git(&a, &["commit", "-qm", "only mine"]);
+        upstream_forget();
+        let apart = upstream_early().unwrap();
+        let report = arrival_report(&apart).join("\n");
+        assert!(report.contains("only here, 2 commit(s): ") && report.contains(" only mine (") && report.contains("1 update(s) of notes") && report.contains("joining them conflicts in: f.txt"), "{report}");
+        git(&a, &["reset", "-q", "--hard", "HEAD~2"]);
         git(&a, &["pull", "-q", "--ff-only"]);
         upstream_forget();
         assert_eq!(upstream_early(), None, "nothing is lacking once pulled");
