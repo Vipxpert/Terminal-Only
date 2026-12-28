@@ -212,6 +212,46 @@ fn wait_for(proc: &mut Child, timeout: Option<u64>) -> Option<ExitStatus> {
     }
 }
 
+static SSH_LOGIN: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"(?i)(?:^|[\s;&|"'\\/])(?:ssh|scp|sftp)(?:\.exe)?(?:["'\s]|$)"#).unwrap());
+/// sshd's usual LoginGraceTime.
+const LOGIN_LIMIT: Duration = Duration::from_secs(120);
+
+/// Tell the user at the console that an ssh login has probably run out, once it has been silent for the server's usual limit.
+// Comment (constraint): ssh reads the password from the console and notices a closed connection only after Enter, so a prompt the server gave up on after 2 minutes stood for 36 (owner, 2026-12-28); ssh prints its prompt past our pipes, so empty streams mean the login, or a remote command that prints nothing
+fn late_login_notice(limit: Duration, ended: &std::sync::atomic::AtomicBool, silent: &dyn Fn() -> bool, say: &mut dyn FnMut(&str)) {
+    let start = Instant::now();
+    while start.elapsed() < limit {
+        std::thread::sleep(Duration::from_millis(100).min(limit));
+        if ended.load(Ordering::SeqCst) || !silent() {
+            return;
+        }
+    }
+    say("\r\n  [LOGIN] nothing came back for 2 minutes: if the password was not entered yet, the server has probably closed this login. Press Enter, then r for a new prompt. If you did enter it, the command is just still working.\r\n");
+}
+
+#[cfg(test)]
+mod login_tests {
+    use super::*;
+
+    #[test]
+    fn a_silent_ssh_login_is_told_its_time_is_up_and_nothing_else_is() {
+        let said = |ended: bool, silent: bool| {
+            let mut got = String::new();
+            late_login_notice(Duration::from_millis(30), &std::sync::atomic::AtomicBool::new(ended), &|| silent, &mut |l| got.push_str(l));
+            got
+        };
+        assert!(said(false, true).contains("then r for a new prompt"));
+        assert_eq!(said(true, true), "", "the run ended in time");
+        assert_eq!(said(false, false), "", "the command printed something, so the login went through");
+        for c in ["ssh -t pi@10.0.0.5 sudo ls", "C:\\Windows\\ssh.exe pi@host", "cd x; scp a b:c"] {
+            assert!(SSH_LOGIN.is_match(c), "{c}");
+        }
+        for c in ["cat ~/.ssh/config", "sudo ls", "cargo build"] {
+            assert!(!SSH_LOGIN.is_match(c), "{c}");
+        }
+    }
+}
+
 /// One stream of a console run, read in 4 KiB chunks into buf and mirrored live to the console; done says when the stream closed.
 fn drain_stream<R: Read + Send + 'static>(stream: Option<R>, buf: Arc<Mutex<Vec<u8>>>, mirror: Option<Arc<Mutex<std::fs::File>>>) -> std::sync::mpsc::Receiver<()> {
     let (tx, rx) = std::sync::mpsc::channel();
@@ -412,6 +452,13 @@ pub fn run_command(cmd: &str, timeout: Option<u64>, shell: &str, explicit: bool)
         // Comment (decision): ssh -t forwards remote PTY prompts like '[sudo] password for ...:' over stdout, not stderr (2026-12-11); mirroring stdout live to CONOUT$ shows them immediately instead of hanging silently while desk_tui appears frozen
         let mirror = cout.map(|f| Arc::new(Mutex::new(f)));
         let (ob, eb) = (Arc::new(Mutex::new(Vec::new())), Arc::new(Mutex::new(Vec::new())));
+        let ended = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        if let (Some(m), true) = (mirror.clone(), SSH_LOGIN.is_match(&cmd)) {
+            let (o, e, d) = (ob.clone(), eb.clone(), ended.clone());
+            std::thread::spawn(move || late_login_notice(LOGIN_LIMIT, &d, &|| o.lock().unwrap().is_empty() && e.lock().unwrap().is_empty(), &mut |l| {
+                let _ = m.lock().unwrap().write_all(l.as_bytes());
+            }));
+        }
         let t_out = drain_stream(proc.stdout.take(), ob.clone(), mirror.clone());
         let t_err = drain_stream(proc.stderr.take(), eb.clone(), mirror);
         let code = match wait_for(&mut proc, timeout) {
@@ -422,6 +469,7 @@ pub fn run_command(cmd: &str, timeout: Option<u64>, shell: &str, explicit: bool)
                 RunCode::Timeout
             }
         };
+        ended.store(true, Ordering::SeqCst);
         let _ = t_out.recv_timeout(Duration::from_secs(2));
         let _ = t_err.recv_timeout(Duration::from_secs(2));
         let (raw_out, raw_err) = (ob.lock().unwrap().clone(), eb.lock().unwrap().clone());
@@ -490,7 +538,7 @@ pub fn run_command(cmd: &str, timeout: Option<u64>, shell: &str, explicit: bool)
     print(&format!("  [exit {} | {:.1}s]", code.shown(), start.elapsed().as_secs_f64()));
     crate::engine::r2::deviceline::print_device_notes(&out, code != RunCode::Exit(0));
     record_run(&cmd, match code { RunCode::Exit(c) => Some(c), RunCode::Timeout => None });
-    if let Some(lan_hint) = super::lan::handle_run_lan_hook(&cmd, code == RunCode::Exit(0), None) {
+    if let Some(lan_hint) = super::lan::handle_run_lan_hook(&cmd, code == RunCode::Exit(0), &out, None) {
         print(&lan_hint);
     }
     if code != RunCode::Exit(0) {

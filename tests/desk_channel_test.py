@@ -51,7 +51,8 @@ def queued_here(out):
 
 
 def tab_now(out):
-    m = re.search(r"DESK TAB NOW[^\n]*", out)
+    # Comment (constraint): the standing rules name DESK TAB NOW too, and they print before the line itself
+    m = re.search(r"(?m)^=== DESK TAB NOW[^\n]*", out)
     return m.group(0) if m else ""
 
 
@@ -142,7 +143,12 @@ def running_section():
         chat_in(m, w, ["@GIT_PUSH"])
     chat_in(m, wts[2], edit_of("w.txt", "two", "TWO-W3"))
     chat_in(m, wts[3], ["@GIT_PUSH"])
-    line = lambda: items(tab_now(chat_in(m, m, ["@LIST_DIR /"])))
+    raw = [""]
+
+    def line():
+        raw[0] = chat_in(m, m, ["@LIST_DIR /"])
+        return items(tab_now(raw[0]))
+
     s = T.Screen([sys.executable, HARNESS, "--workspace", m, "--desk", "alpha"], BASE)
     try:
         if s.wait_for(("Install it now with pip", "waits for you"), 15) == "Install it now with pip":
@@ -164,7 +170,7 @@ def running_section():
         s.pump(2.0)
         now = line()
         capped = [i for i in now if i.startswith("QUEUED") and "push" in i.split(" behind ")[0]]
-        check("at most three run at once: with three pushes running, the fourth, which touches nothing of theirs, is queued and the user has nothing to do yet", sum(i.startswith("RUNNING") for i in now) == 3 and capped and capped[0].endswith("nothing for you to do yet"), now)
+        check("at most three run at once: with three pushes running, the fourth, which touches nothing of theirs, is queued and the user has nothing to do yet", sum(i.startswith("RUNNING") for i in now) == 3 and capped and capped[0].endswith("nothing for you to do yet"), now or raw[0])
         s.pump(ARM)
         s.since()
         s.press("y")

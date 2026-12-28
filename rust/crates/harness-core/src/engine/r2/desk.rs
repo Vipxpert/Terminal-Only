@@ -200,9 +200,15 @@ static HDR_RE: LazyLock<regex::Regex> = LazyLock::new(|| regex::Regex::new(r"^\s
 static SCR_RE: LazyLock<regex::Regex> = LazyLock::new(|| regex::Regex::new(r"^\s*@SCRIPT\b").unwrap());
 static SES_RE: LazyLock<regex::Regex> = LazyLock::new(|| regex::Regex::new(r"^\s*@SESSION\b").unwrap());
 
+static SCR_NUM_RE: LazyLock<regex::Regex> = LazyLock::new(|| regex::Regex::new(r"^(\s*@SCRIPT\s+\[[A-Za-z]+)-\d+").unwrap());
+
 /// The text the desk shows and runs: the chat's script with '@WORKSPACE <project>' (and '@SESSION <session>' when given and missing) near the top.
 pub fn desk_script(raw: &str, ws: &str, session: &str) -> String {
     let mut lines: Vec<String> = raw.replace('\r', "").split('\n').map(String::from).collect();
+    // Comment (decision): 2026-12-28: a script waits here while its chat goes on, so the number written in it is used by then and the user's y would be refused as a duplicate; without it the script takes a free number when it runs
+    if let Some(l) = lines.iter_mut().find(|l| SCR_RE.is_match(l)) {
+        *l = SCR_NUM_RE.replace(l, "$1").into_owned();
+    }
     if !lines.iter().any(|l| WS_RE.is_match(l)) {
         // Comment (decision): a script that began with @GIT_COMMIT got the line inside its path list, which closed the list early, and the commit was dropped with only a warning (2026-12-15); it goes second only after a one-line header (@SCRIPT or @SESSION), else first
         let at = if HDR_RE.is_match(&lines[0]) { 1 } else { 0 };

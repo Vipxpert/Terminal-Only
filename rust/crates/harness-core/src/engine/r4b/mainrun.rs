@@ -763,6 +763,14 @@ fn script_number(mut p: Value, raw_txt: String, shell: String, mut state: Value,
             println!("  [REPLAY] [{id}] {REPLAY_AI}");
             print_replay_output(prior.as_ref().unwrap(), &session);
             return footer(&state);
+        } else if agent_mode() {
+            // Comment (decision): owner 2026-12-28: an Antigravity chat sent 2609, the number its last footer offered, after a script the user approved in the desk had taken it; it was refused three times while the user waited at an empty tab. A chat that runs its own scripts sends each once and in order, so another script under a used number is new work, not an old paste
+            println!("  [RENUMBERED] [{id}] was already used by another script, so this one takes the next free number");
+            p["id"] = json!(Regex::new(r"-\d+$").unwrap().replace(&id, "").to_string());
+            assign_number(&mut p, &mut state)?;
+            assigned = true;
+            println!("  [ASSIGNED] {}", py_str(vget(&p, "id")));
+            crate::engine::r1::tee::set_run_id(&py_str(vget(&p, "id")));
         } else if prior.is_some() || !read_only(&p) {
             println!("  [STALE OR DUPLICATE SCRIPT] [{id}] is not newer than the last executed script [{}]. Nothing was run.", py_str(vget(&state, "last_id")));
             println!("  -> Use the next script number printed below; do not reuse an executed number.");

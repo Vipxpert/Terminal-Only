@@ -206,7 +206,8 @@ pub fn diagnose_lan_failure_with(
 
 /// Hook called after `@RUN` completes: remembers MAC on successful private-IP network runs,
 /// or returns a diagnostic hint line on failure.
-pub fn handle_run_lan_hook(cmd: &str, succeeded: bool, drive_hint: Option<&str>) -> Option<String> {
+// Comment (decision): 2026-12-28: '[LAN] did not answer' stood under 'Connection closed by <ip>', which the device itself had sent, and it had the owner's chat suspect a changed address; only output that shows no answer gets the hint
+pub fn handle_run_lan_hook(cmd: &str, succeeded: bool, out: &str, drive_hint: Option<&str>) -> Option<String> {
     if !is_lan_network_cmd(cmd) {
         return None;
     }
@@ -216,14 +217,32 @@ pub fn handle_run_lan_hook(cmd: &str, succeeded: bool, drive_hint: Option<&str>)
     if succeeded {
         let _ = remember_device_from_neighbors(&ip, &neighbors, &db);
         None
-    } else {
+    } else if shows_no_answer(out) {
         diagnose_lan_failure_with(cmd, drive_hint, &neighbors, &db)
+    } else {
+        None
     }
+}
+
+/// Whether a failed command's output says the device could not be reached, not that it answered and refused.
+fn shows_no_answer(out: &str) -> bool {
+    static RE: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| regex::Regex::new(r"(?i)timed out|no route to host|unreachable|host is down|100% (?:packet )?loss|could(?: not|n't) connect to server|failed to connect to").unwrap());
+    RE.is_match(out)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_device_that_closed_the_connection_did_answer() {
+        for l in ["Connection closed by 192.168.50.31 port 22", "Permission denied, please try again.", "ssh: connect to host 192.168.50.31 port 22: Connection refused", ""] {
+            assert!(!shows_no_answer(l), "{l}");
+        }
+        for l in ["ssh: connect to host 192.168.50.31 port 22: Connection timed out", "No route to host", "Destination host unreachable."] {
+            assert!(shows_no_answer(l), "{l}");
+        }
+    }
 
     #[test]
     fn fake_neighbor_table_suggests_moved_ip_31_for_failed_30() {

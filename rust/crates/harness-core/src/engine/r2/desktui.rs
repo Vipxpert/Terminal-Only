@@ -741,7 +741,7 @@ fn console_run(item: &Value, session: &str, frame: &DeskFrame, out: &mut dyn Wri
         hist.pop();
     }
     // Comment (decision): owner 2026-12-15: after y the screen went dark, the owner looked away and missed ssh's password prompt again and again; ssh asks at the console itself, so the harness cannot see the prompt, and the whole run is marked instead: a yellow bar here, and Windows Terminal's yellow (paused) progress state on the tab and the taskbar button until the run ends
-    let banner = paint(&format!("  PASSWORD? {} from chat {session} runs as you: type any password or key it asks for HERE; the tab and its taskbar button stay yellow until it ends  ", desk_item_summary(item)), "1;30;43");
+    let banner = paint(&format!("  PASSWORD? {} from chat {session} runs as you: type any password or key it asks for HERE (an ssh login usually waits only 2 minutes); the tab and its taskbar button stay yellow until it ends  ", desk_item_summary(item)), "1;30;43");
     let scroll_top = rows_n.min(hdr.len() + 1);
     let avail = rows_n.saturating_sub(hdr.len() + 1).max(1);
     let kept: Vec<String> = hist[hist.len().saturating_sub(avail)..].iter().map(|l| desk_settled_row(l)).collect();
