@@ -218,8 +218,71 @@ pub fn session_branch_mismatch(branch: &str) -> String {
     String::new()
 }
 
-fn history_files() -> Vec<String> {
-    py_glob(&join(&[&g(&HISTORY_DIR), "*.json"]))
+/// One journaled script: its number, when its record was written, its session, and the files it changed that were not undone.
+#[derive(Clone)]
+pub struct Journaled {
+    pub num: i64,
+    pub at: f64,
+    pub session: String,
+    pub files: Vec<String>,
+}
+
+static JOURNAL: std::sync::Mutex<Vec<Journaled>> = std::sync::Mutex::new(Vec::new());
+
+/// Every journaled script that names its session. While the footer prints, the folder is listed once.
+pub fn journal() -> Vec<Journaled> {
+    // Comment (constraint): a record holds the whole text of the files it changed, and each session's line asked for all of them again: on an SSHFS drive that took over 25 s of a run (2026-12-28), so a record is opened once and its few facts are kept
+    let dir = g(&HISTORY_DIR);
+    let key = format!("journal\u{0}{dir}");
+    let mut kept = JOURNAL.lock().unwrap_or_else(|e| e.into_inner());
+    if crate::engine::r1::_FOOTER_GIT.lock().unwrap().as_ref().is_some_and(|c| c.contains_key(&key)) {
+        return kept.clone();
+    }
+    let full = if Path::new(&dir).is_absolute() { dir.clone() } else { join(&[&std::env::current_dir().map(|d| d.to_string_lossy().into_owned()).unwrap_or_default(), &dir]) };
+    let mut cache = super::filecache::FileCache::open("journal", &full);
+    let mut out = vec![];
+    for e in std::fs::read_dir(&dir).into_iter().flatten().flatten() {
+        let name = e.file_name().to_string_lossy().into_owned();
+        if !name.ends_with(".json") || name.starts_with('.') {
+            continue;
+        }
+        let Ok(md) = e.metadata() else { continue };
+        let Some(v) = cache.get(&name, &md, || {
+            let r = load_json(&e.path(), Value::Null);
+            let files: Vec<String> = r.get("files")?.as_object()?.iter().filter(|(_, f)| truthy(f) && !truthy(vget(f, "undone"))).map(|(n, _)| n.clone()).collect();
+            Some(json!([vget(&r, "session"), files]))
+        }) else { continue };
+        if let Some(s) = v[0].as_str() {
+            out.push(Journaled { num: name.split('_').next().and_then(|n| n.parse().ok()).unwrap_or(0), at: super::filecache::mtime(&md), session: s.to_string(), files: strs(&v[1]) });
+        }
+    }
+    cache.save();
+    if let Some(c) = crate::engine::r1::_FOOTER_GIT.lock().unwrap().as_mut() {
+        c.insert(key, (0, String::new(), String::new()));
+    }
+    *kept = out.clone();
+    out
+}
+
+/// When rel was last committed, in seconds since 1970; 0 when it never was. Kept per commit, since a commit's history does not change.
+fn last_commit(rel: &str) -> f64 {
+    let head = run_git(&["rev-parse", "--verify", "--quiet", "HEAD"]).1.trim().to_string();
+    let here = std::env::current_dir().map(|d| d.to_string_lossy().into_owned()).unwrap_or_default();
+    let path = super::filecache::cache_path("commits", &here);
+    let mut kept = load_json(&path, json!({}));
+    if head.is_empty() || vget(&kept, "head").as_str() != Some(&head) {
+        kept = json!({"head": head, "at": {}});
+    }
+    if let Some(t) = vget(vget(&kept, "at"), rel).as_f64() {
+        return t;
+    }
+    let (rc, out, _) = run_git(&["log", "-1", "--format=%ct", "--", rel]);
+    let t: f64 = if rc == 0 { out.trim().parse().unwrap_or(0.0) } else { 0.0 };
+    if rc == 0 && !head.is_empty() {
+        kept["at"][rel] = json!(t);
+        let _ = save_json_raw(&path, &kept);
+    }
+    t
 }
 
 /// Sessions whose journaled scripts changed rel after its last commit, while rel still has uncommitted changes (git workspaces only).
@@ -237,26 +300,12 @@ pub fn uncommitted_sessions(rel: &str) -> BTreeSet<String> {
             return BTreeSet::new();
         }
     }
-    let (rc, out, _) = run_git(&["log", "-1", "--format=%ct", "--", rel]);
-    let o = out.trim();
-    let since: f64 = if rc == 0 && !o.is_empty() && o.chars().all(|c| c.is_ascii_digit()) { o.parse().unwrap_or(0.0) } else { 0.0 };
-    let mut found = BTreeSet::new();
-    for hp in history_files() {
-        let Ok(mt) = std::fs::metadata(&hp).and_then(|m| m.modified()) else { continue };
-        let mt = mt.duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs_f64()).unwrap_or(0.0);
-        if mt <= since {
-            continue;
-        }
-        let e = load_json(Path::new(&hp), Value::Null);
-        let f = vget(vget(&e, "files"), rel);
-        // Comment: Python adds e.get("session") even when it is None; both callers drop a None session, so it is left out here
-        if truthy(f) && !truthy(vget(f, "undone")) {
-            if let Some(s) = vget(&e, "session").as_str() {
-                found.insert(s.to_string());
-            }
-        }
+    let touched: Vec<Journaled> = journal().into_iter().filter(|j| j.files.iter().any(|f| f == rel)).collect();
+    if touched.is_empty() {
+        return BTreeSet::new();
     }
-    found
+    let since = last_commit(rel);
+    touched.into_iter().filter(|j| j.at > since).map(|j| j.session).collect()
 }
 
 /// Other active sessions with uncommitted changes in rel that they have not handed over.
@@ -268,15 +317,7 @@ pub fn foreign_uncommitted(rel: &str) -> Vec<String> {
 
 /// Files this session changed through the harness that still hold its uncommitted changes.
 pub fn own_uncommitted(me: &str) -> Vec<String> {
-    let mut rels = BTreeSet::new();
-    for hp in history_files() {
-        let e = load_json(Path::new(&hp), Value::Null);
-        if vget(&e, "session").as_str() == Some(me) {
-            if let Some(fs) = vget(&e, "files").as_object() {
-                rels.extend(fs.iter().filter(|(_, f)| !truthy(vget(f, "undone"))).map(|(r, _)| r.clone()));
-            }
-        }
-    }
+    let rels: BTreeSet<String> = journal().into_iter().filter(|j| j.session == me).flat_map(|j| j.files).collect();
     rels.into_iter().filter(|r| uncommitted_sessions(r).contains(me)).collect()
 }
 

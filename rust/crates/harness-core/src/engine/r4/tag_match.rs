@@ -259,33 +259,10 @@ pub const LIBRARY_BATCH: usize = 8;
 
 /// Project-relative paths this session changed through the harness in scripts numbered above `since` (the history keeps the last MAX_HISTORY scripts), undone changes left out.
 pub fn session_changed_files(since: i64) -> Vec<String> {
-    let me = CURRENT_SESSION.lock().unwrap().clone();
-    let num = Regex::new(r"^(\d+)_").unwrap();
-    let mut out: Vec<String> = Vec::new();
-    let dir = gv(&HISTORY_DIR);
-    let mut names: Vec<String> = std::fs::read_dir(if dir.is_empty() { "." } else { &dir }).map_or(Vec::new(), |rd| rd.flatten().map(|e| e.file_name().to_string_lossy().to_string()).filter(|n| n.ends_with(".json")).collect());
-    names.sort();
-    for name in names {
-        let hp = os_path_join(&[&dir, &name]);
-        let Some(m) = num.captures(&os_path_basename(&hp)).and_then(|m| m[1].parse::<i64>().ok()) else { continue };
-        if m <= since {
-            continue;
-        }
-        let e = load_json(&hp, Value::Null);
-        if e.get("session").and_then(Value::as_str).map(String::from) != me {
-            continue;
-        }
-        if let Some(files) = e.get("files").and_then(Value::as_object) {
-            for (r, f) in files {
-                let r = r.replace('\\', "/").trim_start_matches('/').to_string();
-                if !f.get("undone").map_or(false, truthy) && !out.contains(&r) {
-                    out.push(r);
-                }
-            }
-        }
-    }
-    out.sort();
-    out
+    let Some(me) = CURRENT_SESSION.lock().unwrap().clone() else { return Vec::new() };
+    let mine = crate::engine::r2::events::journal().into_iter().filter(|j| j.num > since && j.session == me);
+    let out: BTreeSet<String> = mine.flat_map(|j| j.files).map(|r| r.replace('\\', "/").trim_start_matches('/').to_string()).collect();
+    out.into_iter().collect()
 }
 
 #[cfg(test)]

@@ -6,6 +6,7 @@ use super::mode::{clone_role, is_harness_clone, roles_path};
 use super::stubs::{home_dir, install_source};
 use crate::engine::r1::pyos::{os_path_join, os_path_realpath, os_path_relpath, os_path_splitext};
 use crate::engine::r1::{gv, load_json, _FOOTER_GIT, WORKSPACE_NOTES_DIR};
+use crate::engine::r2::filecache::FileCache;
 use serde_json::{json, Value};
 use std::collections::{BTreeSet, HashMap};
 use std::sync::{LazyLock, Mutex};
@@ -19,6 +20,11 @@ pub type KbFacts = (BTreeSet<String>, BTreeSet<String>, Vec<(String, String)>, V
 
 // Comment (workaround): r1's _FOOTER_GIT holds only git results, so the walk's result lives here and counts only while _FOOTER_GIT holds the marker key the walk put there (the same lifetime as Python's entry in that dict)
 static KB_FACTS_CACHE: LazyLock<Mutex<HashMap<String, KbFacts>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
+
+/// A listed file's size and time: from the listing itself, or from what a link points to.
+fn file_meta(ent: &std::fs::DirEntry, path: &str) -> Option<std::fs::Metadata> {
+    ent.metadata().ok().filter(|m| !m.file_type().is_symlink()).or_else(|| std::fs::metadata(path).ok())
+}
 
 fn first_lines(path: &str, n: usize) -> std::io::Result<Vec<String>> {
     let raw = std::fs::read(path)?;
@@ -38,18 +44,25 @@ pub fn kb_project_facts(root: &str) -> KbFacts {
     }
     let mut facts: KbFacts = (BTreeSet::new(), BTreeSet::new(), Vec::new(), Vec::new());
     let (mut seen, mut code) = (0usize, 0usize);
+    // Comment (constraint): up to 300 source files were opened on every run for their import lines, 7 s on an SSHFS drive (2026-12-28); what a file said is kept until its size or time changes
+    let mut cache = FileCache::open("facts", &os_path_realpath(root));
     let mut stack: Vec<String> = vec![root.to_string()];
     'walk: while let Some(dirpath) = stack.pop() {
         let Ok(rd) = std::fs::read_dir(&dirpath) else { continue };
-        let (mut dirs, mut files): (Vec<String>, Vec<String>) = (Vec::new(), Vec::new());
+        let (mut dirs, mut files): (Vec<String>, Vec<(String, std::fs::DirEntry)>) = (Vec::new(), Vec::new());
         for ent in rd.flatten() {
             let name = ent.file_name().to_string_lossy().to_string();
-            if ent.path().is_dir() { dirs.push(name) } else { files.push(name) }
+            // Comment (constraint): the listing already says what an entry is; asking the drive about each one again costs a round trip apiece, so only a link is asked for what it points to
+            let is_dir = match ent.file_type() {
+                Ok(t) if !t.is_symlink() => t.is_dir(),
+                _ => ent.path().is_dir(),
+            };
+            if is_dir { dirs.push(name) } else { files.push((name, ent)) }
         }
         let rel = os_path_relpath(&dirpath, root);
         let deep = rel.matches(std::path::MAIN_SEPARATOR).count() >= 3;
         dirs = if deep { Vec::new() } else { dirs.into_iter().filter(|d| !KB_SKIP_DIRS.contains(&d.as_str()) && !d.starts_with('.')).collect() };
-        for fname in &files {
+        for (fname, ent) in &files {
             seen += 1;
             if seen > 3000 {
                 break 'walk;
@@ -62,26 +75,33 @@ pub fn kb_project_facts(root: &str) -> KbFacts {
                 facts.0.insert(ext.clone());
             }
             if low.starts_with("requirements") || KB_MANIFESTS.contains(&low.as_str()) || ext == ".csproj" || ext == ".fsproj" {
-                let Ok(md) = std::fs::metadata(&path) else { continue };
+                let Some(md) = file_meta(ent, &path) else { continue };
                 if md.len() <= 200000 {
-                    let Ok(raw) = std::fs::read(&path) else { continue };
-                    let mut body = String::from_utf8_lossy(&raw).replace("\r\n", "\n").replace('\r', "\n").to_lowercase();
-                    if ext == ".csproj" || ext == ".fsproj" {
-                        // Comment (constraint): a generated project file (Unity's lists the engine's assemblies) can name libraries the project never uses; only its PackageReference lines declare what it depends on
-                        body = body.split('\n').filter(|l| l.contains("packagereference")).collect::<Vec<_>>().join("\n");
-                    }
+                    let body = cache.get(&shown, &md, || {
+                        let raw = std::fs::read(&path).ok()?;
+                        let mut body = String::from_utf8_lossy(&raw).replace("\r\n", "\n").replace('\r', "\n").to_lowercase();
+                        if ext == ".csproj" || ext == ".fsproj" {
+                            // Comment (constraint): a generated project file (Unity's lists the engine's assemblies) can name libraries the project never uses; only its PackageReference lines declare what it depends on
+                            body = body.split('\n').filter(|l| l.contains("packagereference")).collect::<Vec<_>>().join("\n");
+                        }
+                        Some(json!(body))
+                    });
+                    let Some(Value::String(body)) = body else { continue };
                     facts.2.push((shown, body));
                 }
             } else if KB_CODE_EXTS.contains(&ext.as_str()) && code < 300 {
                 code += 1;
-                let Ok(lines) = first_lines(&path, 120) else { continue };
-                facts.3.extend(lines.into_iter().filter(|s| kb_import_line(s)).map(|s| (shown.clone(), s)));
+                let Some(md) = file_meta(ent, &path) else { continue };
+                let lines = cache.get(&shown, &md, || first_lines(&path, 120).ok().map(|l| json!(l.into_iter().filter(|s| kb_import_line(s)).collect::<Vec<_>>())));
+                let Some(Value::Array(lines)) = lines else { continue };
+                facts.3.extend(lines.iter().filter_map(Value::as_str).map(|s| (shown.clone(), s.to_string())));
             }
         }
         for d in dirs.iter().rev() {
             stack.push(os_path_join(&[&dirpath, d]));
         }
     }
+    cache.save();
     if let Some(c) = _FOOTER_GIT.lock().unwrap().as_mut() {
         c.insert(ck.clone(), (0, String::new(), String::new()));
         KB_FACTS_CACHE.lock().unwrap().insert(ck, facts.clone());
