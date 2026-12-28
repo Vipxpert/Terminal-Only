@@ -78,6 +78,17 @@ The owner's words: "I have some doubts the the token usage overlap between you a
 6. double checking (the owner's suspicion): looks small. The leader mostly tested its own change and did not rerun the workers' full runs. From memory, not measured.
 7. gap: nobody can see what a chat has used, so the order above is unproven. Next: find out whether each host gives usage figures to a hook or a transcript, before designing a display.
 
+### Asked by the owner, not started: cut-off lines on the web page scroll by themselves (2026-12-23)
+
+Was queued with the worker rust-direct, which never started it; moved here on 2026-12-28 before that session was closed. Another project of the owner did this in Vue and the owner likes it; its code is not in this repository, so it is built in the page's own plain JS and CSS, with no library.
+
+- ONE function, ONE set of CSS classes, ONE start call, no edit per view: it finds each element whose computed style is overflow-x hidden, white-space nowrap and text-overflow ellipsis and whose text is at least 3px too wide.
+- Behaviour: 1.8 s pause with the normal ellipsis, then the text runs left at 120 px/s in a seamless loop (a copy in ::after, 24 to 40px gap), edges fade over 8 to 20px while it moves, and it returns to the pause when its text changes.
+- Stays still: text that fits, clamped multi-line text (-webkit-line-clamp), input, textarea, select, contenteditable, pre, the console's output, and anything under [data-no-marquee]. Only the innermost text element scrolls, never a box with icons or buttons in it.
+- An element with its own background or border scrolls without the fade; one that already uses ::after runs to its end, waits 1.1 s and jumps back. It pauses while the browser tab is hidden or text in it is selected, and is off under prefers-reduced-motion.
+- Harder on our page: it rebuilds cards when it polls, and a line must go on where it was, not start over; the session tree is zoomed by a transform, so measure without the zoom; only lines in view may animate; dragging a card must stay smooth. Contract C004 binds the file.
+- Done when: one function serves every such line, a test in the crate checks that the page holds that one function and its reduced-motion rule and that no view has an own copy, the crate's tests pass, and the owner has seen it in a real browser.
+
 ### Found on 2026-12-25 and 2026-12-28
 
 - friction: git in the sandbox hung on file contents (2026-12-25). Symptom: merge-tree and a plain 'git diff' of two commits hit the 300 s limit (S-10234, S-10237), while log and rev-list answered in seconds. Gone on 2026-12-28 after Docker had been restarted. Cause: unknown.
