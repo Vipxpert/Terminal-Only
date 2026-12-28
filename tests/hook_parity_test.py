@@ -60,6 +60,9 @@ def snapshot(w):
             if os.path.basename(r) == "objects" or "/objects/" in r.replace("\\", "/") or r.endswith("bin"):
                 continue
             for n in files:
+                # Comment (constraint): both programs write this log only when a lock took 0.25 s or more, so it tells how busy the computer was, not how the hooks differ
+                if n.startswith("lock_times.log"):
+                    continue
                 p = os.path.join(r, n)
                 try:
                     with open(p, "rb") as f:
