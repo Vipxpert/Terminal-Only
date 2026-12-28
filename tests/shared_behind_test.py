@@ -15,7 +15,7 @@ if not ENGINE:
     print("SKIP needs a built rust engine")
     sys.exit(0)
 ENV = {k: v for k, v in os.environ.items() if not k.startswith(("LLM_HARNESS", "CLAUDE_CODE", "CODEX", "OPENCODE"))}
-ENV.update(LLM_HARNESS_HOME=tempfile.mkdtemp(prefix="shb-home-"), LLM_HARNESS_FETCH="0", LLM_HARNESS_NO_REAL_TABS="1", LLM_HARNESS_DESK_TEST_TAB="1")
+ENV.update(LLM_HARNESS_HOME=tempfile.mkdtemp(prefix="shb-home-"), LLM_HARNESS_FETCH="0", LLM_HARNESS_NO_REAL_TABS="1", LLM_HARNESS_DESK_TEST_TAB="1", LLM_HARNESS_ROLE="developer")  # a recorded role, which the role gate asks of every session that changes something (role_gate_test checks the gate itself)
 for who in ("AUTHOR", "COMMITTER"):
     ENV.update({"GIT_%s_NAME" % who: "t", "GIT_%s_EMAIL" % who: "t@t"})
 AGENT = dict(ENV, LLM_HARNESS_AGENT="claude-code", CLAUDE_CODE_SESSION_ID="0a0a0a0a-0000-4000-8000-000000000001")

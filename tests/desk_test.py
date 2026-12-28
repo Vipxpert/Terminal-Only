@@ -158,6 +158,11 @@ def desk_tab(ws, base, chat, edit):
     item(s)
     raw = answer(s, "y")
     f = footer()
+    # Comment (constraint): the tab prints the output a moment before it saves the record, and on a slow computer a chat that looks in between is rightly told RUNNING (2026-12-28), so the record is waited for
+    until = time.time() + 20
+    while "approved with y in its desk tab" not in f and time.time() < until:
+        time.sleep(0.3)
+        f = footer()
     check(TAB_CHECKS[3], "TWO" in open(a).read() and "approved with y in its desk tab" in f, (open(a).read(), f))
     ok_rows = [l for l in raw.split("\n") if "[OK" in l]
     check(TAB_CHECKS[4], ok_rows and all("\x1b[" in l for l in ok_rows) and "[OK" in f and "\x1b" not in f, (ok_rows[:3], f[-400:]))

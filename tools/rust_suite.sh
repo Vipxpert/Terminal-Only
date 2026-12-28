@@ -20,7 +20,9 @@ export LLM_RUST_REF="$ROOT/archive/harness.py" LLM_RUST_BIN="${LLM_RUST_BIN:-$RO
 if [ ! -x "$LLM_RUST_BIN" ]; then echo "rust_suite.sh: no engine at $LLM_RUST_BIN: run 'cargo build -p harness-cli -p harness-core' in rust/, or set LLM_RUST_BIN" >&2; exit 2; fi
 # Comment (decision): tests/rust_cli_test.py tests the installed program, llm_harness beside the engine; without this it skipped itself when it found none, and run_all.py names a suite that ran no check
 export LLM_HARNESS_BIN="${LLM_HARNESS_BIN:-$ROOT/rust/target/debug/llm_harness}"
-# --strict: a suite may not load harness.py as a module in the engine's place, so only what the Rust engine does counts
-if [ "$1" = "--strict" ]; then export LLM_RUST_STRICT=1; shift; fi
+# Comment (decision): 2026-12-28: a suite may not load the frozen harness.py as a module in the engine's place, so only what the Rust engine does counts. This was asked for with --strict; without it nine suites failed on main for what the old Python does with the folder names of today, and others passed without testing the engine
+# --with-python brings the old way back, for a look at the reference; --strict is still accepted
+export LLM_RUST_STRICT=1
+case "$1" in --strict) shift ;; --with-python) unset LLM_RUST_STRICT; shift ;; esac
 cd "$ROOT"
 python3 tests/run_all.py "$T/rust_harness.py" "$@"
