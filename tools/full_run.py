@@ -10,6 +10,10 @@ import time
 
 SRC = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 # Comment (constraint): a test compares tree nodes with the checkout's folder name, so the copy must not be called like a folder inside the project ('src' broke it, 2026-12-28)
+# Comment (constraint): a caller's git folder variables would point every test's git at the real repository instead of the test's own; the whole run hung on them until its time limit (2026-12-28)
+for _name in ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR"):
+    os.environ.pop(_name, None)
+
 COPY = os.environ.get("FULL_RUN_COPY", "/tmp/llm_harness_copy")
 TARGET = os.environ.get("CARGO_TARGET_DIR", "/tmp/mt2")
 OUT = "/tmp/full_run"
