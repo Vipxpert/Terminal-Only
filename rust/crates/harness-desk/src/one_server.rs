@@ -26,6 +26,11 @@ pub struct ActiveUi {
     pub port: u16,
     pub token: String,
     pub workspace: String,
+    #[serde(default)]
+    pub lan: bool,
+    /// It holds the address; before that the server it takes over from still answers there, with the same token.
+    #[serde(default)]
+    pub ready: bool,
 }
 
 /// Why a server stopped.
@@ -90,7 +95,7 @@ pub fn take_place(workspace: &Path, port: u16, lan: bool, child: bool) -> Result
     let bind = |p: u16| TcpListener::bind((ip, p));
     let old = read_active().filter(|a| a.port != 0 && !a.token.is_empty() && (child || answers(a.port, &a.token)));
     let id = crate::web::generate_token();
-    let mut rec = ActiveUi { id: id.clone(), port, token: old.as_ref().map(|a| a.token.clone()).unwrap_or_else(crate::web::generate_token), workspace: workspace.display().to_string() };
+    let mut rec = ActiveUi { id: id.clone(), port, token: old.as_ref().map(|a| a.token.clone()).unwrap_or_else(crate::web::generate_token), workspace: workspace.display().to_string(), lan, ready: false };
     let mut got = None;
     if let Some(a) = old.as_ref().filter(|a| port == 0 || port == a.port) {
         // Comment (order): the record goes first, since the old server frees the address only once it reads there that it is no longer the active one
@@ -111,6 +116,7 @@ pub fn take_place(workspace: &Path, port: u16, lan: bool, child: bool) -> Result
         None => bind(port).map_err(|e| format!("failed to bind {ip}:{port}: {e}"))?,
     };
     rec.port = listener.local_addr().map_err(|e| format!("local_addr failed: {e}"))?.port();
+    rec.ready = true;
     let id = match write_active(&rec) {
         Ok(()) => id,
         Err(e) => {
@@ -148,16 +154,15 @@ impl Drop for BusyOne {
     }
 }
 
-type Stamp = Option<(SystemTime, u64)>;
+pub type Stamp = Option<(SystemTime, u64)>;
 
-fn stamp(exe: &Path) -> Stamp {
+pub fn stamp(exe: &Path) -> Stamp {
     let m = fs::metadata(exe).ok()?;
     Some((m.modified().ok()?, m.len()))
 }
 
-/// Watch from a thread for a newer server or an updated program; says why in <end> and wakes the listener, which then stops.
-pub fn watch(id: String, port: u16, exe: Option<PathBuf>, busy: Busy, end: Arc<Mutex<Option<End>>>) {
-    let first = exe.as_deref().and_then(stamp);
+/// Watch from a thread for a newer server or a program that is no longer <first>; says why in <end> and wakes the listener, which then stops.
+pub fn watch(id: String, port: u16, exe: Option<PathBuf>, first: Stamp, busy: Busy, end: Arc<Mutex<Option<End>>>) {
     thread::spawn(move || {
         let mut seen: (Stamp, Instant) = (first, Instant::now());
         let mut refused: Stamp = None;
@@ -189,6 +194,67 @@ pub fn watch(id: String, port: u16, exe: Option<PathBuf>, busy: Busy, end: Arc<M
     });
 }
 
+/// Run the page's server in the background and open the browser; a server that already runs for this project is used as it is. -> the page's address.
+// Comment (decision): owner 2026-12-28: "make the Terminal CLI doesn't hostage one whole Terminal Windows just to run the server"; the menu's own process used to be the server
+pub fn start_background(workspace: &Path, port: u16, lan: bool, auto_open: bool) -> Result<String, String> {
+    let ws = harness_core::storage::find_project_root(workspace).unwrap_or_else(|| workspace.to_path_buf());
+    let done = |a: &ActiveUi| {
+        let url = format!("http://127.0.0.1:{}/?token={}", a.port, a.token);
+        if auto_open {
+            crate::web::open_browser(&url);
+        }
+        Ok(url)
+    };
+    let was = read_active();
+    if let Some(a) = was.as_ref().filter(|a| a.workspace == ws.display().to_string() && a.lan == lan && (port == 0 || port == a.port) && answers(a.port, &a.token)) {
+        return done(a);
+    }
+    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+    let mut c = Command::new(exe);
+    c.args(["--ui", "--foreground", "--no-open", "--port", &port.to_string(), "--workspace"]).arg(&ws).env_remove(CHILD);
+    if lan {
+        c.arg("--lan");
+    }
+    c.stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null());
+    // Comment (constraint): a console of its own without a window (CREATE_NO_WINDOW), not none at all: the programs the server starts share that one, while from a process without a console each would open a window; closing the terminal then ends neither
+    #[cfg(windows)]
+    std::os::windows::process::CommandExt::creation_flags(&mut c, 0x08000000 | 0x00000200);
+    #[cfg(unix)]
+    std::os::unix::process::CommandExt::process_group(&mut c, 0);
+    let mut child = c.spawn().map_err(|e| format!("the page server did not start: {e}"))?;
+    let old = was.map(|a| a.id).unwrap_or_default();
+    let until = Instant::now() + Duration::from_secs(20);
+    while Instant::now() < until {
+        if let Some(a) = read_active().filter(|a| a.id != old && a.ready && answers(a.port, &a.token)) {
+            return done(&a);
+        }
+        if let Ok(Some(st)) = child.try_wait() {
+            return Err(format!("the page server ended at once ({st}); 'llm_harness --ui --foreground' shows why"));
+        }
+        thread::sleep(Duration::from_millis(100));
+    }
+    Err("the page server gave no answer within 20 seconds; 'llm_harness --ui --foreground' shows why".to_string())
+}
+
+/// Stop the page's server, wherever it was started. -> whether one ran.
+pub fn stop_running() -> Result<bool, String> {
+    let Some(a) = read_active().filter(|a| a.port != 0 && answers(a.port, &a.token)) else { return Ok(false) };
+    write_active(&ActiveUi { id: "stopped".to_string(), ..Default::default() })?;
+    let until = Instant::now() + Duration::from_secs(10);
+    while answers(a.port, &a.token) {
+        if Instant::now() > until {
+            return Err("the page server still answers after 10 seconds".to_string());
+        }
+        thread::sleep(Duration::from_millis(100));
+    }
+    Ok(true)
+}
+
+/// Whether --ui runs in the background: asked for, or at a person's terminal; never for a server that run_updated started.
+pub fn in_background(asked: bool, foreground: bool, terminal: bool) -> bool {
+    !foreground && std::env::var_os(CHILD).is_none() && (asked || terminal)
+}
+
 /// Whether this process was started by run_updated; the mark is taken off, so programs this one starts do not carry it.
 pub fn is_child() -> bool {
     let child = std::env::var(CHILD).is_ok_and(|v| v == "1");
@@ -204,7 +270,7 @@ pub fn run_updated(exe: &Path, workspace: &Path, lan: bool, child: bool) -> Resu
     }
     loop {
         let mut c = Command::new(exe);
-        c.args(["--ui", "--no-open", "--workspace"]).arg(workspace).env(CHILD, "1");
+        c.args(["--ui", "--foreground", "--no-open", "--workspace"]).arg(workspace).env(CHILD, "1");
         if lan {
             c.arg("--lan");
         }

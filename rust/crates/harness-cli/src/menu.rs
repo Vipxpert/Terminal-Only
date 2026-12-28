@@ -246,6 +246,7 @@ impl<'a, R: BufRead, W: Write, F: FnMut(&Path) -> Result<(), String>> Menu<'a, R
             "tools" => Self::tools,
             "export" => Self::export,
             "paste" => Self::paste,
+            "web-stop" => Self::web_stop,
             _ => return None,
         })
     }
@@ -446,11 +447,18 @@ impl<'a, R: BufRead, W: Write, F: FnMut(&Path) -> Result<(), String>> Menu<'a, R
 
     fn web_ui(&mut self) {
         self.page("Web UI");
-        self.ui.say("  Opening your browser. Ctrl+C stops the web UI and closes this menu.");
+        self.ui.say("  Starting the page and opening your browser...");
         let _ = self.ui.out.flush();
         let ws = self.ws.clone();
-        if let Err(e) = (self.open_ui)(&ws) {
-            self.ui.say(&format!("  Not done: {e}"));
+        let res = (self.open_ui)(&ws);
+        self.tell("It runs in the background: you can go on here or close this window. Harness > Stop the web UI ends it.", res);
+    }
+
+    fn web_stop(&mut self) {
+        self.page("Stop the web UI");
+        match harness_desk::one_server::stop_running() {
+            Ok(false) => self.ui.say("  No web page server is running."),
+            res => self.tell("Stopped. Pages still open in the browser show Offline.", res),
         }
     }
 

@@ -21,7 +21,7 @@ use std::process::ExitCode;
 fn open_menu(ws: &std::path::Path) -> ExitCode {
     let keys = (io::stdin().is_terminal() && io::stdout().is_terminal()).then(select::keyboard);
     let mut reader = io::BufReader::new(io::stdin());
-    match menu::run_menu_with_io(ws, &mut reader, &mut io::stdout(), keys, |w| harness_desk::web::serve_ui(w, 0, false, true)) {
+    match menu::run_menu_with_io(ws, &mut reader, &mut io::stdout(), keys, |w| harness_desk::one_server::start_background(w, 0, false, true).map(|url| println!("  {url}"))) {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
             eprintln!("MENU ERROR: {e}");
@@ -53,7 +53,9 @@ fn main() -> ExitCode {
     if args.iter().any(|a| a == "--help" || a == "-h") {
         println!("llm_harness v{VERSION} (Pure-Rust CLI & Web UI)");
         println!("Commands (optional --workspace <dir> accepted on workspace commands):");
-        println!("  --ui [--port N] [--lan] [--no-open] Launch live Web UI server (127.0.0.1 + token)");
+        println!("  --ui [--port N] [--lan] [--no-open] Open the web page; its server runs in the background (127.0.0.1 + token)");
+    println!("  --ui --foreground                   Keep the server in this window, until Ctrl+C");
+    println!("  --ui --stop                         Stop the server");
         println!("  --export-ui <dir>                  Export Phase 1 static projects.json + homeData.js");
         println!("  --menu                             Open interactive Terminal CLI menu");
         println!("  --desk-watch                       Approve/deny queued desk items and wake inbox");
@@ -743,7 +745,16 @@ fn main() -> ExitCode {
                 i += 1;
             }
         }
-        if let Err(e) = harness_desk::web::serve_ui(&ws, port, lan, auto_open) {
+        use harness_desk::one_server::{in_background, start_background, stop_running};
+        let has = |f: &str| args.iter().any(|a| a == f);
+        let res = if has("--stop") {
+            stop_running().map(|ran| println!("{}", if ran { "The web page server is stopped." } else { "No web page server is running." }))
+        } else if in_background(has("--background"), has("--foreground"), io::stdout().is_terminal()) {
+            start_background(&ws, port, lan, auto_open).map(|url| println!("Terminal Only Web UI: {url}\n  It runs in the background, so this window is free; 'llm_harness --ui --stop' ends it."))
+        } else {
+            harness_desk::web::serve_ui(&ws, port, lan, auto_open)
+        };
+        if let Err(e) = res {
             eprintln!("UI SERVER ERROR: {e}");
             return ExitCode::from(1);
         }

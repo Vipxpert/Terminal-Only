@@ -5709,9 +5709,11 @@ pub fn open_browser(url: &str) {
 
 /// Bind and run the blocking local Web UI HTTP server, the only one of this user: an earlier one stops, and this one stops when a later one starts.
 pub fn serve_ui(workspace: &Path, port: u16, lan: bool, auto_open: bool) -> Result<(), String> {
-    use crate::one_server::{is_child, run_updated, take_place, watch, Busy, End};
+    use crate::one_server::{is_child, run_updated, stamp, take_place, watch, Busy, End};
     let child = is_child();
     let exe = std::env::current_exe().ok();
+    // Comment (order): the program's stamp is taken before the wait for the address, or an update during that wait would count as the version that runs
+    let first = exe.as_deref().and_then(stamp);
     let place = take_place(workspace, port, lan, child)?;
     let (listener, token) = (place.listener, place.token);
     let addr: SocketAddr = listener
@@ -5732,7 +5734,7 @@ pub fn serve_ui(workspace: &Path, port: u16, lan: bool, auto_open: bool) -> Resu
     let ws = harness_core::storage::find_project_root(workspace)
         .unwrap_or_else(|| workspace.to_path_buf());
     let (busy, end) = (Busy::default(), std::sync::Arc::new(std::sync::Mutex::new(None)));
-    watch(place.id, addr.port(), exe.clone(), busy.clone(), end.clone());
+    watch(place.id, addr.port(), exe.clone(), first, busy.clone(), end.clone());
     let mut why = None;
     for stream in listener.incoming() {
         why = end.lock().unwrap_or_else(|e| e.into_inner()).take();
@@ -5755,6 +5757,10 @@ pub fn serve_ui(workspace: &Path, port: u16, lan: bool, auto_open: bool) -> Resu
         (Some(End::Updated), Some(exe)) => {
             println!("  The harness was updated; the page server starts again with the new version.");
             run_updated(&exe, &ws, lan, child)
+        }
+        (Some(End::Replaced(by)), _) if by.is_empty() => {
+            println!("  Stopped, as asked.");
+            Ok(())
         }
         (Some(End::Replaced(by)), _) => {
             println!("  Stopped: another page server was started for {by}, and only one runs at a time.");

@@ -129,6 +129,31 @@ def main():
         e.proc.wait()
         g = start(one)
         check("after a server that was cut off, the next one starts with a token of its own", g.at() and g.at()[1] != e.at()[1] and page(g.at()), g.said)
+
+        def ui(*words):
+            r = subprocess.run([program, "--ui", *words], env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=40)
+            return r.returncode, r.stdout, (re.findall(r"http://127\.0\.0\.1:(\d+)/\?token=(\w+)", r.stdout) or [None])[0]
+
+        rc, said, at = ui("--background", "--no-open", "--workspace", two)
+        check("in the background it gives the terminal back and the page answers", rc == 0 and at and page(at), said)
+        check("and it took over from the one in a window", until(lambda: g.proc.poll() is not None), g.said)
+        was = active().get("id")
+        rc, said, again = ui("--background", "--no-open", "--workspace", two)
+        check("asked again for the same project it uses the server that runs", rc == 0 and again == at and active().get("id") == was, said)
+        rc, said, other = ui("--background", "--no-open", "--workspace", one)
+        check("for another project a new one takes over", rc == 0 and other == at and active().get("id") != was and page(other), said)
+        fresh = program + ".new"
+        shutil.copyfile(built, fresh)
+        with open(fresh, "ab") as f:
+            f.write(b"\0\0")
+        os.chmod(fresh, 0o755)
+        was = active().get("id")
+        os.replace(fresh, program)
+        check("an update restarts the background server as well", until(lambda: active().get("id") not in (None, was) and page(at), 30), active())
+        rc, said, _ = ui("--stop")
+        check("--stop ends it", rc == 0 and "is stopped" in said and page(at) is None, said)
+        rc, said, _ = ui("--stop")
+        check("with none running --stop says so", rc == 0 and "No web page server" in said, said)
     finally:
         for s in started:
             if s.proc.poll() is None:
