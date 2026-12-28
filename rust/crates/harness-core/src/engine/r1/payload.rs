@@ -12,7 +12,7 @@ use std::sync::LazyLock;
 
 pub const DIRECTIVES: &str = concat!(
     "@SCRIPT @WORKSPACE @GOAL @FILE @HUNK @NEW_FILE @DELETE_FILE @RENAME @RUN @RUN_ALWAYS @RUN_BLOCK ",
-    "@PROBE @XREF @FIND @GREP @LIST_DIR @LIST_RECURSIVE @INIT_DEBUG @TREE @UNDO @GIT_INIT @GIT_STATUS @GIT_COMPARE @GIT_CONFLICTS @GIT_COMMIT @GIT_FOLD @GIT_BRANCH @GIT_WORKTREE @GIT_TAG @GIT_PUSH @GIT_PULL @GIT_MERGE @GIT_PICK @GIT_ACCOUNT @GIT_REMOTE @STEWARD @TAKEOVER @RELEASE @CHAT_LINK @WORK_MODE @KB @PLAYBOOK @SESSIONS @HISTORY @L1_REFRESH @HANDSHAKE @CONTEXT @MORE @UNSEND @MSG_REDIRECT @SIDE ",
+    "@PROBE @XREF @FIND @GREP @LIST_DIR @LIST_RECURSIVE @INIT_DEBUG @TREE @UNDO @GIT_INIT @GIT_STATUS @GIT_COMPARE @GIT_CONFLICTS @GIT_RELEASE_LINES @GIT_HOLDER @GIT_COMMIT @GIT_FOLD @GIT_BRANCH @GIT_WORKTREE @GIT_TAG @GIT_PUSH @GIT_PULL @GIT_MERGE @GIT_PICK @GIT_ACCOUNT @GIT_REMOTE @STEWARD @TAKEOVER @RELEASE @CHAT_LINK @WORK_MODE @KB @PLAYBOOK @SESSIONS @HISTORY @L1_REFRESH @HANDSHAKE @CONTEXT @MORE @UNSEND @MSG_REDIRECT @SIDE ",
     "@NOTE_ADD @NOTE_EDIT @NOTE_REMOVE @NOTE_PIN @NOTE_BRIEF @NOTE_LIST @RULE_EXPAND @RULE_DISCARD @RULE_GO @DESK @RULES @HELP @SESSION @SESSION_NAME @SAID @SCOPE @SCOPE_END @SESSION_END ",
     "@PEER @ATTACH @INSPECT @AGENT_ALLOW @MESSAGE @MSG_ACK @WAIT_MSG @PING @SCOPE_REQUEST @DELEGATE @SPLIT @TEAM @GROUP @BORROW @RECLAIM @UNCLAIM @ROLE @DUTY @CONTRACT @CONTRACT_CLOSE @CONTRACTS @ASK_USER @MILESTONE @RETURN @BRAKE @BRAKE_ACK @REPEATABLE @TEXT_REPLACE @VERDICT @VERDICTS @CAMPAIGN @CAMPAIGN_END @PART @REDO @PREFETCH @CONFIRM"
 );
@@ -734,6 +734,10 @@ pub fn parse_payload(txt: &str) -> Map<String, Value> {
                 push(&mut p, "git", json!({"kind": "fold", "n": nf}));
             }
             "GIT_COMPARE" => push(&mut p, "git_compare", json!(arg)),
+            "GIT_HOLDER" => push(&mut p, "git_holder", json!(arg.trim())),
+            "GIT_RELEASE_LINES" => {
+                p.insert("git_release_lines".into(), json!(true));
+            }
             "GIT_CONFLICTS" => {
                 p.insert("git_conflicts".into(), json!(true));
             }
@@ -933,6 +937,17 @@ mod tests {
     }
 
     #[test]
+    fn a_commit_blocks_trailers_are_not_paths() {
+        let p = parse_payload("@SESSION s | t\n@GIT_COMMIT fix(x): y\n/a.rs\nRelease-Note: x works again\nserves: N058\n/b.rs\n@END_GIT_COMMIT\n@GIT_COMMIT test: z\n/c.rs\n@END_GIT_COMMIT\n");
+        let g = p["git"].as_array().unwrap();
+        assert_eq!(g[0]["paths"], json!(["/a.rs", "/b.rs"]));
+        assert_eq!(g[0]["trailers"], json!([["Release-Note", "x works again"], ["Serves", "N058"]]));
+        assert_eq!(g[1]["trailers"], json!([]), "no trailers is an empty list, so the release check still runs");
+        let only = parse_payload("@GIT_COMMIT fix: q\nRelease-Note: q\n@END_GIT_COMMIT\n");
+        assert!(only["git"].as_array().map_or(true, |a| a.is_empty()) && only["warnings"].to_string().contains("lists no paths"), "a block of trailers alone names no file: {only:?}");
+    }
+
+    #[test]
     fn parse_confirm_block_preserves_nested_directives_and_warns_when_invalid() {
         let txt = [
             "@SCRIPT [CRG: test confirm]",
@@ -980,13 +995,16 @@ mod tests {
             m.remove("desk_order");
             m.remove("git_compare");
             m.remove("git_conflicts");
-            if let Some(Value::Array(ops)) = m.get_mut("git") {
-                ops.iter_mut().filter_map(Value::as_object_mut).for_each(|o| { o.remove("trailers"); });
+            // Comment (decision): a commit op's "trailers" exist in Rust only (PM-496); each is a list, then dropped for the comparison
+            for op in m.get_mut("git").and_then(Value::as_array_mut).into_iter().flatten() {
+                if let Some(o) = op.as_object_mut().filter(|o| o.get("kind") == Some(&json!("commit"))) {
+                    assert!(o.remove("trailers").is_some_and(|t| t.is_array()));
+                }
             }
             if let Some(Value::Array(ws)) = m.get_mut("warnings") {
                 for w in ws.iter_mut() {
                     if let Value::String(s) = w {
-                        *s = s.replace(" @GIT_COMPARE @GIT_CONFLICTS", "").replace(" @TEAM", "").replace(" @GROUP", "").replace(" @DUTY", "").replace(" @RELEASE", "").replace(" @MSG_REDIRECT", "").replace(" @PREFETCH", "").replace(" @CONFIRM", "").replace(" @SESSION_NAME", "").replace(" @SAID", "");
+                        *s = s.replace(" @GIT_COMPARE @GIT_CONFLICTS", "").replace(" @GIT_RELEASE_LINES", "").replace(" @GIT_HOLDER", "").replace(" @TEAM", "").replace(" @GROUP", "").replace(" @DUTY", "").replace(" @RELEASE", "").replace(" @MSG_REDIRECT", "").replace(" @PREFETCH", "").replace(" @CONFIRM", "").replace(" @SESSION_NAME", "").replace(" @SAID", "");
                     }
                 }
             }

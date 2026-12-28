@@ -53,6 +53,35 @@ pub fn swarm_compact_move(name: &str, w: &Value, old: &str, new: &str) {
     }
 }
 
+/// The line swarm_spawn writes into a worker's log as each run starts.
+pub const RUN_MARK: &str = "[swarm] run started";
+
+/// The last `n` non-empty lines of a worker's log written by its latest run: what follows the last RUN_MARK line (the whole text for a log from before the mark).
+pub fn run_tail(text: &str, n: usize) -> String {
+    let start = text.rfind(&format!("\n{RUN_MARK}")).map(|i| i + 1).or_else(|| text.starts_with(RUN_MARK).then_some(0));
+    let own = match start {
+        Some(i) => text[i..].split_once('\n').map_or("", |(_, rest)| rest),
+        None => text,
+    };
+    let lines: Vec<&str> = own.lines().filter(|l| !l.trim().is_empty()).collect();
+    lines[lines.len().saturating_sub(n)..].join("\n")
+}
+
+/// Hours a reset given as a bare time may lie in the past and still mean the limit that just ended: longer than the hosts' 5-hour window.
+pub const RESET_PASSED_S: f64 = 6.0 * 3600.0;
+
+/// When a reset written as a bare time of day falls, from that time today (`today`): ahead -> today; passed less than RESET_PASSED_S ago -> now (parse_reset's minute of slack taken off, so the resume is due at once); passed longer -> tomorrow.
+pub fn time_only_reset(today: f64, now_t: f64) -> f64 {
+    // Comment (decision): PM-419: 'resets 11am' read at 11:18 was moved to 11:01 the next day, so a worker whose limit had already reset slept a day; a 5-hour limit cannot reset 18 hours ahead
+    if today > now_t {
+        today
+    } else if now_t - today < RESET_PASSED_S {
+        now_t - 60.0
+    } else {
+        today + 86400.0
+    }
+}
+
 /// The session registry in a worker's own worktree: the roster's git_dir, else what git says the worktree's git folder is, else this checkout's.
 pub fn worker_sessions_path(w: &Value) -> String {
     let mut gd = vtext(vget(w, "git_dir"));
@@ -76,6 +105,10 @@ pub fn swarm_spawn(cmd: &[String], cwd: &str, env: &HashMap<String, String>, log
     } else {
         vec![(0, "")]
     };
+    // Comment (decision): PM-419: the log is appended to by every run of a worker, and the end check read its last 40 lines, so a resumed run that ended normally was taken for the earlier usage limit still in them; each run now starts with this line and the end check reads only what follows it (run_tail)
+    if let Ok(mut lf) = OpenOptions::new().create(true).append(true).open(log) {
+        let _ = lf.write_all(format!("{RUN_MARK} {}\n", now() as i64).as_bytes());
+    }
     let mut why = String::new();
     for (flags, note) in tries {
         let attempt = (|| -> std::io::Result<u32> {
@@ -525,6 +558,54 @@ mod tests {
         assert_eq!(ids, vec!["S-1", "S-2"]);
         assert!(SWARM_CUT_OFF_RE.is_match("waiting for 2 background tasks"));
         let _ = std::fs::remove_dir_all(&d);
+    }
+}
+
+#[cfg(test)]
+mod limit_tests {
+    use super::*;
+    use crate::engine::r3::swarmext::{classify_run_end, RunEnd};
+
+    #[test]
+    fn an_old_limit_before_a_normal_end_is_no_limit() {
+        let log = format!("{RUN_MARK} 1\nYou've hit your 5-hour limit \u{00B7} resets 11am\n{RUN_MARK} 2\n[harness] P-1 ran\nall done, reported to the leader\n");
+        assert!(matches!(classify_run_end("claude-code", &run_tail(&log, 40), 1.8e9), RunEnd::Ended(_)), "only the run that just ended counts");
+        assert!(matches!(classify_run_end("claude-code", &log, 1.8e9), RunEnd::Limit(..)), "the whole log still holds the old limit, which is what fooled the end check");
+        let now_limited = format!("{RUN_MARK} 1\nworking\nYou've hit your 5-hour limit \u{00B7} resets 11am\n");
+        assert!(matches!(classify_run_end("claude-code", &run_tail(&now_limited, 40), 1.8e9), RunEnd::Limit(..)), "a limit in this run is still one");
+        assert_eq!(run_tail("a\n\nb\n", 40), "a\nb", "a log from before the mark is read whole");
+    }
+
+    #[test]
+    fn a_reset_that_just_passed_resumes_now_and_one_ahead_waits() {
+        let eleven = 1.8e9;
+        assert_eq!(time_only_reset(eleven, eleven + 18.0 * 60.0) + 60.0, eleven + 18.0 * 60.0, "11:00 read at 11:18 resumes at once");
+        assert_eq!(time_only_reset(eleven, eleven - 600.0), eleven, "11:00 read at 10:50 waits until 11:00");
+        assert_eq!(time_only_reset(eleven, eleven + 21.0 * 3600.0), eleven + 86400.0, "2am read at 23:00 is tomorrow's");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn each_run_marks_its_start_in_the_log() {
+        let dir = std::env::temp_dir().join(format!("run_mark_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let log = dir.join("w.log");
+        std::fs::write(&log, "You've hit your 5-hour limit \u{00B7} resets 11am\n").unwrap();
+        let env: HashMap<String, String> = std::env::vars().filter(|(k, _)| k == "PATH").collect();
+        let (pid, why) = swarm_spawn(&["sh".into(), "-c".into(), "echo fine".into()], &dir.to_string_lossy(), &env, &log.to_string_lossy());
+        assert!(pid.is_some(), "{why}");
+        let mut text = String::new();
+        for _ in 0..50 {
+            text = std::fs::read_to_string(&log).unwrap_or_default();
+            if text.contains("fine") {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(text.contains(RUN_MARK), "{text}");
+        assert_eq!(run_tail(&text, 40), "fine", "the earlier run's limit is not this run's output: {text}");
     }
 }
 

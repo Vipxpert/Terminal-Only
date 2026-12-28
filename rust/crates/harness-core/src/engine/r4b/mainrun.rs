@@ -807,6 +807,12 @@ fn script_body(mut p: Value, raw_txt: String, shell: String, mut state: Value, t
     for w in strs(vget(&p, "saids")) {
         print!("{}", crate::engine::r3::said::said_command(&w));
     }
+    if vget(&p, "git_release_lines").as_bool() == Some(true) {
+        print!("{}", crate::engine::r2::githolder::release_lines_directive());
+    }
+    for a in strs(vget(&p, "git_holder")) {
+        print!("{}", crate::engine::r2::githolder::holder_directive(&a, &vtext(vget(&p, "session"))));
+    }
     unsend_messages(&mut p)?;
     msg_redirect(&mut p)?;
     enforce_session_wait(&mut p)?;

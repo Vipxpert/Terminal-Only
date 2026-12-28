@@ -259,7 +259,13 @@ pub fn apply_scope_change(p: &mut Value) -> Result<(), String> {
             let scope_s = vtext(vget(p, "scope"));
             let (aim, raw) = partition(&scope_s, "|");
             let aim = aim.trim().to_string();
-            let paths: Vec<String> = raw.split(',').filter(|x| !x.trim().is_empty()).map(|x| x.trim().replace('\\', "/").trim_start_matches('/').to_string()).collect();
+            let mut paths: Vec<String> = raw.split(',').filter(|x| !x.trim().is_empty()).map(|x| x.trim().replace('\\', "/").trim_start_matches('/').to_string()).collect();
+            // Comment (decision): N054: a worker that named only a new file in its @SCOPE lost the files its leader had handed it; they stay until it gives them back with @RETURN, and a session handed nothing claims exactly what it names
+            let kept = given_kept(&rec, &paths);
+            if !paths.is_empty() && !kept.is_empty() {
+                paths.extend(kept.iter().map(|(p, _)| p.clone()));
+                println!("{}", kept_line(&kept));
+            }
             if paths.is_empty() {
                 p["scope_refused"] = json!(true);
                 println!("  [REFUSED] @SCOPE needs '<aim> | <path or glob>, ...'. Scopes are unchanged, and no file change in this script was applied.");
@@ -377,6 +383,21 @@ pub fn apply_scope_change(p: &mut Value) -> Result<(), String> {
                 let _ = save_json(Path::new(&sp), &reg);
                 return Ok(());
             }
+            // Comment (decision): PM-459: a swarm worker's registry is in its own worktree, so a worker could claim a file its leader was changing in another folder; the other checkouts' uncommitted changes refuse the claim too
+            let others = super::crossclaim::checkouts_now();
+            for l in super::crossclaim::unread_lines(&others) {
+                println!("{l}");
+            }
+            let cross = super::crossclaim::cross_clashes(&super::crossclaim::new_entries(&rec, &paths), &me, &others);
+            if !cross.is_empty() {
+                p["scope_refused"] = json!(true);
+                FAIL_KINDS.lock().unwrap().insert("scope".to_string());
+                for l in super::crossclaim::cross_lines(&cross) {
+                    println!("{l}");
+                }
+                // Comment (invariant): like the refusals above, nothing is saved, so a claim of another session that lapsed for this request stays as it was
+                return Ok(());
+            }
             reg[me.as_str()]["scope"] = json!({"aim": aim, "paths": paths});
             if g(&MODE) == "git" {
                 let (rc_br, cur_br, _) = run_git(&["rev-parse", "--abbrev-ref", "HEAD"]);
@@ -412,6 +433,29 @@ pub fn apply_scope_change(p: &mut Value) -> Result<(), String> {
         }
     }
     Ok(())
+}
+
+/// The files handed to this session (its inherited entries) that its scope still holds and `paths` leaves out: (path, giver).
+pub fn given_kept(rec: &Value, paths: &[String]) -> Vec<(String, String)> {
+    let held = strs(vget(vget(rec, "scope"), "paths"));
+    let mut out: Vec<(String, String)> = vec![];
+    for d in vget(rec, "inherited").as_array().cloned().unwrap_or_default() {
+        let from = vstr(vget(&d, "from"));
+        for p in strs(vget(&d, "paths")) {
+            if held.contains(&p) && !paths.iter().any(|e| *e == p || scope_path_covers(&p, e)) && !out.iter().any(|(q, _)| *q == p) {
+                out.push((p, from.clone()));
+            }
+        }
+    }
+    out
+}
+
+/// The line that says which handed files a new @SCOPE kept, and how to give them back.
+pub fn kept_line(kept: &[(String, String)]) -> String {
+    let mut givers: Vec<&String> = kept.iter().map(|(_, f)| f).collect();
+    givers.dedup();
+    let back = givers.iter().map(|f| format!("@RETURN {f} | <what was done>")).collect::<Vec<_>>().join(" or ");
+    format!("  [SCOPE KEPT] the files handed to this session stay in its scope: {}; they leave it only when given back with {back}", kept.iter().map(|(p, _)| format!("/{p}")).collect::<Vec<_>>().join(", "))
 }
 
 /// Remember work session me could not do because another session holds it, and (once per item) tell the holder; call inside state_lock.
@@ -473,6 +517,21 @@ mod tests {
         assert_eq!(log["seq"], 205);
         assert_eq!(log["events"].as_array().unwrap().len(), 200);
         assert_eq!(log["events"][0]["i"], 5);
+    }
+
+    #[test]
+    fn a_new_scope_keeps_the_handed_files_until_they_are_returned() {
+        let rec = json!({"scope": {"aim": "x", "paths": ["a.rs", "b.rs", "mine.rs"]}, "inherited": [{"from": "lead", "paths": ["a.rs", "b.rs", "gone.rs"]}]});
+        let kept = given_kept(&rec, &["new.rs".to_string()]);
+        assert_eq!(kept, vec![("a.rs".to_string(), "lead".to_string()), ("b.rs".to_string(), "lead".to_string())], "handed files stay; one already dropped (gone.rs) and the session's own (mine.rs) do not");
+        assert_eq!(given_kept(&rec, &["a.rs".to_string(), "src/*".to_string()]), vec![("b.rs".to_string(), "lead".to_string())], "a handed file the new scope names is not added twice");
+        assert!(given_kept(&rec, &["*.rs".to_string()]).is_empty(), "a glob that covers them keeps them already");
+        let line = kept_line(&kept);
+        assert!(line.contains("[SCOPE KEPT]") && line.contains("/a.rs, /b.rs") && line.contains("@RETURN lead | <what was done>"), "{line}");
+        let plain = json!({"scope": {"aim": "x", "paths": ["a.rs"]}});
+        assert!(given_kept(&plain, &["new.rs".to_string()]).is_empty(), "a session handed nothing claims exactly what it names");
+        let returned = json!({"scope": {"aim": "x", "paths": ["a.rs"]}, "inherited": []});
+        assert!(given_kept(&returned, &["new.rs".to_string()]).is_empty(), "after @RETURN nothing is kept");
     }
 
     #[test]

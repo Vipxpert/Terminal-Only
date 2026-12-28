@@ -414,6 +414,62 @@ pub fn release_count_line(lines: &[ReleaseLine]) -> Option<String> {
     Some(format!("  release lines since the last tag: {}{}", lines.len(), if unknown > 0 { format!(", {unknown} with no note") } else { String::new() }))
 }
 
+/// The card lines of the git holder's directives, printed after the git card in git mode (GIT_CARD itself matches harness.py, which is frozen).
+pub const HOLDER_CARD: &str = concat!(
+    "  @GIT_RELEASE_LINES                              the commits since the last tag that the changelog must cover, by session, each with its Release-Note (or UNKNOWN: read the change and ask its session); the git holder writes CHANGELOG.md from them\n",
+    "  @GIT_HOLDER [take]                              names the session that holds the shared git duty (merges into the base branch, CHANGELOG.md, tags); 'take' asks the owner to move it to this session: y at the terminal in a manual chat, one y in the desk tab in auto-shell\n",
+);
+
+/// @GIT_HOLDER [take]: who holds the shared git duty, or `me` asks the owner for it.
+pub fn holder_directive(arg: &str, me: &str) -> String {
+    if g(&MODE) != "git" {
+        return "  [GIT HOLDER] this project is not a git repository, so it has no git holder\n".into();
+    }
+    match arg.trim() {
+        "" => holder_line(holder(&load()).as_deref(), me),
+        "take" if me.is_empty() => "  [GIT HOLDER NOT MOVED] '@GIT_HOLDER take' needs an @SESSION line naming the session that takes it\n".into(),
+        "take" => {
+            let before = holder(&load());
+            take_line(take(&super::sessions::load_sessions_synced(), me, true), before.as_deref() == Some(me), me)
+        }
+        other => format!("  [GIT HOLDER REFUSED] expected '@GIT_HOLDER' or '@GIT_HOLDER take', not '@GIT_HOLDER {other}'\n"),
+    }
+}
+
+/// Who holds the duty, as bare @GIT_HOLDER says it.
+pub fn holder_line(h: Option<&str>, me: &str) -> String {
+    match h {
+        Some(h) => format!("  [GIT HOLDER] {h} holds the shared git duty{}\n", if h == me { " (this session)" } else { "" }),
+        None => "  [GIT HOLDER] no session holds the shared git duty; '@GIT_HOLDER take' asks the owner for it\n".into(),
+    }
+}
+
+/// What '@GIT_HOLDER take' says: nothing more when the duty just moved (apply_move said so), else that it was held already or why it did not move.
+pub fn take_line(r: Result<bool, String>, held_before: bool, me: &str) -> String {
+    match r {
+        Ok(_) if held_before => format!("  [GIT HOLDER] {me} holds the shared git duty already\n"),
+        Ok(_) => String::new(),
+        Err(why) => format!("  [GIT HOLDER NOT MOVED] {why}\n"),
+    }
+}
+
+/// @GIT_RELEASE_LINES: the release lines since the last tag, by session.
+pub fn release_lines_directive() -> String {
+    if g(&MODE) != "git" {
+        return "  [RELEASE LINES] this project is not a git repository, so it has no release lines\n".into();
+    }
+    release_lines_report(&release_lines())
+}
+
+/// The release lines as @GIT_RELEASE_LINES prints them.
+pub fn release_lines_report(lines: &[ReleaseLine]) -> String {
+    if lines.is_empty() {
+        return "=== RELEASE LINES: none since the last tag ===\n".into();
+    }
+    let unknown = lines.iter().filter(|l| l.note.is_none()).count();
+    format!("=== RELEASE LINES SINCE THE LAST TAG: {}{} (by session; the git holder writes CHANGELOG.md from them) ===\n{}\n", lines.len(), if unknown > 0 { format!(", {unknown} with no note") } else { String::new() }, release_lines_text(lines).join("\n"))
+}
+
 /// A shared git action that is the holder's alone in a project with a holder.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Shared {
@@ -630,6 +686,35 @@ mod tests {
         assert!(release_problem("feat: y", &[], &paths, "solo", None).is_none());
         assert_eq!(commit_message("feat: y", &[], "w"), "feat: y");
         assert_eq!(commit_message("feat: y", &tr[..1], "w"), "feat: y\n\nRelease-Note: the page loads faster\nSession: w");
+    }
+
+    #[test]
+    fn git_holder_names_the_holder_and_take_says_what_happened() {
+        assert_eq!(holder_line(Some("lead"), "w1"), "  [GIT HOLDER] lead holds the shared git duty\n");
+        assert!(holder_line(Some("w1"), "w1").contains("(this session)"));
+        assert!(holder_line(None, "w1").contains("'@GIT_HOLDER take' asks the owner"));
+        assert!(take_line(Ok(true), true, "w1").contains("already"));
+        assert_eq!(take_line(Ok(true), false, "w1"), "", "apply_move already printed the move");
+        assert_eq!(take_line(Err("the owner did not move the git duty".into()), false, "w1"), "  [GIT HOLDER NOT MOVED] the owner did not move the git duty\n");
+        let p = crate::engine::r1::payload::parse_payload("@SESSION s | t\n@GIT_HOLDER take\n@GIT_HOLDER\n");
+        assert_eq!(p.get("git_holder"), Some(&json!(["take", ""])));
+        assert!(p["warnings"].as_array().map_or(true, |w| w.is_empty()), "{:?}", p["warnings"]);
+        assert!(crate::engine::r4b::card::card_text(true).contains("\n  @GIT_HOLDER [take] "), "the card names it in git mode");
+        let st = json!({KEY: make("lead", "first", 10.0)});
+        assert!(matches!(may_take(&st, &json!({"lead": {"last_active": now()}}), "w1", true, now()), Take::Ask(_)), "an explicit take asks the owner even while the holder is active");
+    }
+
+    #[test]
+    fn release_lines_report_names_each_session_and_the_unknown_ones() {
+        let l = |sha: &str, note: Option<&str>, session: &str| ReleaseLine { sha: sha.into(), subject: format!("fix: {sha}"), note: note.map(String::from), readme: false, session: session.into() };
+        let r = release_lines_report(&[l("a1", Some("x works"), "w1"), l("b2", None, ""), l("c3", Some("y works"), "w1")]);
+        assert!(r.starts_with("=== RELEASE LINES SINCE THE LAST TAG: 3, 1 with no note"), "{r}");
+        assert!(r.contains("  w1:\n    a1 fix: a1 | x works\n    c3 fix: c3 | y works") && r.contains("(no session recorded):\n    b2 fix: b2 | UNKNOWN"), "{r}");
+        assert_eq!(release_lines_report(&[]), "=== RELEASE LINES: none since the last tag ===\n");
+        let p = crate::engine::r1::payload::parse_payload("@SESSION s | t\n@GIT_RELEASE_LINES\n");
+        assert_eq!(p.get("git_release_lines"), Some(&json!(true)));
+        assert!(p["warnings"].as_array().map_or(true, |w| w.is_empty()), "{:?}", p["warnings"]);
+        assert!(crate::engine::r4b::card::card_text(true).contains("\n  @GIT_RELEASE_LINES "), "the card names it in git mode");
     }
 
     #[test]
