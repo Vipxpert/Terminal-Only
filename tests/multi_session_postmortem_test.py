@@ -96,6 +96,18 @@ def branch_pinning():
     check("session_branch_mismatch allows own pinned branch and own trust/* branch",
           all("[BRANCH MISMATCH]" not in o and "[COMMITTED]" in o for o in own), "\n----\n".join(own))
 
+    path = next(os.path.join(d, "sessions.json") for d, _, files in os.walk(os.path.join(ws, ".git")) if "sessions.json" in files)
+    with open(path, encoding="utf-8") as f:
+        reg = json.load(f)
+    reg["roas"]["aliases"] = ["roas-before"]
+    with open(path, "w", encoding="utf-8") as f:
+        json.dump(reg, f)
+    out = commit_on("trust/roas-before-20261224-170515")
+    check("a renamed session still commits on the checkpoint branch made under its earlier name",
+          "[BRANCH MISMATCH]" not in out and "[COMMITTED]" in out, out)
+    out = commit_on("trust/someone-20261224-170515")
+    check("an earlier name opens no other session's checkpoint branch", "[BRANCH MISMATCH]" in out, out)
+
 
 def scope_feed():
     ws = project()

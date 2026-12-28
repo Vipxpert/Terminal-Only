@@ -177,7 +177,10 @@ pub fn session_branch_mismatch(branch: &str) -> String {
         return String::new();
     }
     if let Some(c) = regex::Regex::new(r"^trust/(.+)-\d{8}-\d{6}$").unwrap().captures(branch) {
-        if c[1] != cur {
+        // Comment (decision): 2026-12-28: a session renamed on its owner's y could no longer commit on its own checkpoint, which keeps the name it was made under; the older names in its record are its own
+        let reg = load_json(Path::new(&sessions_path()), json!({}));
+        let own_before = vget(vget(&reg, &cur), "aliases").as_array().is_some_and(|a| a.iter().any(|n| n.as_str() == Some(&c[1])));
+        if c[1] != cur && !own_before {
             return format!("session '{cur}' cannot write to another session's trusted checkpoint branch '{branch}'");
         }
         return String::new();
