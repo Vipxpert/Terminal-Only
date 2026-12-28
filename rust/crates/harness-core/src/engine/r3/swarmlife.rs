@@ -424,19 +424,38 @@ pub fn sync_worker_scopes(reg: &mut Value, me: &str, roster: &Value, read: &dyn 
     changed
 }
 
-/// sync_worker_scopes on this folder's registry, for a leader with workers.
+/// Session <me>'s hand-outs without those to a session that is over: it has no record in this folder, and no running or paused worker of that name has a live run or a record in its own worktree. -> whether anything changed
+// Comment (decision): found 2026-12-28: a leader's footer went on naming three workers whose sessions had been released, since only @SESSION_END by the leader took them off its list; @DELEGATE and @SPLIT give a file only to a session on record here, so one without a record has ended, whichever way it did
+pub fn drop_ended_handouts(reg: &mut Value, me: &str, roster: &Value, read: &dyn Fn(&Value) -> Value) -> bool {
+    let Some(ds) = vget(vget(reg, me), "delegated").as_array().cloned() else { return false };
+    let open = |d: &Value| {
+        let to = vtext(vget(d, "to"));
+        let w = vget(roster, &to);
+        reg.get(&to).is_some() || ((w["state"] == "running" || w["state"] == "paused") && (pid_alive(py_int(vget(w, "pid"))) || truthy(vget(&read(w), &to))))
+    };
+    let kept: Vec<Value> = ds.iter().filter(|d| open(d)).cloned().collect();
+    if kept.len() == ds.len() {
+        return false;
+    }
+    reg[me]["delegated"] = json!(kept);
+    true
+}
+
+/// drop_ended_handouts for any session, and sync_worker_scopes for a leader with workers, on this folder's registry.
 pub fn refresh_worker_scopes(me: &str) {
     if me.is_empty() || g(&HARNESS_DIR).is_empty() {
         return;
     }
     let roster = load_json(Path::new(&swarm_path()), json!({}));
-    if !roster.as_object().is_some_and(|o| o.values().any(|w| w["leader"] == me)) {
+    let leads = roster.as_object().is_some_and(|o| o.values().any(|w| w["leader"] == me));
+    if !leads && !truthy(vget(vget(&load_json(Path::new(&sessions_path()), json!({})), me), "delegated")) {
         return;
     }
     let Ok(_lock) = state_lock("refresh_worker_scopes") else { return };
     let mut reg = load_json(Path::new(&sessions_path()), json!({}));
     let read = |w: &Value| load_json(Path::new(&crate::storage::state_file(&vtext(vget(w, "git_dir")), &["sessions.json"])), json!({}));
-    if sync_worker_scopes(&mut reg, me, &roster, &read) {
+    let ended = drop_ended_handouts(&mut reg, me, &roster, &read);
+    if sync_worker_scopes(&mut reg, me, &roster, &read) || ended {
         let _ = save_json(Path::new(&sessions_path()), &reg);
     }
 }
@@ -444,6 +463,22 @@ pub fn refresh_worker_scopes(me: &str) {
 #[cfg(test)]
 mod worker_scope_tests {
     use super::*;
+
+    #[test]
+    fn a_hand_out_goes_once_its_receiver_is_over() {
+        let roster = json!({
+            "away": {"leader": "lead", "state": "paused", "git_dir": "/g/away"},
+            "released": {"leader": "old-name", "state": "running", "git_dir": "/g/released"},
+            "closed": {"leader": "lead", "state": "closed", "git_dir": "/g/away"}
+        });
+        let to = |n: &str| json!({"to": n, "paths": ["a.rs"]});
+        let mut reg = json!({"lead": {"delegated": [to("here"), to("away"), to("released"), to("closed"), to("never")]}, "here": {"scope": null}});
+        let read = |w: &Value| if w["git_dir"] == "/g/away" { json!({"away": {"scope": null}, "closed": {"scope": null}}) } else { json!({"other": {}}) };
+        assert!(drop_ended_handouts(&mut reg, "lead", &roster, &read));
+        assert_eq!(reg["lead"]["delegated"], json!([to("here"), to("away")]), "on record here, or in the worktree of a paused worker");
+        assert!(!drop_ended_handouts(&mut reg, "lead", &roster, &read), "nothing changes the second time");
+        assert!(!drop_ended_handouts(&mut reg, "here", &roster, &read), "a session that handed out nothing");
+    }
 
     #[test]
     fn the_leader_shows_the_files_a_worker_now_holds_not_the_ones_it_was_handed() {
