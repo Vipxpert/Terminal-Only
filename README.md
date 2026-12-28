@@ -219,7 +219,7 @@ Terminal Only's primary runtime is a standalone, zero-Python **Rust workspace** 
 - **HTML `@PROBE` folding, multi-session anti-nagging & Docker build volume**:
   - `@PROBE` folds inline `data:*;base64,...` blobs (>128 chars) in any file and >2 KB minified lines in `.html`/`.htm`/`.svg` into compact placeholders while preserving exact line numbers.
   - Multi-session anti-nagging: `writes.log` records post-`gofmt` SHAs and `"__deleted__"` tombstones, active-sibling overlaps downgrade to non-blocking `[SCOPE NOTE]`, latched `@DUTY waiting` unlocks Floor Yielding in `[L1-Harness]`, `N043` uses a two-beat behavioral diagnosis, `[L1-Sessions]` frames `| wait none` by workflow state, `@TREE sync` matches subfolder-rooted split trees, `[L1-Compact]` includes a manual-chat shell wrapper hint, and `paint_line()` highlights `already running`, `This script already ran`, `[SCOPE ALERT]`, `[REPLAY]`, `[WAIT_BROKEN]`, and `[*REFUSED]` in bold red.
-  - `rust/build.cmd` uses a per-checkout named Docker Cargo target volume (`llm-harness-target-<checkout-slug>`) instead of compiling inside the Windows bind mount.
+  - `rust/build.cmd` uses a per-checkout named Docker Cargo target volume (`llm-harness-target-<checkout-slug>`) instead of compiling inside the Windows bind mount, and sends the sources in as one stream, since reading them over that mount took most of an install (without `tar.exe` it still builds from the mount).
 
 ## Why a chat-interface harness
 

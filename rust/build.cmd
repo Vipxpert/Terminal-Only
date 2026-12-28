@@ -61,7 +61,19 @@ if errorlevel 1 (
         exit /b 1
     )
 )
+:: Comment (decision): cargo read every source over the Windows bind mount, whose files answer in 1 ms or in over 1 s, so an install took 10 to 15 minutes while the same build from the container's own disk took 65 s from nothing (2026-12-28); the sources now go in as one stream that Windows reads, unpacked at /work so the cached build still fits. Without tar.exe, or when the stream fails, the bind mount is used as before; exit 101 is cargo's own compile error, which a second try would only repeat
+for %%I in ("%ROOT%") do set "ROOT_ABS=%%~fI"
+set "OUT_DIR=%ROOT_ABS%\rust\dist\windows-x86_64"
+set "WIN_TAR=%SystemRoot%\System32\tar.exe"
+if not exist "%WIN_TAR%" goto :mounted_build
+if not exist "%OUT_DIR%" mkdir "%OUT_DIR%"
+"%WIN_TAR%" -C "%ROOT_ABS%" --exclude=./.git --exclude=./rust/target --exclude=./rust/dist --exclude=./.terminal-only -cf - . | docker run --rm -i -e RUSTFLAGS -v llm-harness-cargo-registry:/usr/local/cargo/registry -v "%TARGET_VOL%:/cargo-target" -v "%OUT_DIR%:/out" llm-harness-rust-dev sh -c "mkdir -p /work && cd /work && tar -xf - --no-same-owner --warning=no-unknown-keyword && cargo build --release --manifest-path rust/Cargo.toml --target x86_64-pc-windows-gnu --target-dir /cargo-target %CARGO_PKG% && for f in llm_harness.exe llm_harness_engine.exe; do if [ -f /cargo-target/x86_64-pc-windows-gnu/release/$f ]; then x86_64-w64-mingw32-strip -o /out/$f /cargo-target/x86_64-pc-windows-gnu/release/$f || exit 1; fi; done"
+if %errorlevel%==0 goto :docker_built
+if %errorlevel%==101 goto :docker_built
+echo Sending the sources to Docker as a stream failed; building from the mounted folder instead ^(slower^)...
+:mounted_build
 docker run --rm -e RUSTFLAGS -v "%ROOT%:/work" -v llm-harness-cargo-registry:/usr/local/cargo/registry -v "%TARGET_VOL%:/cargo-target" llm-harness-rust-dev sh -c "cargo build --release --manifest-path rust/Cargo.toml --target x86_64-pc-windows-gnu --target-dir /cargo-target %CARGO_PKG% && mkdir -p rust/dist/windows-x86_64 && for f in llm_harness.exe llm_harness_engine.exe; do if [ -f /cargo-target/x86_64-pc-windows-gnu/release/$f ]; then cp /cargo-target/x86_64-pc-windows-gnu/release/$f rust/dist/windows-x86_64/$f && x86_64-w64-mingw32-strip rust/dist/windows-x86_64/$f; fi; done"
+:docker_built
 if errorlevel 1 (
     echo [ERROR] Docker cross-compile failed with exit code %errorlevel%.
     if not defined NO_PAUSE pause
