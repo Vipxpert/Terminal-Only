@@ -62,7 +62,7 @@ pub const ACTIONS: &[Action] = &[
     Action { id: "session-end", group: "chats", label: "End a session", help: "Close a session for good. Refused while it still has uncommitted files.", terminal: Yes, web: Yes, routes: &["/api/sessions/end"] },
     Action { id: "context", group: "chats", label: "What a chat remembers", help: "The code, outputs and searches a chat's context is expected to hold since its last compaction.", terminal: Yes, web: Yes, routes: &["/api/context"] },
     Action { id: "new-chat", group: "", label: "Start a new chat", help: "Prints the text to paste into a new chat so it can work in this project.", terminal: Yes, web: PageOnly, routes: &[] },
-    Action { id: "web-ui", group: "", label: "Open the web UI", help: "Opens this project in your browser, with the same actions. Ctrl+C here stops it.", terminal: Yes, web: PageOnly, routes: &[] },
+    Action { id: "web-ui", group: "", label: "Open the web UI", help: "Opens this project in your browser. Only one page server runs at a time, so an earlier one stops. Ctrl+C here stops it.", terminal: Yes, web: Yes, routes: &["/api/page"] },
     Action { id: "status", group: "project", label: "Status", help: "The goal, branch, uncommitted files and trust state at a glance.", terminal: Yes, web: PageOnly, routes: &[] },
     Action { id: "goal", group: "project", label: "Set the goal", help: "Change the project's long-term goal, which every chat is shown.", terminal: Yes, web: Yes, routes: &["/api/settings"] },
     Action { id: "notes", group: "project", label: "Notes", help: "Read, add, edit or remove the notes chats are given.", terminal: Yes, web: Yes, routes: &["/api/notes/add", "/api/notes/edit", "/api/notes/remove"] },

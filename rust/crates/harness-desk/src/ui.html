@@ -236,6 +236,18 @@ function fetchState(){
  if(!LIVE){if(STATIC_DATA.length)applyProjects(STATIC_DATA);else updateTopBadge();return Promise.resolve();}
  return apiCall('GET','/api/projects'+teamQ()).catch(function(){return apiCall('GET','/api/state'+teamQ()).then(function(st){return [st];});}).then(function(list){LAST_POLL_ERR='';applyProjects(list);}).catch(function(e){LAST_POLL_ERR=e.message;updateTopBadge();});
 }
+// Comment (decision): the page loads itself again only once a server has answered with another version, so it never lands on a dead address, and never while something typed is unsent
+var RELOAD_SAID=false;
+function hasDraft(){return isTyping()||Array.prototype.some.call(document.querySelectorAll('textarea,.d-form input'),function(el){return el.offsetParent&&!el.disabled&&el.type!=='checkbox'&&el.type!=='radio'&&el.value!==el.defaultValue;});}
+function checkPage(){
+ if(!LIVE||!API.page)return Promise.resolve();
+ return apiCall('GET','/api/page').then(function(p){
+  if(!p.id||p.id===API.page)return;
+  if(DRAG_ACT||hasDraft()){if(!RELOAD_SAID){RELOAD_SAID=true;showToast('This page has a new version; it refreshes once what you typed is sent or cleared');}return;}
+  try{sessionStorage.setItem('to_back_ws',ACTIVE_WS);}catch(e){}
+  location.reload();
+ }).catch(function(){});
+}
 function updateTopBadge(){
  var b=document.getElementById('modeBadge'),u=document.getElementById('upd');if(!b)return;
  var d=b.querySelector('.dot'),sp=b.querySelector('span');
@@ -2123,9 +2135,10 @@ document.addEventListener('keydown',function(e){
  window.addEventListener('resize',function(){if(window.innerWidth>760){document.getElementById('rail').classList.remove('mobile-open');document.getElementById('scrim').classList.remove('open');}moveGlider();});
  window.addEventListener('blur',stopEdgeScroll);
  applyTransform();
+ try{ACTIVE_WS=sessionStorage.getItem('to_back_ws')||ACTIVE_WS;sessionStorage.removeItem('to_back_ws');}catch(e){}
  go((location.hash||'#projects').slice(1));
  fetchState();
- if(LIVE)setInterval(fetchState,3000);
+ if(LIVE){setInterval(fetchState,3000);setInterval(checkPage,3000);}
 })();
 })();
 </script>

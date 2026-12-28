@@ -3,6 +3,7 @@
 
 pub mod actions;
 pub mod hooks;
+pub mod one_server;
 pub mod queue;
 pub mod runner;
 pub mod trust;

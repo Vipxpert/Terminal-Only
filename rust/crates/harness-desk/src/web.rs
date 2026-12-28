@@ -2939,9 +2939,17 @@ pub fn generate_token() -> String {
     format!("{:016x}{:016x}", h1.finish(), h2.finish())
 }
 
+/// Which version of the page this is; an open page that hears another one from the server loads itself again.
+fn page_id(html: &str) -> String {
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    h.write(html.as_bytes());
+    format!("{:016x}", h.finish())
+}
+
 fn inject_bootstrap(html: &str, token: &str) -> String {
     let bootstrap = format!(
-        "<script>window.__HARNESS_API__={{token:\"{token}\",live:true}};</script>"
+        "<script>window.__HARNESS_API__={{token:\"{token}\",live:true,page:\"{}\"}};</script>",
+        page_id(html)
     );
     if let Some(pos) = html.find("</head>") {
         let mut out = String::with_capacity(html.len() + bootstrap.len());
@@ -2955,17 +2963,20 @@ fn inject_bootstrap(html: &str, token: &str) -> String {
 
 // Comment (decision): the page served is the one built into this program, so the page and its server always fit; reading the project's ui.html first showed the owner main's old page for hours after a newer one was installed (message states, 2026-12-22). LLM_HARNESS_LIVE_UI=1 reads the project's file, for work on the page itself.
 fn load_spa_html(workspace: &Path, token: &str) -> String {
-    let live = std::env::var("LLM_HARNESS_LIVE_UI").is_ok_and(|v| v == "1");
-    spa_html(workspace, token, live)
+    spa_html(workspace, token, live_ui())
+}
+
+fn live_ui() -> bool {
+    std::env::var("LLM_HARNESS_LIVE_UI").is_ok_and(|v| v == "1")
+}
+
+fn spa_source(workspace: &Path, live: bool) -> std::borrow::Cow<'static, str> {
+    let own = if live { fs::read_to_string(workspace.join("rust/crates/harness-desk/src/ui.html")).ok() } else { None };
+    own.map(Into::into).unwrap_or(EMBEDDED_SPA.into())
 }
 
 fn spa_html(workspace: &Path, token: &str, live: bool) -> String {
-    if live {
-        if let Ok(html) = fs::read_to_string(workspace.join("rust/crates/harness-desk/src/ui.html")) {
-            return inject_bootstrap(&html, token);
-        }
-    }
-    inject_bootstrap(EMBEDDED_SPA, token)
+    inject_bootstrap(&spa_source(workspace, live), token)
 }
 
 #[cfg(test)]
@@ -4978,6 +4989,9 @@ pub fn handle_connection_with_mode(
             let workspace = resolved_ws.as_path();
 
             match (method, path) {
+                ("GET", "/api/page") => {
+                    send_json(&mut stream, "200 OK", serde_json::json!({"ok": true, "id": page_id(&spa_source(primary_ws, live_ui()))}));
+                }
                 ("GET", "/api/state") => {
                     remember_team_shown(query);
                     let st = build_ui_state(workspace);
@@ -5693,18 +5707,21 @@ pub fn open_browser(url: &str) {
     }
 }
 
-/// Bind and run the blocking local Web UI HTTP server.
+/// Bind and run the blocking local Web UI HTTP server, the only one of this user: an earlier one stops, and this one stops when a later one starts.
 pub fn serve_ui(workspace: &Path, port: u16, lan: bool, auto_open: bool) -> Result<(), String> {
-    let bind_ip = if lan { "0.0.0.0" } else { "127.0.0.1" };
-    let listener = TcpListener::bind(format!("{bind_ip}:{port}"))
-        .map_err(|e| format!("failed to bind {bind_ip}:{port}: {e}"))?;
+    use crate::one_server::{is_child, run_updated, take_place, watch, Busy, End};
+    let child = is_child();
+    let exe = std::env::current_exe().ok();
+    let place = take_place(workspace, port, lan, child)?;
+    let (listener, token) = (place.listener, place.token);
     let addr: SocketAddr = listener
         .local_addr()
         .map_err(|e| format!("local_addr failed: {e}"))?;
-    let token = generate_token();
-    let host_for_url = if lan { "127.0.0.1" } else { bind_ip };
-    let url = format!("http://{host_for_url}:{}/?token={token}", addr.port());
+    let url = format!("http://127.0.0.1:{}/?token={token}", addr.port());
     println!("Terminal Only Web UI listening on {url}");
+    if place.took_over {
+        println!("  It took over from the page server that ran before; pages already open go on with this one.");
+    }
     if lan {
         println!("  (LAN bind enabled on 0.0.0.0:{}; keep token private)", addr.port());
     }
@@ -5714,14 +5731,37 @@ pub fn serve_ui(workspace: &Path, port: u16, lan: bool, auto_open: bool) -> Resu
     }
     let ws = harness_core::storage::find_project_root(workspace)
         .unwrap_or_else(|| workspace.to_path_buf());
-    for stream in listener.incoming().flatten() {
+    let (busy, end) = (Busy::default(), std::sync::Arc::new(std::sync::Mutex::new(None)));
+    watch(place.id, addr.port(), exe.clone(), busy.clone(), end.clone());
+    let mut why = None;
+    for stream in listener.incoming() {
+        why = end.lock().unwrap_or_else(|e| e.into_inner()).take();
+        if why.is_some() {
+            break;
+        }
+        let Ok(stream) = stream else { continue };
         let ws_c = ws.clone();
         let tok_c = token.clone();
+        let one = busy.one();
         thread::spawn(move || {
+            let _one = one;
             handle_connection_with_mode(stream, &ws_c, &tok_c, lan);
         });
     }
-    Ok(())
+    // Comment (order): the address is freed first, since the next server waits for it; then what was asked of this one, such as an approved command, finishes
+    drop(listener);
+    busy.wait();
+    match (why, exe) {
+        (Some(End::Updated), Some(exe)) => {
+            println!("  The harness was updated; the page server starts again with the new version.");
+            run_updated(&exe, &ws, lan, child)
+        }
+        (Some(End::Replaced(by)), _) => {
+            println!("  Stopped: another page server was started for {by}, and only one runs at a time.");
+            Ok(())
+        }
+        _ => Ok(()),
+    }
 }
 
 #[cfg(test)]
