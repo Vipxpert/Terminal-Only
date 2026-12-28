@@ -14,15 +14,29 @@ function Find-HarnessRoot([string]$start) {
         $isMem = $false
         # Comment (invariant): both names of a project's memory folder, new first, as harness_core::storage::MEMORY_DIRS has them (tests/memory_dir_names_test.py keeps them in step)
         foreach ($n in @('.terminal-only', '.llm_harness')) {
-            $mem = Join-Path $cur $n
-            $isInst = (Test-Path -LiteralPath (Join-Path $mem 'harness.py')) -or (Test-Path -LiteralPath (Join-Path $mem 'bin\llm_harness_engine.exe')) -or (Test-Path -LiteralPath (Join-Path $mem 'bin\llm_harness.exe'))
-            if ((Test-Path -LiteralPath $mem -PathType Container) -and -not $isInst) { $isMem = $true; break }
+            # Comment (constraint): Join-Path and Test-Path know only the drives PowerShell listed at its start, and a mapped network drive can be missing there though Windows reaches it; they failed on x: and the hook left without an answer, so Antigravity asked the user about every harness call and the guard was off (2026-12-28). The .NET calls ask Windows itself
+            $mem = [IO.Path]::Combine($cur, $n)
+            $isInst = [IO.File]::Exists([IO.Path]::Combine($mem, 'harness.py')) -or [IO.File]::Exists([IO.Path]::Combine($mem, 'bin\llm_harness_engine.exe')) -or [IO.File]::Exists([IO.Path]::Combine($mem, 'bin\llm_harness.exe'))
+            if ([IO.Directory]::Exists($mem) -and -not $isInst) { $isMem = $true; break }
         }
-        $isState = (Test-Path -LiteralPath (Join-Path $cur '.git\terminal-only') -PathType Container) -or (Test-Path -LiteralPath (Join-Path $cur '.git\llm_harness') -PathType Container)
+        $isState = [IO.Directory]::Exists([IO.Path]::Combine($cur, '.git\terminal-only')) -or [IO.Directory]::Exists([IO.Path]::Combine($cur, '.git\llm_harness'))
         if (($isMem -or $isState) -and ($cur.TrimEnd('\') -ne $homeDir)) { return $cur }
         $parent = [IO.Path]::GetDirectoryName($cur)
         if (-not $parent -or $parent -eq $cur) { return $null }
         $cur = $parent
+    }
+    return $null
+}
+
+# A project the harness has worked in whose drive cannot be reached now: its folder says nothing, so the harness's own list does.
+function Find-ListedRoot([string]$start) {
+    $full = [IO.Path]::GetFullPath($start).TrimEnd('\')
+    if ([IO.Directory]::Exists([IO.Path]::GetPathRoot($full))) { return $null }
+    $base = if ($env:LLM_HARNESS_HOME) { $env:LLM_HARNESS_HOME } else { [IO.Path]::Combine($env:USERPROFILE, '.llm_harness') }
+    $list = [IO.File]::ReadAllText([IO.Path]::Combine($base, 'projects.json')) | ConvertFrom-Json
+    foreach ($p in $list.projects.PSObject.Properties) {
+        $one = [IO.Path]::GetFullPath($p.Name).TrimEnd('\')
+        if ($full -eq $one -or $full.StartsWith($one + '\', [StringComparison]::OrdinalIgnoreCase)) { return $one }
     }
     return $null
 }
@@ -38,6 +52,7 @@ try {
     $root = Find-HarnessRoot $cwd
     # Comment (invariant): Codex may report a tool call's own working folder as cwd, so a call aimed outside the project would look unguarded; the hook runs in the chat's folder, which is checked too
     if (-not $root) { $root = Find-HarnessRoot (Get-Location).Path }
+    if (-not $root -and $Mode -eq 'pretool') { try { $root = Find-ListedRoot $cwd } catch { } }
 } catch { exit 0 }
 # Comment (decision): the home and temp folders are outside every project, but a chat started there can still name a project's files, so their tool calls go to the Python check, which refuses only calls into a Terminal-Only project; when that check cannot run, nothing is blocked there
 $outside = $false

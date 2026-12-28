@@ -120,6 +120,26 @@ def known_projects():
     return found
 
 
+def unreachable_project(cwd):
+    """The listed project cwd lies in when its drive cannot be reached now, or None; auto_shell_hook.ps1 Find-ListedRoot decides the same."""
+    # Comment (decision): a network drive that is away for a moment must not switch the guard off or leave a call without an answer, which makes Antigravity ask the user itself (2026-12-28)
+    full = os.path.normcase(os.path.abspath(cwd)).rstrip("\\/")
+    drive = os.path.splitdrive(full)[0]
+    if not drive or os.path.isdir(drive + os.sep):
+        return None
+    home = os.environ.get("LLM_HARNESS_HOME") or os.path.join(os.path.expanduser("~"), ".llm_harness")
+    try:
+        with open(os.path.join(home, "projects.json"), encoding="utf-8") as f:
+            listed = list((json.load(f) or {}).get("projects") or {})
+    except (OSError, ValueError, AttributeError):
+        return None
+    for p in listed:
+        one = os.path.normcase(os.path.abspath(p)).rstrip("\\/")
+        if full == one or full.startswith(one + os.sep):
+            return p
+    return None
+
+
 def reached_project(cwd, tool_input):
     """The Terminal-Only project a tool call from outside every project reaches into, or None: a path argument inside one, or a known project's folder named in any argument (as an absolute path, or relative to the chat's folder when that has a folder separator)."""
     tin = tool_input if isinstance(tool_input, dict) else {}
@@ -155,7 +175,7 @@ def main():
             data = {}
         f = fields(AGENT, data)
         cwd = str(f["cwd"] or os.getcwd())
-        root = harness_root(cwd) or harness_root(os.getcwd())
+        root = harness_root(cwd) or harness_root(os.getcwd()) or unreachable_project(cwd)
         tool = str(f["tool_name"] or "")
         sid = str(f["session_id"] or "")
         LAST.update(tool=tool, session_id=sid)

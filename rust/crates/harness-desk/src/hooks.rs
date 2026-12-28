@@ -347,12 +347,18 @@ fn root_below(dir: &Path, home: Option<&Path>) -> Option<PathBuf> {
 
 /// Resolve the real workspace path for host hook invocations (`--hook-turn`, `--hook-pretool`):
 /// Antigravity often spawns user-level hooks with cwd=`~/.gemini/config`, passing the real
-/// workspace in JSON fields (`workspace`, `cwd`, `workspaceRoots[0]`, `projectDir`).
+/// workspace in JSON fields (`workspace`, `cwd`, `workspacePaths[0]`, `workspaceRoots[0]`, `projectDir`).
+// Comment (constraint): Antigravity's own name for the list is workspacePaths, as host_payload.py reads it; without it a call that carried only that was refused as one from outside every project (2026-12-28)
 pub fn resolve_hook_workspace(payload: &Value, fallback_cwd: &Path) -> PathBuf {
     let candidates = [
         payload.get("workspace").and_then(|v| v.as_str()),
         payload.get("cwd").and_then(|v| v.as_str()),
         payload.get("projectDir").and_then(|v| v.as_str()),
+        payload
+            .get("workspacePaths")
+            .and_then(|v| v.as_array())
+            .and_then(|a| a.first())
+            .and_then(|v| v.as_str()),
         payload
             .get("workspaceRoots")
             .and_then(|v| v.as_array())
