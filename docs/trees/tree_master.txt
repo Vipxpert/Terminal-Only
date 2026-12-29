@@ -1698,8 +1698,13 @@
                         ├── git.rs
                             ├── pystr() (L25-L32)
                             ├── asked_path() (L40-L42)
+                            ├── only_branches() (L49-L58)
+                            ├── branches_now() (L61-L64)
                             ├── asked_ahead() (L45-L48)
                             ├── footer_reads_on() (L52-L85)
+                            ├── arrive() (L108-L119)
+                            ├── ask_beside() (L122-L142)
+                            ├── note_after_branches() (L146-L150)
                             ├── footer_reads_off() (L88-L95)
                             ├── asked_already() (L98-L109)
                             ├── run_git() (L34-L67)
