@@ -6,8 +6,11 @@ use std::collections::BTreeMap;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Write};
 use std::path::{Component, Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{Duration, Instant};
 
 const MAX_SYMLINK_HOPS: usize = 40;
+static TMP_FILE_SEQ: AtomicU64 = AtomicU64::new(0);
 
 /// Identity and directory layout for one isolated worker run.
 ///
@@ -45,6 +48,12 @@ pub struct RunConfig {
     /// Read-only folder of external layer/rule stores (`--layers <dir>`).
     #[serde(default)]
     pub layers_dir: Option<PathBuf>,
+    /// Stack identifier for this run (matched against stack packs and knowledge).
+    #[serde(default)]
+    pub stack: Option<String>,
+    /// Whether this run has a game repository mounted.
+    #[serde(default)]
+    pub repo: bool,
     /// Server-set checks per lowercase file extension without leading dot
     /// (e.g. `"html" => ["node", "/opt/check.js"]`: element 0 is program, rest are args).
     #[serde(default)]
@@ -139,22 +148,71 @@ impl Run {
         }
     }
 
+    /// Acquire an exclusive lock at `self.state/<name>.lock`, giving up with a
+    /// clear error if not acquired within `wait`.
+    pub fn lock_within(&self, name: &str, wait: Duration) -> Result<RunLock, String> {
+        let (path, file) = self.open_lock_file(name)?;
+        let deadline = Instant::now() + wait;
+        let mut sleep_ms = 5u64;
+        loop {
+            match file.try_lock() {
+                Ok(()) => return Ok(RunLock { file }),
+                Err(fs::TryLockError::WouldBlock) => {
+                    let now = Instant::now();
+                    if now >= deadline {
+                        return Err(format!(
+                            "timed out after {}ms waiting for run '{}' lock '{}' ('{}')",
+                            wait.as_millis(),
+                            self.id,
+                            name,
+                            path.display()
+                        ));
+                    }
+                    let rem = deadline.saturating_duration_since(now);
+                    std::thread::sleep(rem.min(Duration::from_millis(sleep_ms)));
+                    sleep_ms = (sleep_ms * 2).min(50);
+                }
+                Err(fs::TryLockError::Error(e)) => {
+                    return Err(format!("cannot lock '{}': {e}", path.display()));
+                }
+            }
+        }
+    }
+
     /// Safely read a file inside `self.root` without following symlinks on open
-    /// and verifying containment before a byte is read (defeats TOCTOU link swaps).
-    pub fn read_file(&self, rel: &str) -> Result<Vec<u8>, String> {
+    /// and verifying containment before a byte is read. Returns `Ok(None)` if missing.
+    pub fn read_file(&self, rel: &str) -> Result<Option<Vec<u8>>, String> {
         let canon_root = fs::canonicalize(&self.root)
             .map_err(|e| format!("cannot canonicalize run root '{}': {e}", self.root.display()))?;
         let target = self.resolve(rel)?;
         read_resolved_no_follow(&canon_root, &target, rel)
     }
 
-    /// Safely write a file inside `self.root` without following symlinks on open
-    /// and verifying containment before a byte is truncated or written.
+    /// Atomically write a file inside `self.root` via a sibling temp file +
+    /// fsync + rename without following symlinks, verifying containment before writing.
     pub fn write_file(&self, rel: &str, data: &[u8]) -> Result<(), String> {
         let canon_root = fs::canonicalize(&self.root)
             .map_err(|e| format!("cannot canonicalize run root '{}': {e}", self.root.display()))?;
         let target = self.resolve(rel)?;
         write_resolved_no_follow(&canon_root, &target, rel, data)
+    }
+
+    /// Remove one regular file inside `self.root` without following any link and
+    /// refusing directories. Returns `Ok(true)` if removed, `Ok(false)` if absent.
+    pub fn remove_file(&self, rel: &str) -> Result<bool, String> {
+        let canon_root = fs::canonicalize(&self.root)
+            .map_err(|e| format!("cannot canonicalize run root '{}': {e}", self.root.display()))?;
+        if !canon_root.is_dir() {
+            return Err(format!(
+                "run root is not a directory: '{}'",
+                canon_root.display()
+            ));
+        }
+        let mut parts = parse_rel_segments(rel)?;
+        let leaf = parts
+            .pop()
+            .ok_or_else(|| format!("path refers to run root directory, not a file: {rel}"))?;
+        remove_segments_no_follow(&canon_root, &parts, leaf, rel)
     }
 
     /// Resolve a workspace-relative path inside `self.root`.
@@ -388,6 +446,39 @@ fn validate_lock_name(name: &str) -> Result<(), String> {
     Ok(())
 }
 
+fn parse_rel_segments(rel: &str) -> Result<Vec<&std::ffi::OsStr>, String> {
+    if rel.contains('\0') {
+        return Err("path contains NUL byte".to_string());
+    }
+    if rel.starts_with('/') || rel.starts_with('\\') {
+        return Err(format!("absolute path is not allowed: {rel}"));
+    }
+    let rel_path = Path::new(rel);
+    if rel_path.is_absolute() {
+        return Err(format!("absolute path is not allowed: {rel}"));
+    }
+    let mut segments = Vec::new();
+    for comp in rel_path.components() {
+        match comp {
+            Component::Prefix(_) | Component::RootDir => {
+                return Err(format!("absolute path is not allowed: {rel}"));
+            }
+            Component::ParentDir => {
+                return Err(format!("parent traversal '..' is not allowed: {rel}"));
+            }
+            Component::CurDir => {}
+            Component::Normal(seg) => {
+                let s = seg
+                    .to_str()
+                    .ok_or_else(|| format!("non-UTF-8 path segment in '{rel}'"))?;
+                validate_component(s, rel)?;
+                segments.push(seg);
+            }
+        }
+    }
+    Ok(segments)
+}
+
 fn split_relative_segments<'a>(
     canon_root: &Path,
     target: &'a Path,
@@ -414,14 +505,13 @@ fn open_dir_chain_unix(
     canon_root: &Path,
     parent_segments: &[&std::ffi::OsStr],
     create_missing: bool,
-) -> Result<std::os::unix::io::OwnedFd, String> {
+) -> Result<Option<std::os::unix::io::OwnedFd>, String> {
     use std::ffi::CString;
     use std::os::unix::ffi::OsStrExt;
     use std::os::unix::io::{AsRawFd, FromRawFd, OwnedFd};
 
     let c_root = CString::new(canon_root.as_os_str().as_bytes())
         .map_err(|_| "run root contains NUL byte".to_string())?;
-    // SAFETY: c_root is a valid NUL-terminated path; return fd checked for < 0.
     let root_raw = unsafe {
         libc::open(
             c_root.as_ptr(),
@@ -435,28 +525,21 @@ fn open_dir_chain_unix(
             io::Error::last_os_error()
         ));
     }
-    // SAFETY: root_raw is a freshly opened valid fd.
     let mut cur_fd = unsafe { OwnedFd::from_raw_fd(root_raw) };
 
     for seg in parent_segments {
         let c_seg = CString::new(seg.as_bytes())
             .map_err(|_| "path contains NUL byte".to_string())?;
         if create_missing {
-            // SAFETY: cur_fd is an open dir fd and c_seg is NUL-terminated.
             let rc = unsafe { libc::mkdirat(cur_fd.as_raw_fd(), c_seg.as_ptr(), 0o755) };
             if rc < 0 {
                 let err = io::Error::last_os_error();
                 if err.kind() != io::ErrorKind::AlreadyExists {
-                    return Err(format!(
-                        "cannot create directory '{}': {err}",
-                        seg.to_string_lossy()
-                    ));
+                    return Err(format!("cannot create directory '{}': {err}", seg.to_string_lossy()));
                 }
             }
         }
-        // Comment (invariant): O_NOFOLLOW + O_DIRECTORY on every segment prevents
-        // a concurrent job from swapping an intermediate directory for a symlink.
-        // SAFETY: cur_fd is an open dir fd and c_seg is NUL-terminated.
+        // Comment (invariant): O_NOFOLLOW + O_DIRECTORY on every segment defeats parent symlink swaps.
         let next_raw = unsafe {
             libc::openat(
                 cur_fd.as_raw_fd(),
@@ -465,17 +548,15 @@ fn open_dir_chain_unix(
             )
         };
         if next_raw < 0 {
-            return Err(format!(
-                "cannot open directory '{}': {}",
-                seg.to_string_lossy(),
-                io::Error::last_os_error()
-            ));
+            let err = io::Error::last_os_error();
+            if !create_missing && err.kind() == io::ErrorKind::NotFound {
+                return Ok(None);
+            }
+            return Err(format!("cannot open directory '{}': {err}", seg.to_string_lossy()));
         }
-        // SAFETY: next_raw is a freshly opened valid fd.
         cur_fd = unsafe { OwnedFd::from_raw_fd(next_raw) };
     }
-
-    Ok(cur_fd)
+    Ok(Some(cur_fd))
 }
 
 #[cfg(unix)]
@@ -483,119 +564,300 @@ fn verify_fd_in_root_unix(file: &File, canon_root: &Path, rel_label: &str) -> Re
     #[cfg(target_os = "linux")]
     {
         use std::os::unix::io::AsRawFd;
-        let proc_fd = format!("/proc/self/fd/{}", file.as_raw_fd());
-        match fs::read_link(&proc_fd) {
-            Ok(fd_path) => {
-                if !fd_path.starts_with(canon_root) {
-                    return Err(format!(
-                        "opened file descriptor lies outside run root: {rel_label}"
-                    ));
-                }
+        match fs::read_link(format!("/proc/self/fd/{}", file.as_raw_fd())) {
+            Ok(fd_path) if !fd_path.starts_with(canon_root) => {
+                return Err(format!("opened file descriptor lies outside run root: {rel_label}"));
             }
+            Ok(_) => {}
             Err(e) if e.kind() == io::ErrorKind::NotFound => {}
-            Err(e) => {
-                return Err(format!(
-                    "cannot verify opened descriptor for '{rel_label}': {e}"
-                ));
-            }
+            Err(e) => return Err(format!("cannot verify opened descriptor for '{rel_label}': {e}")),
         }
     }
     #[cfg(not(target_os = "linux"))]
-    {
-        let _ = (file, canon_root, rel_label);
-    }
+    let _ = (file, canon_root, rel_label);
     Ok(())
 }
 
 #[cfg(unix)]
-fn read_resolved_no_follow(
-    canon_root: &Path,
-    target: &Path,
+fn check_leaf_not_link_or_dir_unix(
+    dir_fd: std::os::unix::io::RawFd,
+    c_leaf: &std::ffi::CString,
     rel_label: &str,
-) -> Result<Vec<u8>, String> {
+) -> Result<bool, String> {
+    let mut st: libc::stat = unsafe { std::mem::zeroed() };
+    let rc = unsafe { libc::fstatat(dir_fd, c_leaf.as_ptr(), &mut st, libc::AT_SYMLINK_NOFOLLOW) };
+    if rc < 0 {
+        let err = io::Error::last_os_error();
+        if err.kind() == io::ErrorKind::NotFound {
+            return Ok(false);
+        }
+        return Err(format!("cannot inspect '{rel_label}': {err}"));
+    }
+    let kind = st.st_mode & libc::S_IFMT;
+    if kind == libc::S_IFLNK {
+        return Err(format!("refusing to follow or replace symlink: {rel_label}"));
+    }
+    if kind == libc::S_IFDIR {
+        return Err(format!("path is a directory, not a regular file: {rel_label}"));
+    }
+    if kind != libc::S_IFREG {
+        return Err(format!("path is not a regular file: {rel_label}"));
+    }
+    Ok(true)
+}
+
+#[cfg(unix)]
+fn read_resolved_no_follow(canon_root: &Path, target: &Path, rel_label: &str) -> Result<Option<Vec<u8>>, String> {
     use std::ffi::CString;
     use std::os::unix::ffi::OsStrExt;
     use std::os::unix::io::{AsRawFd, FromRawFd, OwnedFd};
 
     let (parents, leaf) = split_relative_segments(canon_root, target, rel_label)?;
-    let dir_fd = open_dir_chain_unix(canon_root, &parents, false)?;
-    let c_leaf = CString::new(leaf.as_bytes())
-        .map_err(|_| "path contains NUL byte".to_string())?;
-    // SAFETY: dir_fd is an open dir fd inside canon_root; O_NOFOLLOW refuses leaf symlinks.
+    let Some(dir_fd) = open_dir_chain_unix(canon_root, &parents, false)? else {
+        return Ok(None);
+    };
+    let c_leaf = CString::new(leaf.as_bytes()).map_err(|_| "path contains NUL byte".to_string())?;
     let leaf_raw = unsafe {
-        libc::openat(
-            dir_fd.as_raw_fd(),
-            c_leaf.as_ptr(),
-            libc::O_RDONLY | libc::O_NOFOLLOW | libc::O_CLOEXEC,
-        )
+        libc::openat(dir_fd.as_raw_fd(), c_leaf.as_ptr(), libc::O_RDONLY | libc::O_NOFOLLOW | libc::O_CLOEXEC)
     };
     if leaf_raw < 0 {
-        return Err(format!(
-            "cannot open '{rel_label}' for reading: {}",
-            io::Error::last_os_error()
-        ));
+        let err = io::Error::last_os_error();
+        if err.kind() == io::ErrorKind::NotFound {
+            return Ok(None);
+        }
+        return Err(format!("cannot open '{rel_label}' for reading: {err}"));
     }
-    // SAFETY: leaf_raw is a freshly opened valid fd.
     let mut file = File::from(unsafe { OwnedFd::from_raw_fd(leaf_raw) });
-    let meta = file
-        .metadata()
-        .map_err(|e| format!("cannot inspect '{rel_label}': {e}"))?;
-    if !meta.is_file() {
+    if !file.metadata().map_err(|e| format!("cannot inspect '{rel_label}': {e}"))?.is_file() {
         return Err(format!("path is not a regular file: {rel_label}"));
     }
     verify_fd_in_root_unix(&file, canon_root, rel_label)?;
     let mut buf = Vec::new();
-    file.read_to_end(&mut buf)
-        .map_err(|e| format!("cannot read '{rel_label}': {e}"))?;
-    Ok(buf)
+    file.read_to_end(&mut buf).map_err(|e| format!("cannot read '{rel_label}': {e}"))?;
+    Ok(Some(buf))
 }
 
 #[cfg(unix)]
-fn write_resolved_no_follow(
-    canon_root: &Path,
-    target: &Path,
-    rel_label: &str,
-    data: &[u8],
-) -> Result<(), String> {
+fn write_resolved_no_follow(canon_root: &Path, target: &Path, rel_label: &str, data: &[u8]) -> Result<(), String> {
     use std::ffi::CString;
     use std::os::unix::ffi::OsStrExt;
     use std::os::unix::io::{AsRawFd, FromRawFd, OwnedFd};
 
     let (parents, leaf) = split_relative_segments(canon_root, target, rel_label)?;
-    let dir_fd = open_dir_chain_unix(canon_root, &parents, true)?;
-    let c_leaf = CString::new(leaf.as_bytes())
-        .map_err(|_| "path contains NUL byte".to_string())?;
-    // Comment (invariant): open without O_TRUNC so symlinks or non-regular files are
-    // rejected before a single byte is truncated or written.
-    // SAFETY: dir_fd is an open dir fd inside canon_root; mode promoted to c_uint for variadic openat.
-    let leaf_raw = unsafe {
+    let dir_fd = open_dir_chain_unix(canon_root, &parents, true)?
+        .ok_or_else(|| format!("cannot open parent directory for '{rel_label}'"))?;
+    let c_leaf = CString::new(leaf.as_bytes()).map_err(|_| "path contains NUL byte".to_string())?;
+    check_leaf_not_link_or_dir_unix(dir_fd.as_raw_fd(), &c_leaf, rel_label)?;
+
+    let seq = TMP_FILE_SEQ.fetch_add(1, Ordering::Relaxed);
+    let tmp_name = format!(".harness-mcp.tmp.{}.{seq}", std::process::id());
+    let c_tmp = CString::new(tmp_name.as_bytes()).map_err(|_| "temp file name contains NUL byte".to_string())?;
+    // Comment (invariant): atomic sibling temp file (O_CREAT|O_EXCL|O_NOFOLLOW) + fsync + renameat on dir_fd.
+    let tmp_raw = unsafe {
         libc::openat(
             dir_fd.as_raw_fd(),
-            c_leaf.as_ptr(),
-            libc::O_WRONLY | libc::O_CREAT | libc::O_NOFOLLOW | libc::O_CLOEXEC,
+            c_tmp.as_ptr(),
+            libc::O_WRONLY | libc::O_CREAT | libc::O_EXCL | libc::O_NOFOLLOW | libc::O_CLOEXEC,
             0o644 as libc::c_uint,
         )
     };
-    if leaf_raw < 0 {
-        return Err(format!(
-            "cannot open '{rel_label}' for writing: {}",
-            io::Error::last_os_error()
-        ));
+    if tmp_raw < 0 {
+        return Err(format!("cannot create temp file for '{rel_label}': {}", io::Error::last_os_error()));
     }
-    // SAFETY: leaf_raw is a freshly opened valid fd.
-    let mut file = File::from(unsafe { OwnedFd::from_raw_fd(leaf_raw) });
-    let meta = file
-        .metadata()
-        .map_err(|e| format!("cannot inspect '{rel_label}': {e}"))?;
+    let mut file = File::from(unsafe { OwnedFd::from_raw_fd(tmp_raw) });
+    let write_res = (|| -> Result<(), String> {
+        verify_fd_in_root_unix(&file, canon_root, rel_label)?;
+        file.write_all(data).map_err(|e| format!("cannot write '{rel_label}': {e}"))?;
+        file.sync_all().map_err(|e| format!("cannot fsync '{rel_label}': {e}"))?;
+        Ok(())
+    })();
+    drop(file);
+    if let Err(e) = write_res {
+        unsafe { libc::unlinkat(dir_fd.as_raw_fd(), c_tmp.as_ptr(), 0); }
+        return Err(e);
+    }
+    if let Err(e) = check_leaf_not_link_or_dir_unix(dir_fd.as_raw_fd(), &c_leaf, rel_label) {
+        unsafe { libc::unlinkat(dir_fd.as_raw_fd(), c_tmp.as_ptr(), 0); }
+        return Err(e);
+    }
+    let rc = unsafe { libc::renameat(dir_fd.as_raw_fd(), c_tmp.as_ptr(), dir_fd.as_raw_fd(), c_leaf.as_ptr()) };
+    if rc < 0 {
+        let err = io::Error::last_os_error();
+        unsafe { libc::unlinkat(dir_fd.as_raw_fd(), c_tmp.as_ptr(), 0); }
+        return Err(format!("cannot rename temp file into '{rel_label}': {err}"));
+    }
+    Ok(())
+}
+
+#[cfg(unix)]
+fn remove_segments_no_follow(
+    canon_root: &Path,
+    parents: &[&std::ffi::OsStr],
+    leaf: &std::ffi::OsStr,
+    rel_label: &str,
+) -> Result<bool, String> {
+    use std::ffi::CString;
+    use std::os::unix::ffi::OsStrExt;
+    use std::os::unix::io::AsRawFd;
+
+    let Some(dir_fd) = open_dir_chain_unix(canon_root, parents, false)? else {
+        return Ok(false);
+    };
+    let c_leaf = CString::new(leaf.as_bytes()).map_err(|_| "path contains NUL byte".to_string())?;
+    if !check_leaf_not_link_or_dir_unix(dir_fd.as_raw_fd(), &c_leaf, rel_label)? {
+        return Ok(false);
+    }
+    let rc = unsafe { libc::unlinkat(dir_fd.as_raw_fd(), c_leaf.as_ptr(), 0) };
+    if rc < 0 {
+        let err = io::Error::last_os_error();
+        if err.kind() == io::ErrorKind::NotFound {
+            return Ok(false);
+        }
+        return Err(format!("cannot remove '{rel_label}': {err}"));
+    }
+    Ok(true)
+}
+
+#[cfg(windows)]
+const FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x0020_0000;
+#[cfg(windows)]
+const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0400;
+
+#[cfg(windows)]
+fn ensure_dirs_no_reparse_windows(
+    canon_root: &Path,
+    parent_segments: &[&std::ffi::OsStr],
+    create_missing: bool,
+    rel_label: &str,
+) -> Result<Option<PathBuf>, String> {
+    use std::os::windows::fs::MetadataExt;
+    let mut cur = canon_root.to_path_buf();
+    for seg in parent_segments {
+        cur.push(seg);
+        match fs::symlink_metadata(&cur) {
+            Ok(meta) => {
+                if (meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT) != 0 || meta.file_type().is_symlink() {
+                    return Err(format!("directory segment is a symlink or reparse point: {rel_label}"));
+                }
+                if !meta.is_dir() {
+                    return Err(format!("path segment is not a directory: {rel_label}"));
+                }
+            }
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {
+                if create_missing {
+                    fs::create_dir(&cur).map_err(|ce| format!("cannot create directory for '{rel_label}': {ce}"))?;
+                } else {
+                    return Ok(None);
+                }
+            }
+            Err(e) => return Err(format!("cannot inspect directory for '{rel_label}': {e}")),
+        }
+    }
+    Ok(Some(cur))
+}
+
+#[cfg(windows)]
+fn read_resolved_no_follow(canon_root: &Path, target: &Path, rel_label: &str) -> Result<Option<Vec<u8>>, String> {
+    use std::os::windows::fs::{MetadataExt, OpenOptionsExt};
+    let (parents, leaf) = split_relative_segments(canon_root, target, rel_label)?;
+    let Some(parent_dir) = ensure_dirs_no_reparse_windows(canon_root, &parents, false, rel_label)? else {
+        return Ok(None);
+    };
+    let full = parent_dir.join(leaf);
+    let mut file = match OpenOptions::new().read(true).custom_flags(FILE_FLAG_OPEN_REPARSE_POINT).open(&full) {
+        Ok(f) => f,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(format!("cannot open '{rel_label}' for reading: {e}")),
+    };
+    let meta = file.metadata().map_err(|e| format!("cannot inspect '{rel_label}': {e}"))?;
+    if (meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT) != 0 || meta.file_type().is_symlink() {
+        return Err(format!("refusing to follow link: {rel_label}"));
+    }
     if !meta.is_file() {
         return Err(format!("path is not a regular file: {rel_label}"));
     }
-    verify_fd_in_root_unix(&file, canon_root, rel_label)?;
-    file.set_len(0)
-        .map_err(|e| format!("cannot truncate '{rel_label}': {e}"))?;
-    file.write_all(data)
-        .map_err(|e| format!("cannot write '{rel_label}': {e}"))?;
+    if !fs::canonicalize(&full).map_err(|e| format!("cannot canonicalize '{rel_label}': {e}"))?.starts_with(canon_root) {
+        return Err(format!("opened path lies outside run root: {rel_label}"));
+    }
+    let mut buf = Vec::new();
+    file.read_to_end(&mut buf).map_err(|e| format!("cannot read '{rel_label}': {e}"))?;
+    Ok(Some(buf))
+}
+
+#[cfg(windows)]
+fn write_resolved_no_follow(canon_root: &Path, target: &Path, rel_label: &str, data: &[u8]) -> Result<(), String> {
+    use std::os::windows::fs::{MetadataExt, OpenOptionsExt};
+    let (parents, leaf) = split_relative_segments(canon_root, target, rel_label)?;
+    let parent_dir = ensure_dirs_no_reparse_windows(canon_root, &parents, true, rel_label)?
+        .ok_or_else(|| format!("cannot open parent directory for '{rel_label}'"))?;
+    let full = parent_dir.join(leaf);
+    if let Ok(meta) = fs::symlink_metadata(&full) {
+        if (meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT) != 0 || meta.file_type().is_symlink() {
+            return Err(format!("refusing to follow or replace link: {rel_label}"));
+        }
+        if !meta.is_file() {
+            return Err(format!("path is not a regular file: {rel_label}"));
+        }
+    }
+    let seq = TMP_FILE_SEQ.fetch_add(1, Ordering::Relaxed);
+    let tmp_path = parent_dir.join(format!(".harness-mcp.tmp.{}.{seq}", std::process::id()));
+    let mut file = OpenOptions::new().write(true).create_new(true).custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
+        .open(&tmp_path).map_err(|e| format!("cannot create temp file for '{rel_label}': {e}"))?;
+    let write_res = (|| -> Result<(), String> {
+        if !fs::canonicalize(&tmp_path).map_err(|e| format!("cannot canonicalize temp file: {e}"))?.starts_with(canon_root) {
+            return Err(format!("temp file lies outside run root: {rel_label}"));
+        }
+        file.write_all(data).map_err(|e| format!("cannot write '{rel_label}': {e}"))?;
+        file.sync_all().map_err(|e| format!("cannot sync '{rel_label}': {e}"))?;
+        Ok(())
+    })();
+    drop(file);
+    if let Err(e) = write_res {
+        let _ = fs::remove_file(&tmp_path);
+        return Err(e);
+    }
+    fs::rename(&tmp_path, &full).map_err(|e| {
+        let _ = fs::remove_file(&tmp_path);
+        format!("cannot rename temp file into '{rel_label}': {e}")
+    })?;
     Ok(())
+}
+
+#[cfg(windows)]
+fn remove_segments_no_follow(
+    canon_root: &Path,
+    parents: &[&std::ffi::OsStr],
+    leaf: &std::ffi::OsStr,
+    rel_label: &str,
+) -> Result<bool, String> {
+    use std::os::windows::fs::MetadataExt;
+    let Some(parent_dir) = ensure_dirs_no_reparse_windows(canon_root, parents, false, rel_label)? else {
+        return Ok(false);
+    };
+    let full = parent_dir.join(leaf);
+    match fs::symlink_metadata(&full) {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(false),
+        Err(e) => return Err(format!("cannot inspect '{rel_label}': {e}")),
+        Ok(meta) => {
+            if (meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT) != 0 || meta.file_type().is_symlink() {
+                return Err(format!("refusing to remove or follow link: {rel_label}"));
+            }
+            if meta.is_dir() {
+                return Err(format!("path is a directory, not a regular file: {rel_label}"));
+            }
+            if !meta.is_file() {
+                return Err(format!("path is not a regular file: {rel_label}"));
+            }
+        }
+    }
+    if !fs::canonicalize(&full).map_err(|e| format!("cannot canonicalize '{rel_label}': {e}"))?.starts_with(canon_root) {
+        return Err(format!("path lies outside run root: {rel_label}"));
+    }
+    match fs::remove_file(&full) {
+        Ok(()) => Ok(true),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(false),
+        Err(e) => Err(format!("cannot remove '{rel_label}': {e}")),
+    }
 }
 
 #[cfg(windows)]
@@ -725,7 +987,6 @@ fn write_resolved_no_follow(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::atomic::{AtomicU64, Ordering};
 
     static COUNTER: AtomicU64 = AtomicU64::new(0);
 
@@ -872,6 +1133,8 @@ mod tests {
             edit_scope: Some("level_data_only".to_string()),
             adjustment_prompt: Some("make jumps easier".to_string()),
             layers_dir: Some(PathBuf::from("/opt/layers")),
+            stack: Some("phaser".to_string()),
+            repo: true,
             checks,
         };
         cfg.save(&run).unwrap();
@@ -907,6 +1170,18 @@ mod tests {
         assert!(reacquired.is_some());
         drop(reacquired);
 
+        // lock_within times out with a clear error while held, then succeeds once dropped.
+        let held_timeout = run.lock("edits").unwrap();
+        let err = run
+            .lock_within("edits", Duration::from_millis(35))
+            .unwrap_err();
+        assert!(err.contains("timed out"), "unexpected error: {err}");
+        drop(held_timeout);
+        let acquired = run
+            .lock_within("edits", Duration::from_millis(200))
+            .unwrap();
+        drop(acquired);
+
         // Cross-thread blocking test.
         let run_clone = run.clone();
         let held = run.lock("edits").unwrap();
@@ -915,9 +1190,9 @@ mod tests {
             let _g = run_clone.lock("edits").unwrap();
             tx.send(()).unwrap();
         });
-        assert!(rx.recv_timeout(std::time::Duration::from_millis(60)).is_err());
+        assert!(rx.recv_timeout(Duration::from_millis(60)).is_err());
         drop(held);
-        rx.recv_timeout(std::time::Duration::from_secs(5)).unwrap();
+        rx.recv_timeout(Duration::from_secs(5)).unwrap();
         handle.join().unwrap();
 
         // Invalid lock names refused.
@@ -967,22 +1242,43 @@ mod tests {
         let tmp = TempDir::new("safe-io");
         let run = make_run(&tmp.0, "run-io-1");
 
+        assert_eq!(run.read_file("missing.html").unwrap(), None);
+        assert_eq!(run.read_file("no_dir/missing.html").unwrap(), None);
+        assert!(!run.remove_file("missing.html").unwrap());
+        assert!(!run.remove_file("no_dir/missing.html").unwrap());
+
         run.write_file("nested/page.html", b"<html>hello world</html>")
             .unwrap();
         assert_eq!(
-            run.read_file("nested/page.html").unwrap(),
-            b"<html>hello world</html>"
+            run.read_file("nested/page.html").unwrap().as_deref(),
+            Some(b"<html>hello world</html>".as_slice())
         );
 
-        // Overwrite with shorter content must truncate cleanly.
+        // Atomic overwrite with shorter content must replace cleanly and leave no temp files.
         run.write_file("nested/page.html", b"short").unwrap();
-        assert_eq!(run.read_file("nested/page.html").unwrap(), b"short");
+        assert_eq!(
+            run.read_file("nested/page.html").unwrap().as_deref(),
+            Some(b"short".as_slice())
+        );
+        let nested_entries: Vec<_> = fs::read_dir(run.root.join("nested"))
+            .unwrap()
+            .filter_map(|e| e.ok())
+            .collect();
+        assert_eq!(nested_entries.len(), 1);
+
+        // remove_file refuses directories and removes regular files.
+        assert!(run.remove_file("nested").is_err());
+        assert!(run.remove_file("nested/page.html").unwrap());
+        assert_eq!(run.read_file("nested/page.html").unwrap(), None);
+        assert!(!run.remove_file("nested/page.html").unwrap());
 
         assert!(run.read_file("../state/run.json").is_err());
         assert!(run.write_file("../state/pwn.txt", b"x").is_err());
+        assert!(run.remove_file("../state/run.json").is_err());
         assert!(run.write_file("con.txt", b"x").is_err());
         assert!(run.read_file(".").is_err());
         assert!(run.write_file("", b"x").is_err());
+        assert!(run.remove_file("").is_err());
     }
 
     #[cfg(unix)]
@@ -1019,5 +1315,11 @@ mod tests {
         assert!(read_resolved_no_follow(&canon_root, &target2, "sub/item.txt").is_err());
         assert!(write_resolved_no_follow(&canon_root, &target2, "sub/item.txt", b"pwned").is_err());
         assert!(!outside.join("item.txt").exists());
+
+        // remove_file never follows or deletes a symlink or its target.
+        fs::write(run.root.join("real.txt"), b"keep").unwrap();
+        symlink("real.txt", run.root.join("sym_to_real")).unwrap();
+        assert!(run.remove_file("sym_to_real").is_err());
+        assert!(run.root.join("real.txt").is_file());
     }
 }
