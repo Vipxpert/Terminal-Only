@@ -441,8 +441,13 @@ pub fn touch_session(p: &mut Value) -> Result<(), String> {
     }
     sync_portable_sessions(&mut reg);
     // Comment (decision): docs/specs/team-and-roles.md 1c: after a rename the old name stays an alias; the session's own chat, which still sends it, goes on under the new name, and no other chat may take it
-    match crate::engine::r2::names::alias_claim(&reg, &vstr(vget(p, "session")), &crate::engine::r3::host_session_id()) {
+    let hid = crate::engine::r3::host_session_id();
+    match crate::engine::r2::names::alias_claim(&reg, &vstr(vget(p, "session")), &hid) {
         Some(Ok(holder)) => {
+            // Comment (decision): a renamed chat that still sends its old name left an empty record under it; that record goes only when it is this chat's and holds no scope or uncommitted files, so another chat's record or real work is never lost
+            let asked = vstr(vget(p, "session"));
+            let dirty = !crate::engine::r2::events::own_uncommitted(&asked).is_empty();
+            crate::engine::r2::names::clean_alias_leftover(&mut reg, &asked, &hid, dirty);
             println!("=== RENAMED: this session is now {holder} (the owner approved it); this run goes on as {holder}, so send @SESSION {holder} from now on ===");
             p["session"] = json!(holder);
         }

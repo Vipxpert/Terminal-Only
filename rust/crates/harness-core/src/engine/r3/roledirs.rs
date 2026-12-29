@@ -275,8 +275,9 @@ pub fn keep_rename_question(me: &str, to: &str, why: &str) -> String {
     q
 }
 
-fn rename_busy(me: &str) -> bool {
-    !crate::engine::r2::events::own_uncommitted(me).is_empty()
+// Comment (decision): 2026-12-29: uncommitted files no longer hold back an approved rename, since the registry record, scope, undo journal (uncommitted-file ownership), trust, notes, contracts, messages and git holder all move with it; waiting on own_uncommitted deadlocked a session whose commit was refused under its old name
+fn rename_busy(_me: &str) -> bool {
+    false
 }
 
 /// @SESSION_NAME <new> | <why>: the chat asks the owner to rename its session (docs/specs/team-and-roles.md 1c); manual chat asks at the terminal, auto-shell in the desk tab, where y runs '--session-name <me> yes' and n keeps the name.
@@ -298,7 +299,12 @@ pub fn session_name_directive(p: &Value) -> Result<(), String> {
         let ans = ask_console(&rename_console_prompt(&question, &me), true);
         match ans {
             Some(a) => match crate::engine::r2::names::apply_name_answer(&me, yes(&a), busy) {
-                Ok(s) => println!("  {s}"),
+                Ok(s) => {
+                    if s.starts_with("[RENAMED]") {
+                        *CURRENT_SESSION.lock().unwrap() = Some(to.clone());
+                    }
+                    println!("  {s}");
+                }
                 Err(e) => println!("  [REFUSED] @SESSION_NAME {to}: {e}. Nothing changed."),
             },
             None => println!("  [RENAME ASKED] renaming {me} to {to} waits for the owner's y or n at a terminal ('--session-name {me} yes' or 'no'); the footer says so until then"),
@@ -314,6 +320,7 @@ pub fn session_name_directive(p: &Value) -> Result<(), String> {
     name_session(p);
     let mut item = desk_cmd_item(&me, &ws, &json!(["--session-name", me, "yes"]), &args);
     item["script"] = json!(rename_desk_script(&question, &args));
+    crate::engine::r2::deskreview::keep_recommendation(&mut item, p, "");
     let _ = save_json(Path::new(&crate::engine::r2::desk::desk_item_path(&item)), &item);
     // Comment (decision): PM-345: one action is confirmed once, so an n pressed after the wait below must count too; the item is kept on the question and read again on the session's next run (rename_when_due)
     if let Ok(_lock) = state_lock("session_name_directive") {
@@ -328,7 +335,15 @@ pub fn session_name_directive(p: &Value) -> Result<(), String> {
     // Comment (decision): a desk item runs one command and its n only cancels, so the n is recorded here; an n given after this wait leaves the question open, and the footer's NAME CHECK line keeps asking
     match desk_wait(&item, wait, Some(&ws)) {
         None => println!("  -> the owner has not answered yet; never send @SESSION_NAME again for it, the footer says when it is answered"),
-        Some(r) if vget(&r, "state").as_str() == Some("ran") => println!("  [DESK] the owner answered y: send @SESSION {to} from now on, unless the rename waits for unmerged work"),
+        Some(r) if vget(&r, "state").as_str() == Some("ran") => {
+            let reg = load_json(Path::new(&sessions_path()), json!({}));
+            if reg.get(&to).is_some() {
+                *CURRENT_SESSION.lock().unwrap() = Some(to.clone());
+                println!("  [DESK] the owner answered y: session {me} is now {to}; send @SESSION {to} from now on");
+            } else {
+                println!("  [DESK] the owner answered y, and the desk command finished, but session {me} did not move to {to} yet; check the desk tab output");
+            }
+        }
         Some(_) => match crate::engine::r2::names::apply_name_answer(&me, false, busy) {
             Ok(s) => println!("  {s}"),
             Err(e) => println!("  [REFUSED] {e}"),
@@ -528,17 +543,46 @@ pub fn release_directive(p: &Value) -> Result<(), String> {
         return Ok(());
     }
     let reg = load_json(Path::new(&sessions_path()), json!({}));
+    // Comment (decision): owner 2026-12-29: a holder recorded in another folder of the project could not be released from here; it is looked up there (enforce::session_folders, as --release does) and asked for with the same question, and two folders holding the name change nothing
+    let mut there: Option<String> = None;
     if target.is_empty() || reg.get(&target).is_none() {
-        let mut names: Vec<String> = reg.as_object().map(|o| o.keys().filter(|n| **n != me).cloned().collect()).unwrap_or_default();
-        names.sort();
-        crate::engine::common::print(&format!("  [RELEASE REFUSED] expected @RELEASE <another session>; sessions: {}. Nothing changed.", if names.is_empty() { "none".to_string() } else { names.join(", ") }));
-        return Ok(());
+        let found = if target.is_empty() { Vec::new() } else { crate::engine::r3::enforce::session_folders(&target) };
+        if found.len() > 1 {
+            crate::engine::common::print(&format!("  [RELEASE REFUSED] session {target} is not recorded in this folder but in {} others: {}; nothing changed, since releasing one could end the other: release it from the folder it belongs to.", found.len(), found.join(", ")));
+            return Ok(());
+        }
+        let Some(f) = found.into_iter().next() else {
+            let mut names: Vec<String> = reg.as_object().map(|o| o.keys().filter(|n| **n != me).cloned().collect()).unwrap_or_default();
+            names.sort();
+            crate::engine::common::print(&format!("  [RELEASE REFUSED] expected @RELEASE <another session>; sessions: {}. Nothing changed.", if names.is_empty() { "none".to_string() } else { names.join(", ") }));
+            return Ok(());
+        };
+        there = Some(f);
     }
     // Comment (decision): N031 dual auto-shell + manual parity: in auto-shell route through @DESK --release <session> instead of failing silently on non-TTY stdin
     if agent_mode() {
-        crate::engine::common::print(&format!("  [RELEASE REFUSED] auto-shell cannot release another session directly -> send '@DESK --release {target}' in a script so it opens in the user's desk tab for one y. Nothing changed."));
+        let at = there.as_ref().map(|f| format!(" (it is recorded in the folder {f}, where --release finds it)")).unwrap_or_default();
+        crate::engine::common::print(&format!("  [RELEASE REFUSED] auto-shell cannot release another session directly -> send '@DESK --release {target}' in a script so it opens in the user's desk tab for one y{at}. Nothing changed."));
         return Ok(());
     }
+    let Some(folder) = there else { return ask_release_here(&me, &target) };
+    let home = std::env::current_dir().map(|d| d.to_string_lossy().into_owned()).unwrap_or_default();
+    let err = enter_workspace(Some(&folder));
+    if !err.is_empty() {
+        crate::engine::common::print(&format!("  [RELEASE REFUSED] session {target} is recorded in the folder {folder}, which could not be entered: {err}. Nothing changed."));
+        return Ok(());
+    }
+    crate::engine::common::print(&format!("  session {target} is recorded in the folder {folder}, not here, so it is released there"));
+    let done = ask_release_here(&me, &target);
+    // Comment (order): the rest of this script runs in its own project, so the workspace is entered again whatever the answer was
+    let _ = enter_workspace(Some(&home));
+    done
+}
+
+/// The release question for `target` as this folder records it, and the release on the owner's Enter or y.
+fn ask_release_here(me: &str, target: &str) -> Result<(), String> {
+    let reg = load_json(Path::new(&sessions_path()), json!({}));
+    let (me, target) = (me.to_string(), target.to_string());
     let when = ago_text(py_float(vget(&reg[&target], "last_active")));
     let paths = strs(vget(vget(&reg[&target], "scope"), "paths"));
     let scope_desc = if paths.is_empty() { "no active scope".to_string() } else { format!("scope: {}", paths.iter().take(6).cloned().collect::<Vec<_>>().join(", ")) };
@@ -686,5 +730,20 @@ mod tests {
         release_directive(&json!({"release": "no-such-session-xyz", "session": "me"})).unwrap();
         let r3 = pop_capture();
         assert!(r3.contains("[RELEASE REFUSED] expected @RELEASE <another session>"));
+    }
+
+    #[test]
+    fn session_name_directive_always_prints_what_it_did_or_why_not() {
+        assert!(!rename_busy("any-session"), "uncommitted files move with the rename and never hold it back");
+        for payload in [
+            json!({"session": "", "session_name": "new-name | fits"}),
+            json!({"session": "me", "session_name": "new-name"}),
+            json!({"session": "me", "session_name": " | fits"}),
+        ] {
+            push_capture();
+            session_name_directive(&payload).unwrap();
+            let out = pop_capture();
+            assert!(out.contains("[REFUSED] @SESSION_NAME"), "expected refusal line for {payload}, got: {out}");
+        }
     }
 }

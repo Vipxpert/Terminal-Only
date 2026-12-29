@@ -102,5 +102,27 @@ with tempfile.TemporaryDirectory() as base:
     out = user(ws, "--release", "live")
     check("a session recorded at home is released at home as before", "SESSION RELEASED BY THE USER: live" in out and "recorded in the folder" not in out, out)
 
+    # Comment: @RELEASE in a manual chat asks at the terminal, so the answer is typed through a pseudo-terminal, as a user would
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    import tty_answer as T
+    reg = load(os.path.join(shared, "sessions.json"))
+    reg["ghost"] = {"aim": "old", "scope": {"aim": "old", "paths": ["g.rs"]}, "last_active": 1.0}
+    save(os.path.join(shared, "sessions.json"), reg)
+    with open(os.path.join(lead, "only_here.txt"), "w") as h:
+        h.write("x\n")
+    script = "@SCRIPT [P: release]\n@SESSION rel | release test\n@WORKSPACE %s\n@RELEASE ghost\n@LIST_DIR /\n" % lead
+    _, out, typed = T.run_answering([ENGINE], script.encode("utf-8"), [("Press Enter to release ghost", "y")], env)
+    out = out.replace("\r", "")
+    check("@RELEASE from another folder names it, asks the same question and releases it there", typed == 1 and "recorded in the folder %s" % ws in out and "[RELEASED] session ghost" in out and "ghost" not in load(os.path.join(shared, "sessions.json")), out[-2500:])
+    check("the rest of that script runs in its own folder again", "only_here.txt" in out, out[-1500:])
+    script = "@SCRIPT [P: release twin]\n@SESSION rel | release test\n@WORKSPACE %s\n@RELEASE twin\n" % lead
+    _, out, typed = T.run_answering([ENGINE], script.encode("utf-8"), [], env)
+    check("@RELEASE of a name in two other folders lists both and changes nothing", "in 2 others" in out and ws in out and twin_wt in out and "twin" in load(os.path.join(shared, "sessions.json")), out[-2000:])
+    reg = load(os.path.join(shared, "sessions.json"))
+    reg["ghost2"] = {"aim": "old", "scope": {"aim": "old", "paths": ["h.rs"]}}
+    save(os.path.join(shared, "sessions.json"), reg)
+    out = chat("@RELEASE ghost2")
+    check("auto-shell @RELEASE names the desk line and the folder, and releases nothing", "'@DESK --release ghost2'" in out and "recorded in the folder %s" % ws in out and "ghost2" in load(os.path.join(shared, "sessions.json")), out)
+
 print("\n%d/%d passed" % (sum(RESULTS), len(RESULTS)))
 sys.exit(0 if RESULTS and all(RESULTS) else 1)
