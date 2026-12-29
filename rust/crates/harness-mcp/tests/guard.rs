@@ -103,12 +103,14 @@ fn a_lock_is_freed_when_its_process_dies() {
 #[test]
 fn files_are_read_and_written_inside_the_run() {
     let r = new_run("rw");
-    assert!(r.read_file("a/b/c.txt").is_err(), "no such file");
+    assert_eq!(r.read_file("a/b/c.txt").unwrap(), None, "no such file");
     r.write_file("a/b/c.txt", b"one").unwrap();
-    assert_eq!(r.read_file("a/b/c.txt").unwrap(), b"one");
+    assert_eq!(r.read_file("a/b/c.txt").unwrap().as_deref(), Some(&b"one"[..]));
     r.write_file("a/b/c.txt", b"two, longer").unwrap();
     r.write_file("a/b/c.txt", b"3").unwrap();
     assert_eq!(fs::read(r.root.join("a/b/c.txt")).unwrap(), b"3", "a shorter write leaves no old tail");
+    assert!(r.remove_file("a/b/c.txt").unwrap());
+    assert!(!r.remove_file("a/b/c.txt").unwrap());
     assert!(r.write_file("../state/x", b"x").is_err());
     assert!(r.read_file("a").is_err(), "a folder is not a file");
     assert!(r.write_file("a", b"x").is_err());
@@ -136,7 +138,10 @@ fn links_out_of_the_run_are_never_followed() {
     assert_eq!(fs::read_to_string(outside.join("secret.txt")).unwrap(), "secret");
     assert!(!outside.join("new.txt").exists() && !outside.join("deeper").exists());
 
-    assert_eq!(r.read_file("in.txt").unwrap(), b"inside", "a link inside the run is followed");
+    assert!(r.remove_file("out/secret.txt").is_err(), "a parent that links out is refused");
+    let _ = r.remove_file("s.txt");
+    assert_eq!(fs::read_to_string(outside.join("secret.txt")).unwrap(), "secret", "removing never reaches outside the run");
+    assert_eq!(r.read_file("in.txt").unwrap().as_deref(), Some(&b"inside"[..]), "a link inside the run is followed");
     r.write_file("in.txt", b"via link").unwrap();
     assert_eq!(fs::read_to_string(r.root.join("inside.txt")).unwrap(), "via link");
 }

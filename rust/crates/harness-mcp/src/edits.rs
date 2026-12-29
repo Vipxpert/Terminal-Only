@@ -11,7 +11,7 @@ use scoped_edit::matching::{apply_match, find_exact, split_lines};
 use scoped_edit::scope::resolve_scope;
 use serde_json::{json, Map, Value};
 use std::fs;
-use std::io::{ErrorKind, Read};
+use std::io::Read;
 use std::path::{Component, Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::thread;
@@ -87,32 +87,12 @@ struct FileWork {
     after: Option<String>,
 }
 
-/// A file of the run, or None when there is none (Run::read_file refuses a missing file).
-fn read_opt(run: &Run, rel: &str) -> Result<Option<Vec<u8>>, String> {
-    let path = run.resolve(rel)?;
-    match fs::symlink_metadata(&path) {
-        Err(e) if e.kind() == ErrorKind::NotFound => Ok(None),
-        Err(e) => Err(format!("cannot read {rel}: {e}")),
-        Ok(_) => run.read_file(rel).map(Some),
-    }
-}
-
-// Comment (workaround): Run has no remove function yet; this removes only a plain file at the resolved path, and a parent swapped for a link after run.resolve is not caught here (asked of mcpserver-developer as Run::remove_file)
-fn remove_opt(run: &Run, rel: &str) -> Result<(), String> {
-    let path = run.resolve(rel)?;
-    match fs::symlink_metadata(&path) {
-        Err(e) if e.kind() == ErrorKind::NotFound => Ok(()),
-        Err(e) => Err(format!("cannot remove {rel}: {e}")),
-        Ok(m) if m.is_dir() || m.file_type().is_symlink() => Err(format!("{rel} is not a plain file")),
-        Ok(_) => fs::remove_file(&path).map_err(|e| format!("cannot remove {rel}: {e}")),
-    }
-}
 
 /// Write `text` to the file, or remove the file when it is None.
 fn put_text(run: &Run, rel: &str, text: Option<&str>) -> Result<(), String> {
     match text {
         Some(t) => run.write_file(rel, t.as_bytes()),
-        None => remove_opt(run, rel),
+        None => run.remove_file(rel).map(|_| ()),
     }
 }
 
@@ -220,7 +200,7 @@ fn edit_one(run: &Run, e: &EditReq, files: &mut Vec<FileWork>) -> Result<(&'stat
     let k = match files.iter().position(|f| f.abs == abs) {
         Some(k) => k,
         None => {
-            let before = match read_opt(run, &e.path).map_err(|why| refusal("refused", why))? {
+            let before = match run.read_file(&e.path).map_err(|why| refusal("refused", why))? {
                 Some(bytes) => Some(String::from_utf8(bytes).map_err(|_| refusal("refused", "the file is not UTF-8 text".into()))?),
                 None => None,
             };
@@ -584,7 +564,7 @@ fn undo_call(run: &Run, args: &Value) -> Result<Value, String> {
     // (path, text now, text to write; None: the file goes)
     let mut plan: Vec<(String, Option<String>, Option<String>)> = Vec::new();
     for c in &entry.changes {
-        let current = read_opt(run, &c.path)?.map(|b| String::from_utf8_lossy(&b).into_owned());
+        let current = run.read_file(&c.path)?.map(|b| String::from_utf8_lossy(&b).into_owned());
         let after = journal::get_blob(run, &c.after_hash)?;
         let before = c.before_hash.as_deref().map(|h| journal::get_blob(run, h)).transpose()?;
         let target = if current.as_deref() == Some(after.as_str()) {
