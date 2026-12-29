@@ -1,0 +1,1311 @@
+// /llm_harness/rust/crates/harness-mcp/tests/jobs.rs
+//! Docker-free integration tests for `harness_mcp::jobs` using a stand-in `DockerRunner`.
+
+use harness_mcp::jobs::{
+    build_docker_run_args, call_with, derive_container_name, derive_job_id, job_start_with,
+    job_status_with, job_stop_with, recover_jobs_with, save_run_catalog, sweep_expired_jobs_with,
+    tools, DockerOutput, DockerRunner, JobCatalog, JobError, JobStartRequest, JobState,
+    JobStatusRequest, JobStopRequest, ReadOnlyMount, LABEL_DEADLINE_UNIX_SECS, LABEL_JOB_ID,
+    LABEL_JOB_NAME, LABEL_REQUEST_FP, LABEL_REQUEST_ID, LABEL_RUN_ID, LABEL_TIMEOUT_SECS,
+    MAX_LOG_BYTES, MAX_LOG_SAVE_ATTEMPTS,
+};
+use harness_mcp::run::Run;
+use serde_json::json;
+use std::collections::{BTreeMap, HashMap};
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+static TMP_COUNTER: AtomicU64 = AtomicU64::new(0);
+
+struct TempDir(PathBuf);
+
+impl TempDir {
+    fn new(label: &str) -> Self {
+        let n = TMP_COUNTER.fetch_add(1, Ordering::Relaxed);
+        let dir = std::env::temp_dir().join(format!(
+            "harness-mcp-jobs-test-{label}-{}-{n}",
+            std::process::id()
+        ));
+        fs::create_dir_all(&dir).expect("create temp dir");
+        Self(dir)
+    }
+}
+
+impl Drop for TempDir {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+fn make_run(base: &Path, id: &str) -> Run {
+    let root = base.join(id).join("workspace");
+    let state = base.join(id).join("state");
+    fs::create_dir_all(&root).expect("create workspace");
+    fs::create_dir_all(&state).expect("create state");
+    Run {
+        id: id.to_string(),
+        root,
+        state,
+    }
+}
+
+fn make_catalog(base: &Path) -> JobCatalog {
+    let tools_dir = base.join("tools");
+    fs::create_dir_all(&tools_dir).expect("create tools dir");
+    JobCatalog::default_worker_catalog("hala-worker:test", tools_dir)
+}
+
+#[derive(Debug, Clone)]
+struct FakeContainer {
+    id: String,
+    name: String,
+    labels: BTreeMap<String, String>,
+    status: String,
+    exit_code: i32,
+    stdout: Vec<u8>,
+    stderr: Vec<u8>,
+}
+
+#[derive(Debug, Default)]
+struct FakeState {
+    containers: HashMap<String, FakeContainer>,
+    calls: Vec<Vec<String>>,
+    next_id: u64,
+    fail_next_logs: usize,
+    timeout_next_run_after_start: bool,
+    fail_next_run_without_start: bool,
+    run_delay_ms: u64,
+    stop_delay_ms: u64,
+}
+
+#[derive(Debug, Clone, Default)]
+struct FakeDocker {
+    state: Arc<Mutex<FakeState>>,
+}
+
+impl FakeDocker {
+    fn new() -> Self {
+        Self::default()
+    }
+
+    fn run_call_count(&self) -> usize {
+        self.state
+            .lock()
+            .unwrap()
+            .calls
+            .iter()
+            .filter(|c| c.first().map(|s| s.as_str()) == Some("run"))
+            .count()
+    }
+
+    fn rm_call_count(&self) -> usize {
+        self.state
+            .lock()
+            .unwrap()
+            .calls
+            .iter()
+            .filter(|c| c.first().map(|s| s.as_str()) == Some("rm"))
+            .count()
+    }
+
+    fn logs_call_count(&self) -> usize {
+        self.state
+            .lock()
+            .unwrap()
+            .calls
+            .iter()
+            .filter(|c| c.first().map(|s| s.as_str()) == Some("logs"))
+            .count()
+    }
+
+    fn stop_call_count(&self) -> usize {
+        self.state
+            .lock()
+            .unwrap()
+            .calls
+            .iter()
+            .filter(|c| c.first().map(|s| s.as_str()) == Some("stop"))
+            .count()
+    }
+
+    fn append_output(&self, container_name: &str, stdout: &[u8], stderr: &[u8]) {
+        let mut st = self.state.lock().unwrap();
+        let c = st.containers.get_mut(container_name).expect("container exists");
+        c.stdout.extend_from_slice(stdout);
+        c.stderr.extend_from_slice(stderr);
+    }
+
+    fn finish_container(&self, container_name: &str, exit_code: i32) {
+        let mut st = self.state.lock().unwrap();
+        let c = st.containers.get_mut(container_name).expect("container exists");
+        c.status = "exited".to_string();
+        c.exit_code = exit_code;
+    }
+
+    fn has_container(&self, container_name: &str) -> bool {
+        self.state.lock().unwrap().containers.contains_key(container_name)
+    }
+
+    fn insert_orphan(&self, c: FakeContainer) {
+        self.state.lock().unwrap().containers.insert(c.name.clone(), c);
+    }
+}
+
+impl DockerRunner for FakeDocker {
+    fn run(&self, args: &[String], _timeout_secs: u64) -> Result<DockerOutput, String> {
+        let delay = {
+            let mut st = self.state.lock().unwrap();
+            st.calls.push(args.to_vec());
+            match args.first().map(|s| s.as_str()) {
+                Some("run") => st.run_delay_ms,
+                Some("stop") => st.stop_delay_ms,
+                _ => 0,
+            }
+        };
+        if delay > 0 {
+            std::thread::sleep(Duration::from_millis(delay));
+        }
+
+        let mut st = self.state.lock().unwrap();
+        match args.first().map(|s| s.as_str()) {
+            Some("run") => {
+                if st.fail_next_run_without_start {
+                    st.fail_next_run_without_start = false;
+                    return Ok(DockerOutput {
+                        exit_code: Some(125),
+                        stdout: Vec::new(),
+                        stderr: b"simulated docker run failure".to_vec(),
+                    });
+                }
+                let mut name = String::new();
+                let mut labels = BTreeMap::new();
+                let mut i = 1;
+                while i < args.len() {
+                    if args[i] == "--name" && i + 1 < args.len() {
+                        name = args[i + 1].clone();
+                        i += 2;
+                    } else if args[i] == "--label" && i + 1 < args.len() {
+                        if let Some((k, v)) = args[i + 1].split_once('=') {
+                            labels.insert(k.to_string(), v.to_string());
+                        }
+                        i += 2;
+                    } else {
+                        i += 1;
+                    }
+                }
+                st.next_id += 1;
+                let id = format!("cid-{:012}", st.next_id);
+                st.containers.insert(
+                    name.clone(),
+                    FakeContainer {
+                        id: id.clone(),
+                        name,
+                        labels,
+                        status: "running".to_string(),
+                        exit_code: 0,
+                        stdout: Vec::new(),
+                        stderr: Vec::new(),
+                    },
+                );
+                if st.timeout_next_run_after_start {
+                    st.timeout_next_run_after_start = false;
+                    return Err("docker command timed out after 30s".to_string());
+                }
+                Ok(DockerOutput {
+                    exit_code: Some(0),
+                    stdout: format!("{id}\n").into_bytes(),
+                    stderr: Vec::new(),
+                })
+            }
+            Some("inspect") => {
+                let name = args.last().cloned().unwrap_or_default();
+                if let Some(c) = st.containers.get(&name) {
+                    Ok(DockerOutput {
+                        exit_code: Some(0),
+                        stdout: format!("{}|{}|{}\n", c.status, c.exit_code, c.id).into_bytes(),
+                        stderr: Vec::new(),
+                    })
+                } else {
+                    Ok(DockerOutput {
+                        exit_code: Some(1),
+                        stdout: Vec::new(),
+                        stderr: format!("Error: No such container: {name}").into_bytes(),
+                    })
+                }
+            }
+            Some("logs") => {
+                if st.fail_next_logs > 0 {
+                    st.fail_next_logs -= 1;
+                    return Ok(DockerOutput {
+                        exit_code: Some(1),
+                        stdout: Vec::new(),
+                        stderr: b"transient docker logs error".to_vec(),
+                    });
+                }
+                let name = args.last().cloned().unwrap_or_default();
+                if let Some(c) = st.containers.get(&name) {
+                    Ok(DockerOutput {
+                        exit_code: Some(0),
+                        stdout: c.stdout.clone(),
+                        stderr: c.stderr.clone(),
+                    })
+                } else {
+                    Ok(DockerOutput {
+                        exit_code: Some(1),
+                        stdout: Vec::new(),
+                        stderr: format!("Error: No such container: {name}").into_bytes(),
+                    })
+                }
+            }
+            Some("stop") | Some("kill") => {
+                let name = args.last().cloned().unwrap_or_default();
+                if let Some(c) = st.containers.get_mut(&name) {
+                    c.status = "exited".to_string();
+                    c.exit_code = 137;
+                    Ok(DockerOutput {
+                        exit_code: Some(0),
+                        stdout: name.into_bytes(),
+                        stderr: Vec::new(),
+                    })
+                } else {
+                    Ok(DockerOutput {
+                        exit_code: Some(1),
+                        stdout: Vec::new(),
+                        stderr: format!("Error: No such container: {name}").into_bytes(),
+                    })
+                }
+            }
+            Some("rm") => {
+                let name = args.last().cloned().unwrap_or_default();
+                st.containers.remove(&name);
+                Ok(DockerOutput {
+                    exit_code: Some(0),
+                    stdout: name.into_bytes(),
+                    stderr: Vec::new(),
+                })
+            }
+            Some("ps") => {
+                let want_run = args
+                    .windows(2)
+                    .find(|w| w[0] == "--filter")
+                    .and_then(|w| w[1].strip_prefix(&format!("label={LABEL_RUN_ID}=")))
+                    .map(|s| s.to_string());
+                let mut lines = Vec::new();
+                for c in st.containers.values() {
+                    if let Some(ref rid) = want_run {
+                        if c.labels.get(LABEL_RUN_ID) != Some(rid) {
+                            continue;
+                        }
+                    }
+                    let get = |k: &str| c.labels.get(k).cloned().unwrap_or_default();
+                    lines.push(format!(
+                        "{}|{}|{}|{}|{}|{}|{}|{}",
+                        c.id,
+                        c.name,
+                        get(LABEL_JOB_ID),
+                        get(LABEL_JOB_NAME),
+                        get(LABEL_REQUEST_ID),
+                        get(LABEL_TIMEOUT_SECS),
+                        get(LABEL_DEADLINE_UNIX_SECS),
+                        get(LABEL_REQUEST_FP),
+                    ));
+                }
+                Ok(DockerOutput {
+                    exit_code: Some(0),
+                    stdout: lines.join("\n").into_bytes(),
+                    stderr: Vec::new(),
+                })
+            }
+            other => Err(format!("unexpected docker subcommand: {other:?}")),
+        }
+    }
+}
+
+fn has_flag_pair(args: &[String], flag: &str, val: &str) -> bool {
+    args.windows(2).any(|w| w[0] == flag && w[1] == val)
+}
+
+#[test]
+fn mcp_tools_and_call_contract_rejects_command_run_id_and_unknown_tools() {
+    let list = tools();
+    let names: Vec<&str> = list
+        .iter()
+        .map(|t| t["name"].as_str().expect("tool name"))
+        .collect();
+    assert_eq!(names, vec!["job_start", "job_status", "job_stop"]);
+
+    for t in &list {
+        assert!(t["description"].as_str().is_some_and(|s| !s.is_empty()));
+        let schema = &t["inputSchema"];
+        assert_eq!(schema["type"], "object");
+        assert_eq!(schema["additionalProperties"], false);
+        let props = schema["properties"].as_object().expect("properties object");
+        for forbidden in ["command", "cmd", "shell", "run_id", "image", "network"] {
+            assert!(!props.contains_key(forbidden), "tool must not expose {forbidden}");
+        }
+    }
+
+    let tmp = TempDir::new("contract");
+    let run = make_run(&tmp.0, "run-contract");
+    let docker = FakeDocker::new();
+
+    // Unknown tool returns None per lib.rs contract.
+    assert!(call_with(&run, "probe", &json!({}), &docker, 1000).is_none());
+
+    // Missing catalog fails closed.
+    let err = call_with(
+        &run,
+        "job_start",
+        &json!({"request_id": "r1", "job": "repo_build"}),
+        &docker,
+        1000,
+    )
+    .unwrap()
+    .unwrap_err();
+    assert!(err.contains("catalog"), "unexpected error: {err}");
+
+    let catalog = make_catalog(&tmp.0);
+    save_run_catalog(&run, &catalog).unwrap();
+
+    // Forbidden extra keys are rejected before Docker is called.
+    for bad in [
+        json!({"request_id": "r1", "job": "repo_build", "command": ["sh", "-c", "id"]}),
+        json!({"request_id": "r1", "job": "repo_build", "run_id": "other-run"}),
+    ] {
+        let err = call_with(&run, "job_start", &bad, &docker, 1000)
+            .unwrap()
+            .unwrap_err();
+        assert!(err.contains("does not accept"), "unexpected error: {err}");
+    }
+    assert_eq!(docker.run_call_count(), 0);
+
+    // Valid MCP dispatch lifecycle: start -> status -> stop.
+    let started = call_with(
+        &run,
+        "job_start",
+        &json!({"request_id": "r-mcp-1", "job": "repo_build"}),
+        &docker,
+        1000,
+    )
+    .unwrap()
+    .unwrap();
+    let job_id = started["job"]["job_id"].as_str().unwrap().to_string();
+    assert_eq!(started["job"]["state"], "running");
+
+    let status = call_with(&run, "job_status", &json!({"job_id": job_id}), &docker, 1005)
+        .unwrap()
+        .unwrap();
+    assert_eq!(status["state"], "running");
+
+    let stopped = call_with(&run, "job_stop", &json!({"job_id": job_id}), &docker, 1010)
+        .unwrap()
+        .unwrap();
+    assert_eq!(stopped["state"], "stopped");
+}
+
+#[test]
+fn same_request_id_never_starts_second_job_and_conflicts_on_change() {
+    let tmp = TempDir::new("idempotent");
+    let run = make_run(&tmp.0, "run-idem");
+    let catalog = make_catalog(&tmp.0);
+    let docker = FakeDocker::new();
+
+    let req = JobStartRequest {
+        request_id: "req-42".into(),
+        job: "repo_build".into(),
+        paths: BTreeMap::new(),
+    };
+    let first = job_start_with(&run, &catalog, &req, &docker, 2000).unwrap();
+    assert!(!first.deduplicated);
+    assert_eq!(docker.run_call_count(), 1);
+
+    let second = job_start_with(&run, &catalog, &req, &docker, 2005).unwrap();
+    assert!(second.deduplicated);
+    assert_eq!(second.job.job_id, first.job.job_id);
+    assert_eq!(second.job.container_name, first.job.container_name);
+    assert_eq!(docker.run_call_count(), 1);
+
+    let conflict_req = JobStartRequest {
+        request_id: "req-42".into(),
+        job: "package_networks".into(),
+        paths: BTreeMap::new(),
+    };
+    let err = job_start_with(&run, &catalog, &conflict_req, &docker, 2010).unwrap_err();
+    assert_eq!(
+        err,
+        JobError::IdempotencyConflict {
+            request_id: "req-42".into()
+        }
+    );
+    assert_eq!(docker.run_call_count(), 1);
+}
+
+#[test]
+fn only_listed_job_starts_and_shells_are_rejected() {
+    let tmp = TempDir::new("catalog");
+    let run = make_run(&tmp.0, "run-cat");
+    let catalog = make_catalog(&tmp.0);
+    let docker = FakeDocker::new();
+
+    // worker_self_test and unlisted jobs must never start.
+    for name in ["worker_self_test", "shell", "arbitrary_cmd"] {
+        let req = JobStartRequest {
+            request_id: format!("req-{name}"),
+            job: name.into(),
+            paths: BTreeMap::new(),
+        };
+        assert_eq!(
+            job_start_with(&run, &catalog, &req, &docker, 1000).unwrap_err(),
+            JobError::UnknownJob(name.into())
+        );
+    }
+    assert_eq!(docker.run_call_count(), 0);
+
+    // Shell commands are rejected when loading a startup catalog.
+    for cmd in [
+        vec!["sh", "-c", "echo hi"],
+        vec!["/bin/bash", "-c", "ls"],
+        vec!["/usr/bin/env", "sh", "-c", "id"],
+        vec!["cmd.exe", "/c", "dir"],
+        vec!["powershell", "-Command", "ls"],
+    ] {
+        let mut bad = catalog.clone();
+        bad.jobs[0].command = cmd.into_iter().map(String::from).collect();
+        let text = serde_json::to_string(&bad).unwrap();
+        assert!(matches!(
+            JobCatalog::from_json(&text),
+            Err(JobError::InvalidConfig(_))
+        ));
+    }
+}
+
+#[test]
+fn only_repo_install_has_network() {
+    let tmp = TempDir::new("network");
+    let run = make_run(&tmp.0, "run-net");
+    fs::write(run.root.join("ref.html"), "<html/>").unwrap();
+    fs::write(run.root.join("out.html"), "<html/>").unwrap();
+    let catalog = make_catalog(&tmp.0);
+
+    for spec in &catalog.jobs {
+        let mut paths = BTreeMap::new();
+        for p in &spec.path_params {
+            let rel = match p.name.as_str() {
+                "reference_page" => "ref.html",
+                "output_dir" => "shots",
+                "page" => "out.html",
+                _ => "ref.html",
+            };
+            paths.insert(p.name.clone(), rel.to_string());
+        }
+        let jid = derive_job_id(&run.id, &spec.name);
+        let cname = derive_container_name(&run.id, &jid);
+        let args = build_docker_run_args(&run, spec, &cname, &jid, &spec.name, 5000, &paths).unwrap();
+        if spec.name == "repo_install" {
+            assert!(has_flag_pair(&args, "--network", "bridge"));
+        } else {
+            assert!(has_flag_pair(&args, "--network", "none"));
+        }
+    }
+
+    // Enabling network on any job other than repo_install is rejected.
+    let mut bad = catalog.get("repo_build").unwrap().clone();
+    bad.network = true;
+    assert!(matches!(bad.validate(), Err(JobError::InvalidConfig(_))));
+}
+
+#[test]
+fn docker_args_enforce_limits_mounts_privileges_log_opt_and_non_root_user() {
+    let tmp = TempDir::new("hardening");
+    let run = make_run(&tmp.0, "run-hard");
+    let catalog = make_catalog(&tmp.0);
+    let spec = catalog.get("repo_build").unwrap();
+    let jid = derive_job_id(&run.id, "req-1");
+    let cname = derive_container_name(&run.id, &jid);
+
+    let args = build_docker_run_args(&run, spec, &cname, &jid, "req-1", 5300, &BTreeMap::new()).unwrap();
+
+    assert!(has_flag_pair(&args, "--memory", "2048m"));
+    assert!(has_flag_pair(&args, "--memory-swap", "2048m"));
+    assert!(has_flag_pair(&args, "--cpus", "2"));
+    assert!(has_flag_pair(&args, "--pids-limit", "256"));
+    assert!(has_flag_pair(&args, "--stop-timeout", "5"));
+    assert!(has_flag_pair(&args, "--cap-drop", "ALL"));
+    assert!(has_flag_pair(&args, "--security-opt", "no-new-privileges:true"));
+    assert!(has_flag_pair(&args, "--user", "1000:1000"));
+    assert!(has_flag_pair(&args, "--log-opt", "max-size=10m"));
+    assert!(has_flag_pair(&args, "--log-opt", "max-file=2"));
+    assert!(has_flag_pair(&args, "--entrypoint", "npm"));
+    assert!(has_flag_pair(&args, "-w", "/work"));
+    assert!(!args.iter().any(|a| a == "-v" || a == "--privileged"));
+
+    let mounts: Vec<&str> = args
+        .windows(2)
+        .filter(|w| w[0] == "--mount")
+        .map(|w| w[1].as_str())
+        .collect();
+    assert_eq!(mounts.len(), 2);
+    assert!(mounts[0].starts_with("type=bind,source=") && mounts[0].ends_with(",target=/work"));
+    assert!(mounts[1].starts_with("type=bind,source=") && mounts[1].ends_with(",target=/tools,readonly"));
+
+    // Numeric uid/gid 0 and root names are all refused.
+    for bad_user in ["0", "00:1000", "+0:1000", "1000:0", "1000:00", "root", "root:1000", "1000:root", "1000:", "1:2:3"] {
+        let mut s = spec.clone();
+        s.user = Some(bad_user.into());
+        assert!(
+            matches!(s.validate(), Err(JobError::InvalidConfig(_))),
+            "expected root user '{bad_user}' to be rejected"
+        );
+    }
+
+    // Direct Docker socket mount is refused.
+    let mut sock_spec = spec.clone();
+    sock_spec.read_only_mounts.push(ReadOnlyMount {
+        host_path: PathBuf::from("/var/run/docker.sock"),
+        container_path: "/sock".into(),
+    });
+    assert!(matches!(sock_spec.validate(), Err(JobError::InvalidConfig(_))));
+
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::symlink;
+        let fake_link = tmp.0.join("innocent_mount");
+        symlink("/var/run/docker.sock", &fake_link).unwrap();
+        let mut link_spec = spec.clone();
+        link_spec.read_only_mounts.push(ReadOnlyMount {
+            host_path: fake_link,
+            container_path: "/sock".into(),
+        });
+        assert!(matches!(link_spec.validate(), Err(JobError::InvalidConfig(_))));
+    }
+}
+
+#[test]
+fn path_escape_is_refused_before_docker_runs() {
+    let tmp = TempDir::new("paths");
+    let run = make_run(&tmp.0, "run-paths");
+    fs::create_dir_all(run.root.join("ref")).unwrap();
+    fs::write(run.root.join("ref").join("index.html"), "<html/>").unwrap();
+    let outside = tmp.0.join("secret.html");
+    fs::write(&outside, "secret").unwrap();
+
+    let catalog = make_catalog(&tmp.0);
+    let docker = FakeDocker::new();
+
+    // Valid relative path maps cleanly to /work/ref/index.html.
+    let mut ok_paths = BTreeMap::new();
+    ok_paths.insert("reference_page".into(), "ref/index.html".into());
+    let spec = catalog.get("fingerprint").unwrap();
+    let args = build_docker_run_args(&run, spec, "hmcp-test-1", "job-1", "req-ok", 5000, &ok_paths).unwrap();
+    assert_eq!(args.last().map(|s| s.as_str()), Some("/work/ref/index.html"));
+
+    // Parent traversal and absolute paths are refused.
+    for bad in ["../secret.html", "/etc/passwd", "ref/../../secret.html"] {
+        let mut paths = BTreeMap::new();
+        paths.insert("reference_page".into(), bad.into());
+        let req = JobStartRequest {
+            request_id: format!("req-bad-{}", bad.len()),
+            job: "fingerprint".into(),
+            paths,
+        };
+        assert!(matches!(
+            job_start_with(&run, &catalog, &req, &docker, 1000),
+            Err(JobError::InvalidPath { .. })
+        ));
+    }
+
+    // Unknown path param and missing required path param are refused.
+    let mut extra = BTreeMap::new();
+    extra.insert("cmd".into(), "ref/index.html".into());
+    assert!(matches!(
+        job_start_with(
+            &run,
+            &catalog,
+            &JobStartRequest { request_id: "req-extra".into(), job: "repo_build".into(), paths: extra },
+            &docker,
+            1000
+        ),
+        Err(JobError::UnknownPathParam { .. })
+    ));
+    assert!(matches!(
+        job_start_with(
+            &run,
+            &catalog,
+            &JobStartRequest { request_id: "req-miss".into(), job: "fingerprint".into(), paths: BTreeMap::new() },
+            &docker,
+            1000
+        ),
+        Err(JobError::MissingPathParam { .. })
+    ));
+
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::symlink;
+        symlink(&outside, run.root.join("escape_link.html")).unwrap();
+        let mut paths = BTreeMap::new();
+        paths.insert("reference_page".into(), "escape_link.html".into());
+        assert!(matches!(
+            job_start_with(
+                &run,
+                &catalog,
+                &JobStartRequest { request_id: "req-sym".into(), job: "fingerprint".into(), paths },
+                &docker,
+                1000
+            ),
+            Err(JobError::InvalidPath { .. })
+        ));
+    }
+
+    assert_eq!(docker.run_call_count(), 0);
+}
+
+#[test]
+fn output_by_cursor_loses_nothing_and_truncates_over_max_log_bytes() {
+    let tmp = TempDir::new("cursor");
+    let run = make_run(&tmp.0, "run-cursor");
+    let catalog = make_catalog(&tmp.0);
+    let docker = FakeDocker::new();
+
+    let started = job_start_with(
+        &run,
+        &catalog,
+        &JobStartRequest {
+            request_id: "req-stream".into(),
+            job: "repo_build".into(),
+            paths: BTreeMap::new(),
+        },
+        &docker,
+        1000,
+    )
+    .unwrap();
+    let jid = started.job.job_id.clone();
+    let cname = started.job.container_name.clone();
+
+    let out1 = "step1 \u{2603} build\n";
+    let err1 = "warn1 \u{2603}\n";
+    let out2 = "step2 \u{2603} bundle complete\n";
+    let err2 = "warn2 done\n";
+
+    docker.append_output(&cname, out1.as_bytes(), err1.as_bytes());
+    let mut cursor: Option<String> = None;
+    let mut got_out = String::new();
+    let mut got_err = String::new();
+
+    // Poll first wave in tiny chunks across UTF-8 boundaries while running.
+    for _ in 0..2 {
+        let st = job_status_with(
+            &run,
+            &JobStatusRequest { job_id: jid.clone(), cursor: cursor.clone(), max_bytes: Some(9) },
+            &docker,
+            1060,
+        )
+        .unwrap();
+        assert_eq!(st.state, JobState::Running);
+        assert!(!st.truncated);
+        got_out.push_str(&st.stdout);
+        got_err.push_str(&st.stderr);
+        cursor = Some(st.next_cursor);
+    }
+
+    // More output arrives and job finishes cleanly after 5 minutes.
+    docker.append_output(&cname, out2.as_bytes(), err2.as_bytes());
+    docker.finish_container(&cname, 0);
+
+    loop {
+        let st = job_status_with(
+            &run,
+            &JobStatusRequest { job_id: jid.clone(), cursor: cursor.clone(), max_bytes: Some(9) },
+            &docker,
+            1290,
+        )
+        .unwrap();
+        assert_eq!(st.state, JobState::Succeeded);
+        assert_eq!(st.exit_code, Some(0));
+        assert!(!st.truncated);
+        got_out.push_str(&st.stdout);
+        got_err.push_str(&st.stderr);
+        cursor = Some(st.next_cursor);
+        if !st.has_more {
+            break;
+        }
+    }
+    assert_eq!(got_out, format!("{out1}{out2}"));
+    assert_eq!(got_err, format!("{err1}{err2}"));
+
+    // Output exceeding MAX_LOG_BYTES is capped on disk and reports truncated = true.
+    let big = job_start_with(
+        &run,
+        &catalog,
+        &JobStartRequest {
+            request_id: "req-big".into(),
+            job: "repo_build".into(),
+            paths: BTreeMap::new(),
+        },
+        &docker,
+        2000,
+    )
+    .unwrap();
+    docker.append_output(&big.job.container_name, &vec![b'x'; MAX_LOG_BYTES + 256], b"");
+    docker.finish_container(&big.job.container_name, 0);
+    let st = job_status_with(
+        &run,
+        &JobStatusRequest { job_id: big.job.job_id.clone(), cursor: None, max_bytes: Some(128) },
+        &docker,
+        2010,
+    )
+    .unwrap();
+    assert!(st.truncated);
+    assert_eq!(st.total_bytes, MAX_LOG_BYTES);
+    let saved = run.state.join("jobs").join("logs").join(format!("{}.stdout", big.job.job_id));
+    assert_eq!(fs::metadata(saved).unwrap().len() as usize, MAX_LOG_BYTES);
+}
+
+#[test]
+fn stopped_and_expired_jobs_end_and_preserve_logs() {
+    let tmp = TempDir::new("stop-expire");
+    let run = make_run(&tmp.0, "run-se");
+    let catalog = make_catalog(&tmp.0);
+    let docker = FakeDocker::new();
+
+    // 1. Explicit job_stop ends container, snapshots logs, and is idempotent.
+    let s1 = job_start_with(
+        &run,
+        &catalog,
+        &JobStartRequest { request_id: "req-stop".into(), job: "repo_build".into(), paths: BTreeMap::new() },
+        &docker,
+        1000,
+    )
+    .unwrap();
+    docker.append_output(&s1.job.container_name, b"partial build output\n", b"");
+    let stopped = job_stop_with(
+        &run,
+        &JobStopRequest { job_id: s1.job.job_id.clone(), cursor: None, max_bytes: None },
+        &docker,
+        1020,
+    )
+    .unwrap();
+    assert_eq!(stopped.state, JobState::Stopped);
+    assert_eq!(stopped.stdout, "partial build output\n");
+    assert!(!docker.has_container(&s1.job.container_name));
+
+    let stopped_again = job_stop_with(
+        &run,
+        &JobStopRequest { job_id: s1.job.job_id.clone(), cursor: None, max_bytes: None },
+        &docker,
+        1025,
+    )
+    .unwrap();
+    assert_eq!(stopped_again.state, JobState::Stopped);
+    assert_eq!(stopped_again.stdout, "partial build output\n");
+
+    // 2. Expired job ends with TimedOut on job_status_with and via sweep_expired_jobs_with.
+    let s2 = job_start_with(
+        &run,
+        &catalog,
+        &JobStartRequest { request_id: "req-exp-status".into(), job: "package_networks".into(), paths: BTreeMap::new() },
+        &docker,
+        2000,
+    )
+    .unwrap();
+    docker.append_output(&s2.job.container_name, b"hanging...\n", b"");
+    let st_exp = job_status_with(
+        &run,
+        &JobStatusRequest { job_id: s2.job.job_id.clone(), cursor: None, max_bytes: None },
+        &docker,
+        2035, // timeout is 30s -> deadline 2030
+    )
+    .unwrap();
+    assert_eq!(st_exp.state, JobState::TimedOut);
+    assert_eq!(st_exp.stdout, "hanging...\n");
+    assert!(!docker.has_container(&s2.job.container_name));
+
+    let s3 = job_start_with(
+        &run,
+        &catalog,
+        &JobStartRequest { request_id: "req-exp-sweep".into(), job: "package_networks".into(), paths: BTreeMap::new() },
+        &docker,
+        3000,
+    )
+    .unwrap();
+    let swept = sweep_expired_jobs_with(&run, &docker, 3040).unwrap();
+    assert_eq!(swept.len(), 1);
+    assert_eq!(swept[0].job_id, s3.job.job_id);
+    assert_eq!(swept[0].state, JobState::TimedOut);
+    assert!(!docker.has_container(&s3.job.container_name));
+}
+
+#[test]
+fn restart_recovers_running_and_orphaned_jobs_preserving_fingerprint() {
+    let tmp = TempDir::new("restart");
+    let run = make_run(&tmp.0, "run-restart");
+    fs::write(run.root.join("ref.html"), "<html/>").unwrap();
+    fs::write(run.root.join("other.html"), "<html/>").unwrap();
+    let catalog = make_catalog(&tmp.0);
+    let docker = FakeDocker::new();
+
+    // 1. Normal server restart: job started before restart is found and polled afterward.
+    let mut paths = BTreeMap::new();
+    paths.insert("reference_page".into(), "ref.html".into());
+    let started = job_start_with(
+        &run,
+        &catalog,
+        &JobStartRequest { request_id: "req-live".into(), job: "fingerprint".into(), paths: paths.clone() },
+        &docker,
+        1000,
+    )
+    .unwrap();
+    docker.append_output(&started.job.container_name, b"before-restart\n", b"");
+
+    let run_restarted = Run {
+        id: run.id.clone(),
+        root: run.root.clone(),
+        state: run.state.clone(),
+    };
+    let recovered = recover_jobs_with(&run_restarted, &docker, 1005).unwrap();
+    assert_eq!(recovered.len(), 1);
+    assert_eq!(recovered[0].job_id, started.job.job_id);
+    assert_eq!(recovered[0].state, JobState::Running);
+
+    let poll1 = job_status_with(
+        &run_restarted,
+        &JobStatusRequest { job_id: started.job.job_id.clone(), cursor: None, max_bytes: None },
+        &docker,
+        1006,
+    )
+    .unwrap();
+    assert_eq!(poll1.stdout, "before-restart\n");
+
+    docker.append_output(&started.job.container_name, b"after-restart\n", b"");
+    docker.finish_container(&started.job.container_name, 0);
+    let poll2 = job_status_with(
+        &run_restarted,
+        &JobStatusRequest {
+            job_id: started.job.job_id.clone(),
+            cursor: Some(poll1.next_cursor),
+            max_bytes: None,
+        },
+        &docker,
+        1010,
+    )
+    .unwrap();
+    assert_eq!(poll2.state, JobState::Succeeded);
+    assert_eq!(poll2.stdout, "after-restart\n");
+
+    // 2. Crash before record/reservation save: LABEL_REQUEST_FP preserves exact fingerprint.
+    let orphan_req_id = "req-orphan";
+    let orphan_jid = derive_job_id(&run.id, orphan_req_id);
+    let orphan_cname = derive_container_name(&run.id, &orphan_jid);
+    let spec = catalog.get("fingerprint").unwrap();
+    let built = build_docker_run_args(&run, spec, &orphan_cname, &orphan_jid, orphan_req_id, 2020, &paths).unwrap();
+    let fp_label = built
+        .windows(2)
+        .find_map(|w| {
+            if w[0] == "--label" {
+                w[1].strip_prefix(&format!("{LABEL_REQUEST_FP}=")).map(String::from)
+            } else {
+                None
+            }
+        })
+        .expect("LABEL_REQUEST_FP present in docker run args");
+
+    let mut labels = BTreeMap::new();
+    labels.insert(LABEL_RUN_ID.into(), run.id.clone());
+    labels.insert(LABEL_JOB_ID.into(), orphan_jid.clone());
+    labels.insert(LABEL_JOB_NAME.into(), "fingerprint".into());
+    labels.insert(LABEL_REQUEST_ID.into(), orphan_req_id.into());
+    labels.insert(LABEL_REQUEST_FP.into(), fp_label);
+    labels.insert(LABEL_TIMEOUT_SECS.into(), "20".into());
+    labels.insert(LABEL_DEADLINE_UNIX_SECS.into(), "2020".into());
+    docker.insert_orphan(FakeContainer {
+        id: "cid-orphan-1".into(),
+        name: orphan_cname,
+        labels,
+        status: "running".into(),
+        exit_code: 0,
+        stdout: b"orphan running\n".to_vec(),
+        stderr: Vec::new(),
+    });
+
+    let all = recover_jobs_with(&run_restarted, &docker, 2005).unwrap();
+    assert!(all.iter().any(|r| r.job_id == orphan_jid && r.state == JobState::Running));
+
+    // Honest repeat with same request_id + same paths deduplicates cleanly!
+    let runs_before = docker.run_call_count();
+    let honest = job_start_with(
+        &run_restarted,
+        &catalog,
+        &JobStartRequest { request_id: orphan_req_id.into(), job: "fingerprint".into(), paths },
+        &docker,
+        2006,
+    )
+    .unwrap();
+    assert!(honest.deduplicated);
+    assert_eq!(honest.job.job_id, orphan_jid);
+    assert_eq!(docker.run_call_count(), runs_before);
+
+    // Repeat with changed paths is still refused as IdempotencyConflict.
+    let mut other_paths = BTreeMap::new();
+    other_paths.insert("reference_page".into(), "other.html".into());
+    let conflict = job_start_with(
+        &run_restarted,
+        &catalog,
+        &JobStartRequest { request_id: orphan_req_id.into(), job: "fingerprint".into(), paths: other_paths },
+        &docker,
+        2007,
+    )
+    .unwrap_err();
+    assert_eq!(conflict, JobError::IdempotencyConflict { request_id: orphan_req_id.into() });
+}
+
+#[test]
+fn two_runs_never_see_each_others_jobs() {
+    let tmp = TempDir::new("isolation");
+    let run_a = make_run(&tmp.0, "run-alpha");
+    let run_b = make_run(&tmp.0, "run-beta");
+    let catalog = make_catalog(&tmp.0);
+    let docker = FakeDocker::new();
+
+    let req = JobStartRequest {
+        request_id: "req-shared".into(),
+        job: "repo_build".into(),
+        paths: BTreeMap::new(),
+    };
+    let a = job_start_with(&run_a, &catalog, &req, &docker, 1000).unwrap();
+    let b = job_start_with(&run_b, &catalog, &req, &docker, 1000).unwrap();
+
+    assert_ne!(a.job.job_id, b.job.job_id);
+    assert_ne!(a.job.container_name, b.job.container_name);
+
+    assert_eq!(
+        job_status_with(
+            &run_a,
+            &JobStatusRequest { job_id: b.job.job_id.clone(), cursor: None, max_bytes: None },
+            &docker,
+            1005,
+        )
+        .unwrap_err(),
+        JobError::NotFound { job_id: b.job.job_id.clone() }
+    );
+    assert_eq!(
+        job_stop_with(
+            &run_a,
+            &JobStopRequest { job_id: b.job.job_id.clone(), cursor: None, max_bytes: None },
+            &docker,
+            1005,
+        )
+        .unwrap_err(),
+        JobError::NotFound { job_id: b.job.job_id.clone() }
+    );
+
+    let rec_a = recover_jobs_with(&run_a, &docker, 1006).unwrap();
+    let rec_b = recover_jobs_with(&run_b, &docker, 1006).unwrap();
+    assert_eq!(rec_a.len(), 1);
+    assert_eq!(rec_a[0].job_id, a.job.job_id);
+    assert_eq!(rec_b.len(), 1);
+    assert_eq!(rec_b[0].job_id, b.job.job_id);
+}
+
+#[test]
+fn docker_run_timeout_adopts_started_container_and_clean_failure_frees_reservation() {
+    let tmp = TempDir::new("run-timeout");
+    let run = make_run(&tmp.0, "run-to");
+    let catalog = make_catalog(&tmp.0);
+    let docker = FakeDocker::new();
+
+    // 1. docker run times out after daemon actually created/started the container -> adopt it.
+    docker.state.lock().unwrap().timeout_next_run_after_start = true;
+    let req1 = JobStartRequest {
+        request_id: "req-adopt".into(),
+        job: "repo_build".into(),
+        paths: BTreeMap::new(),
+    };
+    let adopted = job_start_with(&run, &catalog, &req1, &docker, 1000).unwrap();
+    assert!(!adopted.deduplicated);
+    assert_eq!(adopted.job.state, JobState::Running);
+    assert!(adopted.job.container_id.is_some());
+    assert_eq!(docker.run_call_count(), 1);
+
+    let retry = job_start_with(&run, &catalog, &req1, &docker, 1005).unwrap();
+    assert!(retry.deduplicated);
+    assert_eq!(retry.job.job_id, adopted.job.job_id);
+    assert_eq!(docker.run_call_count(), 1);
+
+    // 2. docker run fails and inspect confirms container is missing -> reservation is freed for retry.
+    docker.state.lock().unwrap().fail_next_run_without_start = true;
+    let req2 = JobStartRequest {
+        request_id: "req-retry-ok".into(),
+        job: "package_networks".into(),
+        paths: BTreeMap::new(),
+    };
+    assert!(matches!(
+        job_start_with(&run, &catalog, &req2, &docker, 1010),
+        Err(JobError::Docker(_))
+    ));
+    let ok = job_start_with(&run, &catalog, &req2, &docker, 1015).unwrap();
+    assert!(!ok.deduplicated);
+    assert_eq!(ok.job.state, JobState::Running);
+}
+
+#[test]
+fn concurrent_job_starts_respect_max_running_jobs_under_run_lock() {
+    let tmp = TempDir::new("concurrent");
+    let run = make_run(&tmp.0, "run-conc");
+    let mut catalog = make_catalog(&tmp.0);
+    catalog.max_running_jobs = 1;
+    let docker = FakeDocker::new();
+    docker.state.lock().unwrap().run_delay_ms = 50;
+
+    let (r1, c1, d1) = (run.clone(), catalog.clone(), docker.clone());
+    let (r2, c2, d2) = (run.clone(), catalog.clone(), docker.clone());
+
+    let h1 = std::thread::spawn(move || {
+        job_start_with(
+            &r1,
+            &c1,
+            &JobStartRequest { request_id: "req-t1".into(), job: "repo_build".into(), paths: BTreeMap::new() },
+            &d1,
+            1000,
+        )
+    });
+    let h2 = std::thread::spawn(move || {
+        job_start_with(
+            &r2,
+            &c2,
+            &JobStartRequest { request_id: "req-t2".into(), job: "repo_build".into(), paths: BTreeMap::new() },
+            &d2,
+            1000,
+        )
+    });
+
+    let results = [h1.join().unwrap(), h2.join().unwrap()];
+    let ok_count = results.iter().filter(|r| r.is_ok()).count();
+    let limit_count = results
+        .iter()
+        .filter(|r| matches!(r, Err(JobError::TooManyRunningJobs { limit: 1 })))
+        .count();
+    assert_eq!(ok_count, 1);
+    assert_eq!(limit_count, 1);
+    assert_eq!(docker.run_call_count(), 1);
+}
+
+#[test]
+fn log_save_failure_keeps_container_until_retry_succeeds_or_cap_reached() {
+    let tmp = TempDir::new("log-retry");
+    let run = make_run(&tmp.0, "run-logretry");
+    let catalog = make_catalog(&tmp.0);
+    let docker = FakeDocker::new();
+
+    // 1. Transient failure: container stays alive until next poll saves logs, then gets removed.
+    let s1 = job_start_with(
+        &run,
+        &catalog,
+        &JobStartRequest { request_id: "req-transient".into(), job: "repo_build".into(), paths: BTreeMap::new() },
+        &docker,
+        1000,
+    )
+    .unwrap();
+    docker.append_output(&s1.job.container_name, b"must not be lost\n", b"");
+    docker.finish_container(&s1.job.container_name, 0);
+    docker.state.lock().unwrap().fail_next_logs = 1;
+
+    let p1 = job_status_with(
+        &run,
+        &JobStatusRequest { job_id: s1.job.job_id.clone(), cursor: None, max_bytes: None },
+        &docker,
+        1010,
+    )
+    .unwrap();
+    assert_eq!(p1.state, JobState::Succeeded);
+    assert!(docker.has_container(&s1.job.container_name), "container must stay until logs save");
+    assert_eq!(docker.rm_call_count(), 0);
+
+    let p2 = job_status_with(
+        &run,
+        &JobStatusRequest { job_id: s1.job.job_id.clone(), cursor: None, max_bytes: None },
+        &docker,
+        1015,
+    )
+    .unwrap();
+    assert_eq!(p2.stdout, "must not be lost\n");
+    assert!(!docker.has_container(&s1.job.container_name), "container removed after logs saved");
+    assert_eq!(docker.rm_call_count(), 1);
+
+    // 2. Persistent failure stops retrying after MAX_LOG_SAVE_ATTEMPTS and removes container.
+    let s2 = job_start_with(
+        &run,
+        &catalog,
+        &JobStartRequest { request_id: "req-persistent".into(), job: "repo_build".into(), paths: BTreeMap::new() },
+        &docker,
+        2000,
+    )
+    .unwrap();
+    docker.finish_container(&s2.job.container_name, 0);
+    docker.state.lock().unwrap().fail_next_logs = (MAX_LOG_SAVE_ATTEMPTS as usize) + 5;
+
+    for attempt in 1..MAX_LOG_SAVE_ATTEMPTS {
+        let _ = job_status_with(
+            &run,
+            &JobStatusRequest { job_id: s2.job.job_id.clone(), cursor: None, max_bytes: None },
+            &docker,
+            2000 + u64::from(attempt),
+        )
+        .unwrap();
+        assert!(docker.has_container(&s2.job.container_name), "kept on attempt {attempt}");
+    }
+    let final_st = job_status_with(
+        &run,
+        &JobStatusRequest { job_id: s2.job.job_id.clone(), cursor: None, max_bytes: None },
+        &docker,
+        2010,
+    )
+    .unwrap();
+    assert!(!docker.has_container(&s2.job.container_name), "removed once retry cap reached");
+    assert!(final_st
+        .error
+        .as_deref()
+        .is_some_and(|e| e.contains("failed to save container logs")));
+}
+
+#[test]
+fn two_concurrent_job_stops_serialize_under_run_lock_and_save_logs_once() {
+    let tmp = TempDir::new("concurrent-stops");
+    let run = make_run(&tmp.0, "run-2stops");
+    let catalog = make_catalog(&tmp.0);
+    let docker = FakeDocker::new();
+
+    let started = job_start_with(
+        &run,
+        &catalog,
+        &JobStartRequest {
+            request_id: "req-2stops".into(),
+            job: "repo_build".into(),
+            paths: BTreeMap::new(),
+        },
+        &docker,
+        1000,
+    )
+    .unwrap();
+    docker.append_output(&started.job.container_name, b"final stdout\n", b"final stderr\n");
+    docker.state.lock().unwrap().stop_delay_ms = 60;
+
+    let (r1, d1, j1) = (run.clone(), docker.clone(), started.job.job_id.clone());
+    let (r2, d2, j2) = (run.clone(), docker.clone(), started.job.job_id.clone());
+
+    let h1 = std::thread::spawn(move || {
+        job_stop_with(
+            &r1,
+            &JobStopRequest { job_id: j1, cursor: None, max_bytes: None },
+            &d1,
+            1010,
+        )
+    });
+    let h2 = std::thread::spawn(move || {
+        job_stop_with(
+            &r2,
+            &JobStopRequest { job_id: j2, cursor: None, max_bytes: None },
+            &d2,
+            1010,
+        )
+    });
+
+    let res1 = h1.join().unwrap().unwrap();
+    let res2 = h2.join().unwrap().unwrap();
+    for res in [&res1, &res2] {
+        assert_eq!(res.state, JobState::Stopped);
+        assert_eq!(res.stdout, "final stdout\n");
+        assert_eq!(res.stderr, "final stderr\n");
+    }
+    assert_eq!(docker.stop_call_count(), 1);
+    assert_eq!(docker.logs_call_count(), 1);
+    assert_eq!(docker.rm_call_count(), 1);
+
+    let rec_path = run
+        .state
+        .join("jobs")
+        .join("records")
+        .join(format!("{}.json", started.job.job_id));
+    let rec: serde_json::Value = serde_json::from_slice(&fs::read(rec_path).unwrap()).unwrap();
+    assert_eq!(rec["logs_saved"], true);
+    assert_eq!(rec["container_removed"], true);
+}
+
+#[test]
+fn status_call_during_slow_start_answers_within_one_second() {
+    let tmp = TempDir::new("slow-start-status");
+    let run = make_run(&tmp.0, "run-slow");
+    let catalog = make_catalog(&tmp.0);
+    let docker = FakeDocker::new();
+
+    let j1 = job_start_with(
+        &run,
+        &catalog,
+        &JobStartRequest {
+            request_id: "req-fast".into(),
+            job: "repo_build".into(),
+            paths: BTreeMap::new(),
+        },
+        &docker,
+        1000,
+    )
+    .unwrap();
+    docker.append_output(&j1.job.container_name, b"j1 running\n", b"");
+
+    // Second job simulates a slow docker run (1.5s) while lock must be free.
+    docker.state.lock().unwrap().run_delay_ms = 1500;
+    let (r_bg, c_bg, d_bg) = (run.clone(), catalog.clone(), docker.clone());
+    let slow_handle = std::thread::spawn(move || {
+        job_start_with(
+            &r_bg,
+            &c_bg,
+            &JobStartRequest {
+                request_id: "req-slow".into(),
+                job: "package_networks".into(),
+                paths: BTreeMap::new(),
+            },
+            &d_bg,
+            1005,
+        )
+    });
+
+    // Wait until the slow docker run has actually been entered (lock already released).
+    let wait_start = Instant::now();
+    while docker.run_call_count() < 2 && wait_start.elapsed() < Duration::from_secs(2) {
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert_eq!(docker.run_call_count(), 2);
+
+    let t0 = Instant::now();
+    let st1 = job_status_with(
+        &run,
+        &JobStatusRequest { job_id: j1.job.job_id.clone(), cursor: None, max_bytes: None },
+        &docker,
+        1006,
+    )
+    .unwrap();
+    let slow_jid = derive_job_id(&run.id, "req-slow");
+    let st2 = job_status_with(
+        &run,
+        &JobStatusRequest { job_id: slow_jid.clone(), cursor: None, max_bytes: None },
+        &docker,
+        1006,
+    )
+    .unwrap();
+    let elapsed = t0.elapsed();
+
+    assert_eq!(st1.state, JobState::Running);
+    assert_eq!(st1.stdout, "j1 running\n");
+    assert_eq!(st2.state, JobState::Running);
+    assert!(
+        elapsed < Duration::from_secs(1),
+        "job_status took {:?} while slow docker run was in progress",
+        elapsed
+    );
+
+    let started2 = slow_handle.join().unwrap().unwrap();
+    assert_eq!(started2.job.job_id, slow_jid);
+    assert_eq!(started2.job.state, JobState::Running);
+    assert!(started2.job.container_id.is_some());
+}
