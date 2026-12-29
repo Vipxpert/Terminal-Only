@@ -409,9 +409,9 @@ pub fn install_host_hooks(
             home_or_root.join(".claude").join("settings.json"),
             json!({
                 "hooks": {
-                    "PreToolUse": [{"matcher": "*", "hooks": [{"type": "command", "command": pretool_cmd}]}],
-                    "UserPromptSubmit": [{"hooks": [{"type": "command", "command": turn_cmd}]}],
-                    "Stop": [{"hooks": [{"type": "command", "command": stop_cmd}]}]
+                    "PreToolUse": [{"matcher": "*", "hooks": [claude_hook(bin, "--hook-pretool", agent)]}],
+                    "UserPromptSubmit": [{"hooks": [claude_hook(bin, "--hook-turn", agent)]}],
+                    "Stop": [{"hooks": [claude_hook(bin, "--hook-stop", agent)]}]
                 }
             }),
         ),
@@ -434,7 +434,8 @@ pub fn install_host_hooks(
     };
     let is_claude = matches!(agent.trim().to_ascii_lowercase().as_str(), "claude-code" | "claude");
     if is_claude {
-        merge_dedup_claude_hooks(&mut existing, &pretool_cmd, &turn_cmd, &stop_cmd);
+        merge_dedup_claude_hooks(&mut existing, bin, agent);
+        start_local_hooks_directly(&target.with_file_name("settings.local.json"))?;
     } else if let (Some(dst_obj), Some(src_obj)) = (existing.as_object_mut(), patch.as_object()) {
         for (k, v) in src_obj {
             dst_obj.insert(k.clone(), v.clone());
@@ -444,6 +445,54 @@ pub fn install_host_hooks(
         .map_err(|e| format!("serialize hooks JSON failed: {e}"))?;
     write_atomic(&target, body.as_bytes())?;
     Ok(target)
+}
+
+/// One Claude Code hook that starts the harness itself, with no shell between.
+// Comment (constraint): a hook given as one command line runs through a shell, which on Windows is Git's bash.exe; on 2026-12-29 every new bash hung (a stuck msys process kept bad shared state alive), so each message waited 30 s and commands never started. `args` makes Claude Code start the program itself
+fn claude_hook(bin: &str, flag: &str, agent: &str) -> Value {
+    json!({"type": "command", "command": bin, "args": [flag, agent]})
+}
+
+/// Turn harness hooks written as one command line (`"<bin>" --hook-<which> <agent>`) into the direct form; other hooks stay as they are.
+fn start_hooks_directly(settings: &mut Value) -> usize {
+    let mut changed = 0;
+    let Some(events) = settings.get_mut("hooks").and_then(Value::as_object_mut) else {
+        return 0;
+    };
+    for entry in events.values_mut().filter_map(Value::as_array_mut).flatten() {
+        let Some(items) = entry.get_mut("hooks").and_then(Value::as_array_mut) else {
+            continue;
+        };
+        for item in items.iter_mut().filter(|i| i.get("args").is_none()) {
+            let Some(line) = item.get("command").and_then(Value::as_str).map(String::from) else {
+                continue;
+            };
+            let Some((bin, rest)) = line.trim().strip_prefix('"').and_then(|l| l.split_once('"')) else {
+                continue;
+            };
+            let args: Vec<&str> = rest.split_whitespace().collect();
+            if bin.contains("llm_harness") && args.len() == 2 && args[0].starts_with("--hook-") {
+                item["command"] = json!(bin);
+                item["args"] = json!(args);
+                changed += 1;
+            }
+        }
+    }
+    changed
+}
+
+/// The same for a project's own settings file, which is left untouched when nothing in it needs the change.
+fn start_local_hooks_directly(file: &Path) -> Result<usize, String> {
+    let Some(mut settings) = fs::read_to_string(file).ok().and_then(|s| serde_json::from_str::<Value>(&s).ok()) else {
+        return Ok(0);
+    };
+    let changed = start_hooks_directly(&mut settings);
+    if changed > 0 {
+        let _ = fs::copy(file, file.with_extension("json.llm_harness-backup"));
+        let body = serde_json::to_string_pretty(&settings).map_err(|e| format!("serialize hooks JSON failed: {e}"))?;
+        write_atomic(file, body.as_bytes())?;
+    }
+    Ok(changed)
 }
 
 fn is_llm_harness_hook_command(cmd: &str) -> bool {
@@ -490,7 +539,7 @@ fn is_llm_harness_hook_entry(entry: &Value) -> bool {
 
 /// Replace any existing Python or Rust llm_harness hook entries in Claude Code `settings.json`
 /// with a single native Rust PreToolUse + UserPromptSubmit pair, preserving non-harness hooks.
-fn merge_dedup_claude_hooks(existing: &mut Value, pretool_cmd: &str, turn_cmd: &str, stop_cmd: &str) {
+fn merge_dedup_claude_hooks(existing: &mut Value, bin: &str, agent: &str) {
     if !existing.is_object() {
         *existing = json!({});
     }
@@ -517,21 +566,21 @@ fn merge_dedup_claude_hooks(existing: &mut Value, pretool_cmd: &str, turn_cmd: &
         .or_insert_with(|| json!([]))
         .as_array_mut();
     if let Some(arr) = pre {
-        arr.push(json!({"matcher": "*", "hooks": [{"type": "command", "command": pretool_cmd}]}));
+        arr.push(json!({"matcher": "*", "hooks": [claude_hook(bin, "--hook-pretool", agent)]}));
     }
     let turn = hooks_obj
         .entry("UserPromptSubmit")
         .or_insert_with(|| json!([]))
         .as_array_mut();
     if let Some(arr) = turn {
-        arr.push(json!({"hooks": [{"type": "command", "command": turn_cmd}]}));
+        arr.push(json!({"hooks": [claude_hook(bin, "--hook-turn", agent)]}));
     }
     let stop = hooks_obj
         .entry("Stop")
         .or_insert_with(|| json!([]))
         .as_array_mut();
     if let Some(arr) = stop {
-        arr.push(json!({"hooks": [{"type": "command", "command": stop_cmd}]}));
+        arr.push(json!({"hooks": [claude_hook(bin, "--hook-stop", agent)]}));
     }
 }
 
@@ -604,7 +653,9 @@ pub fn host_hook_status(home_or_root: &Path, agent: &str) -> (String, String) {
             let has_pre = h["PreToolUse"].to_string().contains("--hook-pretool");
             let has_turn = h["UserPromptSubmit"].to_string().contains("--hook-turn");
             let has_stop = h["Stop"].to_string().contains("--hook-stop");
-            if has_pre && has_turn && has_stop {
+            if start_hooks_directly(&mut v.clone()) > 0 {
+                ("outdated".into(), format!("Hooks in {} run through a shell, which can hang. Press Enter to start them directly.", path.display()))
+            } else if has_pre && has_turn && has_stop {
                 ("installed".into(), format!("Active in {} (PreToolUse, UserPromptSubmit, Stop). Press Enter to reinstall.", path.display()))
             } else if has_pre || has_turn || has_stop || raw.contains("auto_shell_hook") || raw.contains("harness.py") {
                 ("outdated".into(), format!("Older or partial hooks in {}. Press Enter to update and deduplicate.", path.display()))
@@ -753,8 +804,10 @@ mod tests {
         .unwrap();
         let p = install_host_hooks(&dir, "claude-code", "/usr/local/bin/llm_harness").unwrap();
         let raw = fs::read_to_string(&p).unwrap();
-        assert!(raw.contains("--hook-pretool claude-code"));
-        assert!(raw.contains("--hook-turn claude-code"));
+        let saved: Value = serde_json::from_str(&raw).unwrap();
+        for (event, flag) in [("PreToolUse", "--hook-pretool"), ("UserPromptSubmit", "--hook-turn"), ("Stop", "--hook-stop")] {
+            assert_eq!(saved["hooks"][event][0]["hooks"][0], claude_hook("/usr/local/bin/llm_harness", flag, "claude-code"), "{event}");
+        }
         assert!(raw.contains("permissions"));
         assert!(dir.join(".claude").join("settings.json.llm_harness-backup").is_file());
 
@@ -906,13 +959,39 @@ mod tests {
         assert!(!hooks.contains_key("SessionStart"), "stale SessionStart hook should be removed");
         let stop = hooks["Stop"].as_array().unwrap();
         assert_eq!(stop.len(), 1, "expected stale Stop auto_shell_hook.cmd replaced by 1 native Stop hook, got {stop:?}");
-        assert!(stop[0].to_string().contains("--hook-stop claude-code") && !stop[0].to_string().contains("auto_shell_hook.cmd"));
+        assert!(stop[0].to_string().contains("--hook-stop") && !stop[0].to_string().contains("auto_shell_hook.cmd"));
         assert!(hooks.contains_key("Notification"), "non-harness user hook should be preserved");
         let pre = hooks["PreToolUse"].as_array().unwrap();
         assert_eq!(pre.len(), 2, "expected user custom hook + 1 native PreToolUse hook, got {pre:?}");
         let turn = hooks["UserPromptSubmit"].as_array().unwrap();
         assert_eq!(turn.len(), 1, "expected exactly 1 UserPromptSubmit hook, got {turn:?}");
-        assert!(turn[0].to_string().contains("--hook-turn claude-code"));
+        assert!(turn[0].to_string().contains("--hook-turn"));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn harness_hooks_never_run_through_a_shell() {
+        let dir = std::env::temp_dir().join(format!("lh_hooks_direct_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        harness_core::storage::make_dirs(dir.join(".claude")).unwrap();
+        let bin = r"C:\Users\A B\.llm_harness\bin\llm_harness.exe";
+        let old = json!({"permissions": {"deny": ["Read"]}, "hooks": {
+            "PreToolUse": [{"matcher": "*", "hooks": [{"type": "command", "command": format!("\"{bin}\" --hook-pretool claude-code"), "timeout": 30}]}],
+            "Notification": [{"hooks": [{"type": "command", "command": "\"my tool\" --hook-me now"}]}]
+        }});
+        let shared = dir.join(".claude").join("settings.json");
+        let local = dir.join(".claude").join("settings.local.json");
+        fs::write(&shared, old.to_string()).unwrap();
+        fs::write(&local, old.to_string()).unwrap();
+        assert_eq!(host_hook_status(&dir, "claude-code").0, "outdated");
+
+        install_host_hooks(&dir, "claude-code", bin).unwrap();
+        assert_eq!(host_hook_status(&dir, "claude-code").0, "installed");
+        let read = |f: &Path| serde_json::from_str::<Value>(&fs::read_to_string(f).unwrap()).unwrap();
+        assert_eq!(read(&shared)["hooks"]["PreToolUse"][0]["hooks"][0], claude_hook(bin, "--hook-pretool", "claude-code"));
+        let mut want = old.clone();
+        want["hooks"]["PreToolUse"][0]["hooks"][0] = json!({"type": "command", "command": bin, "args": ["--hook-pretool", "claude-code"], "timeout": 30});
+        assert_eq!(read(&local), want, "only the harness line of the project's own settings changes");
         let _ = fs::remove_dir_all(&dir);
     }
 }
