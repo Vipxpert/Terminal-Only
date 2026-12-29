@@ -6,13 +6,18 @@ Only commands that `mcptrial-qa` ran itself stand under "Run here". What has not
 
 ## 1. Run here (2026-12-29)
 
-In the `llm-harness-rust-dev` Linux sandbox, from a clean copy of a commit in a fresh, empty /tmp/qa, so a worker's uncommitted files never count:
+In the `llm-harness-rust-dev` Linux sandbox, from a clean copy of a commit in a fresh, empty folder per commit, so a worker's uncommitted files never count:
 
-    git archive <commit> rust | tar -x -C /tmp/qa
-    cd /tmp/qa/rust
+    mkdir -p /tmp/qa-<commit>
+    git archive <commit> rust | tar -m -x -C /tmp/qa-<commit>
+    cd /tmp/qa-<commit>/rust
     export CARGO_TARGET_DIR=/tmp/qa-target
     cargo test --offline -p harness-mcp
     cargo check --offline -p harness-mcp --all-targets --target x86_64-pc-windows-gnu
+
+`tar -m` matters: without it every file keeps its commit time, which is older than a shared target folder's last build, so cargo reuses the old library and reports errors (or passes) that belong to another commit. It happened here once, on 78cd69d.
+
+Later commits, checked this way (Linux tests run; Windows checked, not run), all passed with Windows clean: 4c2bf72 layers, 17 lib and 10 layer tests; ac2b67a with e6d0576 reads, 10 lib and 8 tool tests; 5dc15ea edits, 18 lib, 11 edit and 6 guard tests.
 
 Results at d0d28d3 (the job part, the edit history, rmcp):
 
