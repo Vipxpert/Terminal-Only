@@ -179,8 +179,57 @@ impl RunCode {
     }
 }
 
+/// Whether a sandbox run's exit is the sandbox's own `timeout` stopping it: code 124 once its limit has passed. A command that exits 124 by itself before the limit keeps its code.
+// Comment (decision): owner 2026-12-29 (round two): a trusted chat's @RUN is limited inside the container by 'timeout <s> sh -c', which exits 124, so a run cut at its limit read as 'exited with code 124' and never as cut off
+pub fn sandbox_cut(code: i32, elapsed: f64, limit: f64) -> bool {
+    code == 124 && elapsed + 0.5 >= limit
+}
+
+/// Set when a @RUN of this script was stopped at its time limit; the script then exits with RUN_CUT_EXIT.
+pub static RUN_CUT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// The script's exit code when a run was cut off: 124, as the timeout command gives.
+pub const RUN_CUT_EXIT: i32 = 124;
+
+/// The line that ends the output of a run stopped at its limit, saying it was cut off and after how many seconds.
+pub fn cut_off_line(limit: u64) -> String {
+    format!("  [CUT OFF] this run was stopped at its {limit}s limit and has failed; what it printed before is above")
+}
+
+/// The installed program as a ready command in the user's shell: bin/llm_harness beside the install, called with --engine.
+// Comment (decision): harness.py is frozen and archived (N035, backlog 2026-12-29), so a ready command names the installed program, as @SPLIT's first script does
+pub fn installed_call() -> String {
+    let exe = crate::engine::r2::delegate::program_path(&crate::engine::r2::delegate::installed_harness());
+    if cfg!(windows) { format!("& '{}' --engine", exe.replace('/', "\\")) } else { format!("'{}' --engine", exe) }
+}
+
 static NESTED_SH: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"\b(?:ba|da|z)?sh\s+-c\s+"[^"]*\$"#).unwrap());
 static USER_FLAGS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)harness\.py\b.*--(grant|revoke|release|unbrake|merge|check|link|steward|step|work-mode|session-role|git-holder|session-name|swarm-hosts|peer|auto|agent-allow|inspect|trust|rules|confirm-verdict|pick)\b").unwrap());
+#[cfg(test)]
+mod run_limit_tests {
+    use super::*;
+
+    #[test]
+    fn a_sandbox_exit_124_is_a_cut_only_at_the_limit() {
+        assert!(sandbox_cut(124, 2.0, 2.0));
+        assert!(sandbox_cut(124, 1.7, 2.0));
+        assert!(!sandbox_cut(124, 0.2, 2.0), "a command that exits 124 by itself early keeps its code");
+        assert!(!sandbox_cut(3, 9.0, 2.0), "a command failing with its own code keeps it");
+        assert!(!sandbox_cut(0, 9.0, 2.0));
+    }
+
+    #[test]
+    fn the_cut_off_line_says_it_failed_and_after_how_long() {
+        let l = cut_off_line(2);
+        assert!(l.contains("[CUT OFF]") && l.contains("2s") && l.contains("failed"), "{l}");
+    }
+
+    #[test]
+    fn the_ready_command_names_the_installed_program() {
+        let c = installed_call();
+        assert!(c.contains("llm_harness") && c.ends_with("--engine") && !c.contains("harness.py"), "{c}");
+    }
+}
+
 #[cfg(test)]
 mod git_holder_flag_tests {
     #[test]
@@ -341,6 +390,16 @@ pub fn run_command(cmd: &str, timeout: Option<u64>, shell: &str, explicit: bool)
             print(&format!("  {}", ln));
         }
         let rc = res.get("rc").map_or(0, |r| r.as_i64().or_else(|| r.as_str().and_then(|s| s.trim().parse().ok())).unwrap_or(0)) as i32;
+        let limit = timeout.filter(|t| *t != 0).unwrap_or(3600);
+        if sandbox_cut(rc, t0.elapsed().as_secs_f64(), limit as f64) {
+            print(&format!("  [exit TIMEOUT | {:.1}s]", t0.elapsed().as_secs_f64()));
+            print(&cut_off_line(limit));
+            RUN_CUT.store(true, Ordering::SeqCst);
+            record_run(cmd, None);
+            RUN_FAILED.store(true, Ordering::SeqCst);
+            FAIL_KINDS.lock().unwrap().insert("code".into());
+            return Some(RunCode::Timeout);
+        }
         print(&format!("  [exit {} | {:.1}s]", rc, t0.elapsed().as_secs_f64()));
         crate::engine::r2::deviceline::print_device_notes(&out, rc != 0);
         record_run(cmd, Some(rc));
@@ -375,7 +434,7 @@ pub fn run_command(cmd: &str, timeout: Option<u64>, shell: &str, explicit: bool)
             }
             let toks: Vec<&str> = cmd.split_whitespace().collect();
             let cwd = std::env::current_dir().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default();
-            print(&format!("  -> to allow it here, hand the user the ready command: {} --workspace '{}' --agent-allow {}{} ; for a one-off command, hand them a harness script with this @RUN instead (it runs at their terminal, without this restriction), never the bare command", harness_call(if cfg!(windows) { "powershell" } else { "sh" }), cwd, toks.first().copied().unwrap_or("<program>"), if toks.len() > 1 { format!(" \"{} *\"", toks[1]) } else { String::new() }));
+            print(&format!("  -> to allow it here, hand the user the ready command: {} --workspace '{}' --agent-allow {}{} ; for a one-off command, hand them a harness script with this @RUN instead (it runs at their terminal, without this restriction), never the bare command", installed_call(), cwd, toks.first().copied().unwrap_or("<program>"), if toks.len() > 1 { format!(" \"{} *\"", toks[1]) } else { String::new() }));
             return None;
         };
         a
@@ -423,6 +482,8 @@ pub fn run_command(cmd: &str, timeout: Option<u64>, shell: &str, explicit: bool)
         crate::engine::r3::sandbox::SandboxBusyGuard::enter(sb.get("container").and_then(Value::as_str).unwrap_or(""), &cmd)
     });
     let start = Instant::now();
+    // Comment (order): in the sandbox, 'timeout' inside the container stops the command and its children at the limit; the docker client outside waits a little longer, since killing only the client would leave the command running in the container
+    let outer_wait = if sandbox.is_some() { timeout.map(|t| t + 15) } else { timeout };
     // Comment (constraint): a Python child writing to a pipe uses the Windows code page (cp1252), which cannot print Vietnamese or other non-Latin text, while this output is read as UTF-8; say so to Python children (only the standard streams; open() defaults are left alone)
     // Comment (decision): a chat's ssh restart of a service on the owner's board, run from the desk, failed with 'stdin is not a terminal' and three empty passwords (2026-12-10), and redirecting stderr directly to CONOUT$ lost all ssh/remote stderr output from the chat's footer (2026-12-11): console runs read CONIN$ and tee stderr live to CONOUT$ (so password prompts show immediately) while capturing both stdout and stderr for the chat
     let console = std::env::var("LLM_HARNESS_CONSOLE_RUN").ok().as_deref() == Some("1");
@@ -461,7 +522,7 @@ pub fn run_command(cmd: &str, timeout: Option<u64>, shell: &str, explicit: bool)
         }
         let t_out = drain_stream(proc.stdout.take(), ob.clone(), mirror.clone());
         let t_err = drain_stream(proc.stderr.take(), eb.clone(), mirror);
-        let code = match wait_for(&mut proc, timeout) {
+        let code = match wait_for(&mut proc, outer_wait) {
             Some(st) => RunCode::Exit(exit_code(st)),
             None => {
                 kill_tree(&mut proc);
@@ -490,7 +551,7 @@ pub fn run_command(cmd: &str, timeout: Option<u64>, shell: &str, explicit: bool)
                 return { failed(e); None };
             }
         };
-        let code = match wait_for(&mut proc, timeout) {
+        let code = match wait_for(&mut proc, outer_wait) {
             Some(st) => RunCode::Exit(exit_code(st)),
             None => {
                 kill_tree(&mut proc);
@@ -535,6 +596,11 @@ pub fn run_command(cmd: &str, timeout: Option<u64>, shell: &str, explicit: bool)
         let n = l.chars().count();
         print(&format!("  {}{}", l.chars().take(400).collect::<String>(), if n > 400 { format!(" ...[{} more characters on this line; @PROBE the file, or cut the line in the command]", n - 400) } else { String::new() }));
     }
+    let limit = timeout.filter(|t| *t != 0).unwrap_or(3600);
+    let code = match code {
+        RunCode::Exit(c) if sandbox.is_some() && sandbox_cut(c, start.elapsed().as_secs_f64(), limit as f64) => RunCode::Timeout,
+        c => c,
+    };
     print(&format!("  [exit {} | {:.1}s]", code.shown(), start.elapsed().as_secs_f64()));
     crate::engine::r2::deviceline::print_device_notes(&out, code != RunCode::Exit(0));
     record_run(&cmd, match code { RunCode::Exit(c) => Some(c), RunCode::Timeout => None });
@@ -547,12 +613,14 @@ pub fn run_command(cmd: &str, timeout: Option<u64>, shell: &str, explicit: bool)
     }
     match code {
         RunCode::Timeout => {
-            let t = timeout.unwrap_or(0);
+            let t = timeout.unwrap_or(limit);
             if explicit {
                 print(&format!("  -> the command hit the {}s limit set with --timeout and was stopped.", t));
             } else {
                 print(&format!("  -> the command hit auto-shell's default {}s limit and was stopped; a job that is only long: '@RUN --timeout <seconds> <command>'; a test suite that long usually holds a hung test or runs more than the change needs: run only the tests covering the change (a runner that takes name filters) first, and raise the limit last.", t));
             }
+            print(&cut_off_line(t));
+            RUN_CUT.store(true, Ordering::SeqCst);
         }
         RunCode::Exit(c) if c != 0 => print(&format!("  -> exited with code {}: judge it from the output above (some tools use non-zero codes for 'nothing found').", c)),
         _ => {}
