@@ -1,0 +1,32 @@
+{
+ "name": "guard-developer",
+ "owner": "vipxpert3721@gmail.com",
+ "machine": "Admin-PC",
+ "status": "unclaimed",
+ "aim": "guards against drift: a changed aim, a team check and a compaction can no longer lose the work in hand",
+ "brief": "The owner, 2026-12-29: \"What a complicated message flaw. Anyways the message distracted you from the previous task. And you didn't even consider a swarm. At least, did you have any state drifts prevention strategy before that?\" and \"Ok think of what harness adjustments would have prevented you from all that flaws.\" and \"The pace rule said to need me first so you don't have to need me later.\" Four parts, in this order, each its own tested commit. 1) After a compaction the next run gives the full rules and the to-do notes back by itself; run S-10883 of 2026-12-29 did not and the chat worked 11 scripts without them, and it happened again the same day (S-10925 to S-10935). Find out why first (glossary.rs compacted_cli, mark_compacted, compacted_reason, compacted_by_hook; printed from r4/footer_body.rs): the host hook works in the main folder while the chat's session lives in a worktree, so check that the mark reaches the session it is read from. Hold back changes only when the rules could not be given back. 2) Switch guard: an @SCOPE with another aim, after a new message of the user, is held until a Todo note of this session was written or edited since that message and says where the old work stands (last result, next step). One clear line says what is missing; the same aim, a first @SCOPE and a manual chat with no message record are never held. 3) At that same moment the team check runs by itself, shows its answer once, and sees separate parts: it called a new crate beside two small fixes one single track. It also asks once for what will need the user (the pace rule's text exists already; add no rule text). 4) A build or test in @RUN whose output goes straight into head, tail or grep is warned about, since head closing the pipe killed a cargo build and the old program was then tested (S-10901); say to write to a file. If a part needs a file you do not hold, ask me with @MESSAGE. Tests drive the real program (see tests/run_reads_test.py for the pattern). Report in at most 10 lines when a round is committed, or on a blocker. NOT CARRIED OVER: its branch swarm/harness-leader/guard-developer holds 8 commit(s) that are not merged here, on Admin-PC.",
+ "created_by": "harness-leader",
+ "role": "worker",
+ "roles": [
+  "worker"
+ ],
+ "lens": "developer",
+ "link": "",
+ "head": "be17cdd527655f2957de92e1f8ff9064c158f755",
+ "branch": "trust/harness-leader-20261229-183526",
+ "dirty_files": 0,
+ "updated_at": 1798544725.4226885,
+ "job": "developer",
+ "tags": {
+  "stack": [
+   "rust"
+  ],
+  "area": [],
+  "workflow": []
+ },
+ "tags_aim": "guards against drift: a changed aim, a team check and a compaction can no longer lose the work in hand",
+ "leader": "harness-leader",
+ "prefetch": [
+  "@PROBE /rust/crates/harness-core/src/engine/r3/said.rs | Lines | 1-150"
+ ]
+}
