@@ -74,6 +74,12 @@ def main():
         with open(os.path.join(ws, ".terminal-only", "sessions", "%d.json" % n), "w") as f:
             f.write('{"name": "old%d", "machine": "m", "status": "unclaimed", "aim": "a", "updated_at": 1}' % n)
     run("dev", "@RUN echo first")
+    # Comment: a project worked on for a while keeps 200 saved runs
+    for n in range(100, 130):
+        run_file = os.path.join(ws, ".git", "terminal-only", "runs", "000%d_S-%d.json" % (n, n))
+        with open(run_file, "w") as f:
+            f.write('{"id": "S-%d", "key": "k%d", "output": "o"}' % (n, n))
+    run("other1", "@LIST_DIR /")
     out = run("dev", "@LIST_DIR /", "@RUN echo hi", LD_PRELOAD=lib, FILE_CALLS_LOG=log)
     if "THIS SESSION: dev" not in out:
         print(out[-2000:])
@@ -89,7 +95,7 @@ def main():
                 continue
             path = os.path.normpath(os.path.join(ws, path))
             if (path + "/").startswith(ws + "/"):
-                call = (what, re.sub(r"\d{3,}", "N", os.path.relpath(path, ws)))
+                call = (what, re.sub(r"\d{3,}|(?<=S-)\d+", "N", os.path.relpath(path, ws)))
                 calls[call] += 1
                 part[call] += 1
     parts.append(("(the end)", part))

@@ -340,19 +340,42 @@ pub fn claim_inflight(key: &str, payload: Option<&str>) -> Result<Option<Value>,
 
 /// Saved run whose payload fingerprint matches, so an identical re-paste of an unnumbered script replays.
 pub fn find_run_by_key(key: &str) -> Option<Value> {
-    let rd = runs_dir();
-    let Ok(entries) = std::fs::read_dir(&rd) else { return None };
-    for ent in entries.flatten() {
+    let rd = std::path::absolute(runs_dir()).ok()?;
+    let cache = super::filecache::cache_path("run-keys", &rd.to_string_lossy());
+    let known = if cfg!(test) { json!({}) } else { load_json(&cache, json!({})) };
+    let (found, now_known) = run_by_key(&rd, key, &known);
+    if !cfg!(test) && now_known != known {
+        let _ = save_json_raw(&cache, &now_known);
+    }
+    found
+}
+
+/// The saved run in `dir` with this key, and each record's key and stamp for the next question; `known` is what the last one gave.
+// Comment (constraint): every run asks this, and opening all 200 records with their whole output took about 4 s on an SSHFS drive before a run even had its number (2026-12-29). A record is opened again when its size or time changed, since a number can be saved twice
+fn run_by_key(dir: &Path, key: &str, known: &Value) -> (Option<Value>, Value) {
+    let mut now_known = serde_json::Map::new();
+    let mut found = None;
+    for ent in std::fs::read_dir(dir).into_iter().flatten().flatten() {
         let name = ent.file_name().to_string_lossy().into_owned();
         if !name.ends_with(".json") || name.starts_with('.') || name.starts_with("side_") {
             continue;
         }
-        let e = load_json(&ent.path(), Value::Null);
-        if truthy(&e) && vget(&e, "key").as_str() == Some(key) {
-            return Some(e);
+        let stamp = ent.metadata().ok().map(|m| format!("{} {}", m.len(), m.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |d| d.as_nanos()))).unwrap_or_default();
+        let seen = vget(known, &name);
+        let mut its_key = seen["key"].as_str().filter(|_| !stamp.is_empty() && seen["stamp"].as_str() == Some(stamp.as_str())).map(String::from);
+        if its_key.is_none() || found.is_none() && its_key.as_deref() == Some(key) {
+            let e = load_json(&ent.path(), Value::Null);
+            // Comment (invariant): a record that could not be read is not noted, so the next run tries it again
+            its_key = truthy(&e).then(|| vget(&e, "key").as_str().unwrap_or("").to_string());
+            if found.is_none() && its_key.as_deref() == Some(key) {
+                found = Some(e);
+            }
+        }
+        if let Some(k) = its_key {
+            now_known.insert(name, json!({"key": k, "stamp": stamp}));
         }
     }
-    None
+    (found, Value::Object(now_known))
 }
 
 #[cfg(test)]
@@ -363,6 +386,29 @@ mod tests {
     fn payload_key_ignores_trailing_space_and_blank_edges() {
         assert_eq!(payload_key("\n a  \nb\t\n\n"), payload_key("a\nb"));
         assert_ne!(payload_key("a\nb"), payload_key("a\nc"));
+    }
+
+    #[test]
+    fn a_saved_run_is_found_by_its_key_and_only_new_or_changed_records_are_opened() {
+        let d = std::env::temp_dir().join(format!("run_keys_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        let put = |n: &str, k: &str, out: &str| std::fs::write(d.join(n), json!({"key": k, "output": out}).to_string()).unwrap();
+        put("000001_S-1.json", "one", "first");
+        put("000002_S-2.json", "two", "second");
+        put("side_9.json", "side", "no");
+        let (hit, known) = run_by_key(&d, "two", &json!({}));
+        assert_eq!((hit.unwrap()["output"].as_str(), known.as_object().unwrap().len()), (Some("second"), 2));
+        let mut told = known.clone();
+        told["000001_S-1.json"]["key"] = json!("from the note");
+        assert_eq!(run_by_key(&d, "three", &told).1["000001_S-1.json"]["key"], "from the note", "an unchanged record is not opened");
+        assert!(run_by_key(&d, "side", &known).0.is_none());
+        put("000001_S-1.json", "another", "saved again under its number");
+        assert!(run_by_key(&d, "one", &known).0.is_none() && run_by_key(&d, "another", &known).0.is_some(), "a changed record is opened again");
+        std::fs::remove_file(d.join("000002_S-2.json")).unwrap();
+        let (gone, left) = run_by_key(&d, "two", &known);
+        assert!(gone.is_none() && left.as_object().unwrap().len() == 1, "a deleted run is not found and not kept in mind");
+        let _ = std::fs::remove_dir_all(&d);
     }
 
     #[test]
