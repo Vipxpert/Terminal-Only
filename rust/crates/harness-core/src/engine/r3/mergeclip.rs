@@ -333,21 +333,27 @@ mod win {
     }
 }
 
+/// Retry opening the clipboard a few times with a short wait so a brief lock by another app does not trigger a slow PowerShell fallback, while a permanently held clipboard falls back quickly.
+fn retry_clipboard_open<F: FnMut() -> bool>(attempts: usize, wait: std::time::Duration, mut open: F) -> bool {
+    for i in 0..attempts {
+        if open() {
+            return true;
+        }
+        if i + 1 < attempts && !wait.is_zero() {
+            std::thread::sleep(wait);
+        }
+    }
+    false
+}
+
 /// Put text on the Windows clipboard as Unicode through the Win32 API. False when the clipboard stays held by another program (or off Windows).
 pub fn windows_clipboard_set(text: &str) -> bool {
     #[cfg(windows)]
     unsafe {
         let wide: Vec<u16> = text.replace("\r\n", "\n").replace('\n', "\r\n").encode_utf16().chain(std::iter::once(0)).collect();
         let bytes = wide.len() * 2;
-        let mut opened = false;
-        for _ in 0..40 {
-            if win::OpenClipboard(std::ptr::null_mut()) != 0 {
-                opened = true;
-                break;
-            }
-            std::thread::sleep(std::time::Duration::from_millis(50));
-        }
-        if !opened {
+        // Comment (decision): 8 tries x 25 ms (200 ms max) absorbs transient clipboard locks without stalling 2 s before the PowerShell fallback
+        if !retry_clipboard_open(8, std::time::Duration::from_millis(25), || win::OpenClipboard(std::ptr::null_mut()) != 0) {
             return false;
         }
         let ok = (|| {
@@ -508,5 +514,11 @@ mod tests {
         assert_eq!(std::fs::read_to_string(&p).unwrap(), "\x1b]52;c;aGk=\x07");
         let _ = std::fs::remove_file(&p);
         assert!(!windows_clipboard_set("x") || cfg!(windows));
+        let mut n = 0;
+        assert!(retry_clipboard_open(5, std::time::Duration::ZERO, || { n += 1; n == 3 }));
+        assert_eq!(n, 3);
+        let mut m = 0;
+        assert!(!retry_clipboard_open(4, std::time::Duration::ZERO, || { m += 1; false }));
+        assert_eq!(m, 4);
     }
 }

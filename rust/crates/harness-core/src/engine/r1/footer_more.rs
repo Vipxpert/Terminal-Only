@@ -34,28 +34,152 @@ pub fn footer_lean() -> bool {
     env_set("LLM_HARNESS_SWARM_WORKER").is_some()
 }
 
+fn format_parked_row(name: &str, count: u64, ts: i64, author: &str, now_ts: f64) -> String {
+    let hours = ((now_ts - ts as f64) / 3600.0).max(0.0);
+    let age = if hours >= 48.0 {
+        format!("{} day(s)", (hours / 24.0).floor() as i64)
+    } else if hours >= 1.0 {
+        format!("{} hour(s)", hours as i64)
+    } else {
+        "under an hour".to_string()
+    };
+    format!("{name} ({count} commit(s), last {age} ago by {author})")
+}
+
+fn parked_rows_with_cache(cache_file: Option<&std::path::Path>, now_ts: f64) -> Vec<String> {
+    // Comment (decision): one for-each-ref over refs/heads + refs/remotes gives both the cache stamp and the upstream/objectname sets, so rev-list --count runs only when a ref actually moved and never for remote tips already on a local branch
+    let (rc, refs_out, _) = run_git(&[
+        "for-each-ref",
+        "--sort=-committerdate",
+        "--format=%(refname)\t%(refname:short)\t%(objectname)\t%(upstream:short)\t%(committerdate:unix)\t%(authorname)",
+        "refs/heads",
+        "refs/remotes",
+    ]);
+    if rc != 0 {
+        return Vec::new();
+    }
+    if let Some(cf) = cache_file {
+        let cached = load_json(&cf.to_string_lossy(), json!({}));
+        if cached.get("refs").and_then(Value::as_str) == Some(refs_out.as_str()) {
+            if let Some(arr) = cached.get("items").and_then(Value::as_array) {
+                return arr
+                    .iter()
+                    .filter_map(|it| {
+                        Some(format_parked_row(
+                            it.get("name")?.as_str()?,
+                            it.get("count")?.as_u64()?,
+                            it.get("ts")?.as_i64()?,
+                            it.get("author")?.as_str()?,
+                            now_ts,
+                        ))
+                    })
+                    .collect();
+            }
+        }
+    }
+    // Comment (decision): on a trust checkpoint branch, which has no upstream, new commits on origin/main showed as PARKED work from another machine although they were main's own (2026-12-07); the upstream of any local branch is that branch's news, not parked work
+    let mut tracked: HashSet<String> = HashSet::new();
+    let mut local_oids: HashSet<String> = HashSet::new();
+    let mut remotes: Vec<(String, String, i64, String)> = Vec::new();
+    for line in py_splitlines(&refs_out) {
+        let parts: Vec<&str> = line.split('\t').collect();
+        if parts.len() != 6 {
+            continue;
+        }
+        let (full, short, oid, up, ts_s, author) = (parts[0], parts[1], parts[2], parts[3], parts[4], parts[5]);
+        if full.starts_with("refs/heads/") {
+            if !up.trim().is_empty() {
+                tracked.insert(up.trim().to_string());
+            }
+            if !oid.is_empty() {
+                local_oids.insert(oid.to_string());
+            }
+        } else if full.starts_with("refs/remotes/") {
+            remotes.push((short.to_string(), oid.to_string(), ts_s.parse::<i64>().unwrap_or(0), author.to_string()));
+        }
+    }
+    let mut items: Vec<Value> = Vec::new();
+    let mut rows: Vec<String> = Vec::new();
+    for (short, oid, ts, author) in remotes.into_iter().take(20) {
+        if tracked.contains(&short) || short.ends_with("/HEAD") || !short.contains('/') || local_oids.contains(&oid) {
+            continue;
+        }
+        let n = run_git(&["rev-list", "--count", &short, "--not", "--branches"]).1.trim().to_string();
+        if !n.is_empty() && n.chars().all(|c| c.is_ascii_digit()) {
+            let count = n.parse::<u64>().unwrap_or(0);
+            if count != 0 {
+                rows.push(format_parked_row(&short, count, ts, &author, now_ts));
+                items.push(json!({"name": short, "count": count, "ts": ts, "author": author}));
+            }
+        }
+    }
+    if let Some(cf) = cache_file {
+        let _ = crate::engine::common::save_json_raw(cf, &json!({"refs": refs_out, "items": items}));
+    }
+    rows
+}
+
 /// Branches on the remote whose commits no branch in this checkout has (the current upstream aside, which UPSTREAM covers), as of the last fetch, for signal parked-work and footer PARKED: one text per branch; it never fetches, switches or pulls.
 pub fn parked_rows() -> Vec<String> {
     if gv(&MODE) != "git" || footer_lean() {
         return Vec::new();
     }
-    // Comment (decision): on a trust checkpoint branch, which has no upstream, new commits on origin/main showed as PARKED work from another machine although they were main's own (2026-12-07); the upstream of any local branch is that branch's news, not parked work
-    let tracked: HashSet<String> = py_splitlines(&run_git(&["for-each-ref", "--format=%(upstream:short)", "refs/heads"]).1).iter().map(|l| l.trim().to_string()).filter(|l| !l.is_empty()).collect();
-    let mut rows = Vec::new();
-    let listing = run_git(&["for-each-ref", "--sort=-committerdate", "--format=%(refname:short)\t%(committerdate:unix)\t%(authorname)", "refs/remotes"]).1;
-    for line in py_splitlines(&listing).iter().take(20) {
-        let parts: Vec<&str> = line.split('\t').collect();
-        if parts.len() != 3 || tracked.contains(parts[0]) || parts[0].ends_with("/HEAD") || !parts[0].contains('/') {
-            continue;
-        }
-        let n = run_git(&["rev-list", "--count", parts[0], "--not", "--branches"]).1.trim().to_string();
-        if !n.is_empty() && n.chars().all(|c| c.is_ascii_digit()) && n.parse::<u64>().unwrap_or(0) != 0 {
-            let hours = ((now() - parts[1].parse::<i64>().unwrap_or(0) as f64) / 3600.0).max(0.0);
-            let age = if hours >= 48.0 { format!("{} day(s)", (hours / 24.0).floor() as i64) } else if hours >= 1.0 { format!("{} hour(s)", hours as i64) } else { "under an hour".to_string() };
-            rows.push(format!("{} ({} commit(s), last {} ago by {})", parts[0], n, age, parts[2]));
-        }
+    let cf = if cfg!(test) {
+        None
+    } else {
+        let cwd = std::env::current_dir().map(|d| d.to_string_lossy().into_owned()).unwrap_or_default();
+        Some(crate::engine::r2::filecache::cache_path("parked-rows", &cwd))
+    };
+    parked_rows_with_cache(cf.as_deref(), now())
+}
+
+#[cfg(test)]
+mod parked_cache_tests {
+    use super::*;
+
+    #[test]
+    fn parked_rows_reuses_cached_counts_until_a_ref_moves() {
+        let _s = crate::engine::suite_ports::SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+        let root = std::env::temp_dir().join(format!("lh-parked-cache-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let work = root.join("w");
+        std::fs::create_dir_all(&root).unwrap();
+        let git = |dir: &std::path::Path, args: &[&str]| {
+            let o = Command::new("git").current_dir(dir).args(["-c", "user.name=t", "-c", "user.email=t@x", "-c", "init.defaultBranch=main"]).args(args).output().unwrap();
+            assert!(o.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&o.stderr));
+        };
+        git(&root, &["init", "-q", "--bare", "r.git"]);
+        git(&root, &["clone", "-q", "r.git", "w"]);
+        std::fs::write(work.join("a.txt"), "1\n").unwrap();
+        git(&work, &["add", "a.txt"]);
+        git(&work, &["commit", "-qm", "init"]);
+        git(&work, &["push", "-q", "origin", "HEAD:main"]);
+        git(&work, &["checkout", "-qb", "side"]);
+        std::fs::write(work.join("b.txt"), "2\n").unwrap();
+        git(&work, &["add", "b.txt"]);
+        git(&work, &["commit", "-qm", "parked work"]);
+        git(&work, &["push", "-q", "origin", "HEAD:side"]);
+        git(&work, &["checkout", "-q", "main"]);
+        git(&work, &["branch", "-qD", "side"]);
+
+        let prev_dir = std::env::current_dir().unwrap();
+        std::env::set_current_dir(&work).unwrap();
+        let cf = root.join("parked.json");
+        let r1 = parked_rows_with_cache(Some(&cf), now());
+        assert_eq!(r1.len(), 1, "origin/side should be reported: {r1:?}");
+        assert!(r1[0].starts_with("origin/side (1 commit(s),"));
+        assert!(cf.is_file(), "cache file should be written");
+        // Second call with unchanged refs reads cached counts and recomputes age cleanly
+        let r2 = parked_rows_with_cache(Some(&cf), now() + 7200.0);
+        assert_eq!(r2.len(), 1);
+        assert!(r2[0].contains("2 hour(s) ago"), "age should refresh from cached ts: {r2:?}");
+        // Moving main to origin/side invalidates the ref stamp and drops the parked row
+        git(&work, &["merge", "-q", "--ff-only", "origin/side"]);
+        let r3 = parked_rows_with_cache(Some(&cf), now());
+        assert!(r3.is_empty(), "after ref moves, parked row clears: {r3:?}");
+        let _ = std::env::set_current_dir(prev_dir);
+        let _ = std::fs::remove_dir_all(&root);
     }
-    rows
 }
 
 /// Local-only allowlist of parked branches the user explicitly chose to edit alongside (`--allow-parked <branch>`).

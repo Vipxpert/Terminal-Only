@@ -127,8 +127,8 @@ pub fn unfinished_work_lines(reg: &Value, current: Option<&str>) -> Vec<String> 
     if g(&MODE) != "git" {
         return vec![];
     }
-    // Comment (workaround): a worker's footer asks the same -uall status the dirty signal asks, so the footer's cache answers it; a new untracked folder then lists its files instead of one folder line
-    let (rc, out, _) = run_git(&["status", "--porcelain", if footer_lean() { "-uall" } else { "--untracked-files=normal" }]);
+    // Comment (decision): use -uall in every footer so unfinished_work_lines shares the single cached git status call with signals::_sig_dirty instead of spawning git status twice per run
+    let (rc, out, _) = run_git(&["status", "--porcelain", "-uall"]);
     let mut dirty: Vec<String> = vec![];
     if rc == 0 {
         for l in splitlines(&out) {

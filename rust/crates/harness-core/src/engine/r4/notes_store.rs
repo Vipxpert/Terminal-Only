@@ -333,16 +333,57 @@ fn note_op(op: &Value, rule_snap: Option<&super::layer_print::WaitingSnapshot>) 
     Ok(())
 }
 
+/// Build the shell invocation for `self_path` under `home`: uses `<install_dir>/bin/llm_harness[.exe] --engine` when that binary exists on disk, and falls back to `python`/`python3` when it does not.
+fn harness_call_for(shell: &str, self_path: &str, home: &str) -> String {
+    let sep = std::path::MAIN_SEPARATOR;
+    let home_trim = home.trim_end_matches(['/', '\\']);
+    let exe_name = if cfg!(windows) || shell == "powershell" { "llm_harness.exe" } else { "llm_harness" };
+    let exe_path = std::path::Path::new(self_path)
+        .parent()
+        .map(|d| d.join("bin").join(exe_name))
+        .filter(|p| p.is_file());
+    let rel_under_home = |p: &str| -> Option<String> {
+        let p_norm = p.replace('\\', "/");
+        let h_norm = home_trim.replace('\\', "/");
+        if h_norm.is_empty() {
+            return None;
+        }
+        let prefix = format!("{h_norm}/");
+        if cfg!(windows) {
+            if p_norm.to_ascii_lowercase().starts_with(&prefix.to_ascii_lowercase()) {
+                return Some(p_norm[prefix.len()..].to_string());
+            }
+        } else if let Some(rest) = p_norm.strip_prefix(&prefix) {
+            return Some(rest.to_string());
+        }
+        None
+    };
+    if let Some(exe) = exe_path {
+        let exe_s = exe.to_string_lossy().into_owned();
+        if shell == "powershell" {
+            let shown = match rel_under_home(&exe_s) {
+                Some(t) => format!("$HOME\\{}", t.replace('/', "\\")),
+                None => exe_s.replace('/', "\\"),
+            };
+            return format!("& \"{shown}\" --engine");
+        }
+        let shown = match rel_under_home(&exe_s) {
+            Some(t) if !t.contains(' ') => format!("~/{t}"),
+            _ => format!("'{exe_s}'"),
+        };
+        return format!("{shown} --engine");
+    }
+    let inside = self_path.starts_with(&format!("{}{}", home, sep));
+    let tail: String = self_path.chars().skip(home.chars().count() + 1).collect();
+    if shell == "powershell" {
+        return format!("python \"{}\"", if inside { format!("$HOME\\{}", tail.replace('/', "\\")) } else { self_path.to_string() });
+    }
+    format!("python3 {}", if inside && !tail.contains(' ') { format!("~/{}", tail.replace(sep, "/")) } else { format!("'{self_path}'") })
+}
+
 /// How a script invokes this file from any folder, in the user's shell.
 pub fn harness_call(shell: &str) -> String {
-    let home = user_home();
-    let sep = std::path::MAIN_SEPARATOR;
-    let inside = SELF_PATH.starts_with(&format!("{}{}", home, sep));
-    let tail: String = SELF_PATH.chars().skip(home.chars().count() + 1).collect();
-    if shell == "powershell" {
-        return format!("python \"{}\"", if inside { format!("$HOME\\{}", tail.replace('/', "\\")) } else { SELF_PATH.to_string() });
-    }
-    format!("python3 {}", if inside && !tail.contains(' ') { format!("~/{}", tail.replace(sep, "/")) } else { format!("'{}'", *SELF_PATH) })
+    harness_call_for(shell, &SELF_PATH, &user_home())
 }
 
 #[cfg(test)]
@@ -376,5 +417,29 @@ mod tests {
         write_workspace_notes(&n, i, Some(&rs_out.to_string_lossy())).unwrap();
         assert_eq!(json!(std::fs::read_to_string(&rs_out).unwrap()), want[1], "write_workspace_notes");
         assert_eq!(py_splitlines("a\x0bb\u{2028}c\n\nd\r\n"), vec!["a", "b", "c", "", "d"]);
+    }
+
+    #[test]
+    fn harness_call_uses_installed_program_when_present_and_python_when_absent() {
+        let base = std::env::temp_dir().join(format!("lh-hcall-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let home = base.join("home");
+        let inst = home.join(".llm_harness");
+        std::fs::create_dir_all(inst.join("bin")).unwrap();
+        let hpy = inst.join("harness.py").to_string_lossy().into_owned();
+        let home_s = home.to_string_lossy().into_owned();
+
+        // Without binary: python fallback
+        assert_eq!(harness_call_for("powershell", &hpy, &home_s), "python \"$HOME\\.llm_harness\\harness.py\"");
+        assert_eq!(harness_call_for("sh", &hpy, &home_s), "python3 ~/.llm_harness/harness.py");
+
+        // With binary: direct program with --engine
+        std::fs::write(inst.join("bin").join("llm_harness.exe"), b"MZ").unwrap();
+        assert_eq!(harness_call_for("powershell", &hpy, &home_s), "& \"$HOME\\.llm_harness\\bin\\llm_harness.exe\" --engine");
+        let sh_exe = if cfg!(windows) { "llm_harness.exe" } else { "llm_harness" };
+        std::fs::write(inst.join("bin").join(sh_exe), b"bin").unwrap();
+        assert_eq!(harness_call_for("sh", &hpy, &home_s), format!("~/.llm_harness/bin/{sh_exe} --engine"));
+
+        let _ = std::fs::remove_dir_all(&base);
     }
 }
