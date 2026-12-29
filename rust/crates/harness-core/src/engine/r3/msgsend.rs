@@ -42,8 +42,18 @@ fn clean(s: &str) -> String {
     crate::engine::r2::names::clean_session_name(s)
 }
 
-fn nap(deadline: f64) {
-    std::thread::sleep(std::time::Duration::from_secs_f64((deadline - now()).max(0.05).min(0.25)));
+/// One step of a message wait: reads what the user types at the console until the next check (enforce::_poll_typed); true when they broke the wait with BREAK (or BREAK <id>), or confirmed a break after Ctrl+C.
+// Comment (decision): owner 2026-12-29 "I can't type into WAITING NOW.": these loops only slept and never read a key, though the banner says to type BREAK; _poll_typed reads the real console (_kbhit/_getwch), so a piped stdin does not stop it
+fn nap_or_break(deadline: f64, w: &Value) -> bool {
+    let mids = strs(vget(w, "mids"));
+    match crate::engine::r3::enforce::_poll_typed((deadline - now()).max(0.05).min(0.25)) {
+        Ok(Some(typed)) if crate::engine::r3::enforce::is_break_word(&typed, &mids) => {
+            _notify_break(w);
+            true
+        }
+        Ok(_) => false,
+        Err(()) => _prompt_break_wait(w),
+    }
 }
 
 fn note_paren(note: &str) -> String {
@@ -165,7 +175,7 @@ pub fn wait_for_messages(p: &Value) -> Result<(), String> {
             }
             let want_rank = *MSG_RANK.get(target_st.as_str()).unwrap_or(&2);
             let deadline = wait_started + timeout_s;
-            let (mut reached, broken) = (false, false);
+            let (mut reached, mut broken) = (false, false);
             let mut replies: Vec<Value>;
             let pid_up = vtext(&prec["id"]).to_uppercase();
             loop {
@@ -183,7 +193,10 @@ pub fn wait_for_messages(p: &Value) -> Result<(), String> {
                 if now() >= deadline {
                     break;
                 }
-                nap(deadline);
+                if nap_or_break(deadline, &wait_info) {
+                    broken = true;
+                    break;
+                }
             }
             let r = vget(&prec, "receipt").clone();
             println!("\n=== WAIT_MSG: {} (target: {target_st}) ===", vtext(&prec["id"]));
@@ -232,7 +245,7 @@ pub fn wait_for_messages(p: &Value) -> Result<(), String> {
             wait_banner(&me, &wait_info);
         }
         let deadline = wait_started + timeout_s;
-        let broken = false;
+        let mut broken = false;
         // Comment (decision): owner 2026-12-15: @UNSEND cleared the session's wait but a run already waiting kept waiting and held the desk tab; once a second the loop looks whether the session still waits on this message
         let (mut withdrawn, mut checked) = (false, now());
         // Comment (constraint): Ctrl+C must not clear the session wait state; only an explicit BREAK <M-###> confirmation breaks it and reports [WAIT_BROKEN] to the AI
@@ -248,7 +261,10 @@ pub fn wait_for_messages(p: &Value) -> Result<(), String> {
                     break;
                 }
             }
-            nap(deadline);
+            if nap_or_break(deadline, &wait_info) {
+                broken = true;
+                break;
+            }
         }
         let (reached, rows, replies) = _wait_status(&wait_info, &me);
         println!("\n=== WAIT_MSG: {id} (target: {}) ===", if correlate { format!("rule {rule}") } else { target_st.clone() });
