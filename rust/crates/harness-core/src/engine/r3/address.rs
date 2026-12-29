@@ -82,6 +82,8 @@ pub fn chat_at(rec: Option<&Value>, name: &str, folder: &str) -> Option<String> 
 pub fn reach(name: &str, folder: &str, me: &str) -> String {
     let state = crate::storage::own_state_dir(Path::new(folder)).to_string_lossy().into_owned();
     match chat_at(record_in(&state, name).as_ref(), name, folder) {
+        // Comment (decision): owner 2026-12-29: "can agy put a listener for this situation please? This's a really bad flow lol": a chat that listens wakes by itself, in Antigravity too (tried that day), so the user is asked to type only when it does not listen
+        Some(at) if crate::engine::r2::advisors::listening_in(&state, name) => format!("    it goes to {at}; that chat is listening, so this wakes it: the user has nothing to type there"),
         Some(at) => format!("    it goes to {at}; when that chat is idle, the user wakes it by typing there: Read your harness messages and do what {me} asks."),
         None => format!("    no chat works as '{name}' in {folder} now, so it waits there for one that does: tell the user"),
     }

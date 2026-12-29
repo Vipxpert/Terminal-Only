@@ -41,7 +41,7 @@ def main():
     out = chat(side, "dev", "@MESSAGE app:lead | please look | wait none")
     check("a sent message names the app, the folder and what wakes that chat", "[SENT] peer message" in out and "the Antigravity chat of the project folder %s (its session: lead)" % app in out and "Read your harness messages and do what dev asks." in out, out)
     out = chat(side, "dev", "@MESSAGE app:nobody | please look | wait none")
-    check("a session no chat works as is said to have no reader", "no chat works as 'nobody' in " + app in out, out)
+    check("a session no chat works as is said to have no reader", "no chat works as nobody there" in out and "Sessions in that project: lead" in out, out)
 
     out = chat(side, "dev", "@GIT_STATUS")
     check("nothing is said while main has it all", "NOT ON main" not in out and "GIT STATUS" in out, out)

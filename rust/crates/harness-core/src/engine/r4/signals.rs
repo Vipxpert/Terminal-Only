@@ -182,7 +182,7 @@ pub fn _foot_listen(why: &str) -> FootText {
     if !(soft || gloss_due("LISTEN")) {
         return FootText::One(String::new());
     }
-    FootText::One(format!("LISTEN: no '@WAIT_MSG inbox' runs for this chat ({}), so once your turn ends no message can wake you{}: before you end the turn, send a script holding only '@WAIT_MSG inbox' as a background command (Claude Code: run_in_background); it ends, and so wakes you, when a message comes", why, if soft { ", not even the reply you expect" } else { "" }))
+    FootText::One(format!("LISTEN: no '@WAIT_MSG inbox' runs for this chat ({}), so once your turn ends no message can wake you{}: before you end the turn, send a script holding only '@WAIT_MSG inbox' as a background command (Claude Code: run_in_background; Antigravity: leave it running in the background and end the turn); it ends, and so wakes you, when a message comes", why, if soft { ", not even the reply you expect" } else { "" }))
 }
 
 pub fn _sig_listener_woke() -> String {

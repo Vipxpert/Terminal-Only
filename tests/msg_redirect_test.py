@@ -8,6 +8,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SPOTS = [os.environ.get("LLM_HARNESS_ENGINE", ""), os.environ.get("LLM_RUST_BIN", "")] + [os.path.join(d, p, "llm_harness_engine") for d in (os.path.dirname(os.path.dirname(os.environ.get("LLM_RUST_BIN", ""))), "/tmp/cargo-target", os.path.join(ROOT, "rust", "target")) for p in ("debug", "release")]
@@ -188,6 +189,14 @@ try:
     run(other, "asker", "@MESSAGE proj:both | for the main one | wait none")
     out = run(wt, "both")
     check("a name the addressed folder knows keeps its mail there", sent_to("for the main one") == proj and "[MAIL FOUND]" not in out, out)
+    beat = os.path.join(proj, ".git", "terminal-only", "listeners", "both.json")
+    os.makedirs(os.path.dirname(beat), exist_ok=True)
+    json.dump({"at": time.time(), "pid": 1}, open(beat, "w"))
+    out = run(other, "asker", "@MESSAGE proj:both | while it listens | wait none")
+    check("a chat that listens in another project needs nobody to type there", "that chat is listening" in out and "the user wakes it" not in out, out)
+    json.dump({"at": time.time() - 300, "pid": 1}, open(beat, "w"))
+    out = run(other, "asker", "@MESSAGE proj:both | after it stopped | wait none")
+    check("one whose listener stopped is still woken by the user", "that chat is listening" not in out and "the user wakes it by typing there" in out, out)
 finally:
     shutil.rmtree(base, ignore_errors=True)
 print("msg redirect: %d/%d checks passed" % (sum(RESULTS), len(RESULTS)))

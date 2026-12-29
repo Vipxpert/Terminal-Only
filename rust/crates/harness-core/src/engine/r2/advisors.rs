@@ -60,13 +60,22 @@ pub const INBOX_WAIT_S: f64 = 86400.0;
 
 /// The beat file of session <me>'s running @WAIT_MSG inbox, beside the session registry.
 pub fn inbox_listener_path(me: &str) -> String {
+    listener_path_in(&dirname(&sessions_path()), me)
+}
+
+fn listener_path_in(state: &str, me: &str) -> String {
     let safe = regex::Regex::new(r"[^A-Za-z0-9_.-]").unwrap().replace_all(me, "_").into_owned();
-    join(&[&dirname(&sessions_path()), "listeners", &(safe + ".json")])
+    join(&[state, "listeners", &(safe + ".json")])
 }
 
 /// Whether a @WAIT_MSG inbox runs for session <me> now (its beat is under 30s old).
 pub fn inbox_listening(me: &str) -> bool {
-    let rec = load_json(Path::new(&inbox_listener_path(me)), json!({}));
+    listening_in(&dirname(&sessions_path()), me)
+}
+
+/// The same for a session whose records are in the state folder `state`, of any checkout or project.
+pub fn listening_in(state: &str, me: &str) -> bool {
+    let rec = load_json(Path::new(&listener_path_in(state, me)), json!({}));
     now() - py_float(vget(&rec, "at")) < 30.0
 }
 
