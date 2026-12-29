@@ -191,6 +191,8 @@ pub struct JobRecord {
     pub log_save_attempts: u32,
     #[serde(default)]
     pub container_removed: bool,
+    #[serde(default)]
+    pub starting: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -948,114 +950,136 @@ pub fn job_start_with(
     now_secs: u64,
 ) -> Result<JobStartResponse, JobError> {
     validate_request_id(&req.request_id)?;
-    let _run_lock = run.lock("jobs").map_err(JobError::Io)?;
     let fingerprint = request_fingerprint(&req.job, &req.paths);
     let job_id = derive_job_id(&run.id, &req.request_id);
     let container_name = derive_container_name(&run.id, &job_id);
 
-    if let Some(existing) = load_record(run, &job_id)? {
-        if existing.request_fingerprint == fingerprint {
-            return Ok(JobStartResponse {
-                job: existing,
-                deduplicated: true,
-            });
-        }
-        return Err(JobError::IdempotencyConflict {
-            request_id: req.request_id.clone(),
-        });
-    }
+    // Comment (invariant): reserve slot and write `starting` record under run.lock, then drop lock while `docker run` executes so `job_status` answers without waiting on Docker.
+    let (args, initial_rec) = {
+        let _run_lock = run.lock("jobs").map_err(JobError::Io)?;
 
-    if let Some(res) = load_reservation(run, &req.request_id)? {
-        if res.request_fingerprint != fingerprint {
-            return Err(JobError::IdempotencyConflict {
-                request_id: req.request_id.clone(),
-            });
-        }
-        if let Some(recovered) = try_recover_reserved(run, &res, runner, now_secs)? {
-            return Ok(JobStartResponse {
-                job: recovered,
-                deduplicated: true,
-            });
-        }
-        let _ = remove_reservation(run, &req.request_id);
-    }
-
-    catalog.validate()?;
-    let spec = catalog
-        .get(&req.job)
-        .ok_or_else(|| JobError::UnknownJob(req.job.clone()))?;
-    let deadline_unix_secs = now_secs.saturating_add(spec.limits.timeout_secs);
-    let args = build_docker_run_args(
-        run,
-        spec,
-        &container_name,
-        &job_id,
-        &req.request_id,
-        deadline_unix_secs,
-        &req.paths,
-    )?;
-
-    let existing_records = load_all_records(run)?;
-    let mut running_count = 0usize;
-    for rec in existing_records {
-        let updated = if rec.state == JobState::Running {
-            reconcile_record(run, rec, runner, now_secs)?
-        } else {
-            rec
-        };
-        if updated.state == JobState::Running {
-            running_count += 1;
-        }
-    }
-    if running_count >= catalog.max_running_jobs {
-        return Err(JobError::TooManyRunningJobs {
-            limit: catalog.max_running_jobs,
-        });
-    }
-
-    let reservation = RequestReservation {
-        request_id: req.request_id.clone(),
-        request_fingerprint: fingerprint.clone(),
-        job_id: job_id.clone(),
-        job_name: spec.name.clone(),
-        container_name: container_name.clone(),
-        started_at_unix_secs: now_secs,
-        timeout_secs: spec.limits.timeout_secs,
-        deadline_unix_secs,
-    };
-    if !try_create_reservation(run, &reservation)? {
         if let Some(existing) = load_record(run, &job_id)? {
             if existing.request_fingerprint == fingerprint {
-                return Ok(JobStartResponse {
-                    job: existing,
-                    deduplicated: true,
-                });
+                return Ok(JobStartResponse { job: existing, deduplicated: true });
             }
-            return Err(JobError::IdempotencyConflict {
-                request_id: req.request_id.clone(),
-            });
+            return Err(JobError::IdempotencyConflict { request_id: req.request_id.clone() });
         }
+
         if let Some(res) = load_reservation(run, &req.request_id)? {
             if res.request_fingerprint != fingerprint {
-                return Err(JobError::IdempotencyConflict {
-                    request_id: req.request_id.clone(),
-                });
+                return Err(JobError::IdempotencyConflict { request_id: req.request_id.clone() });
             }
             if let Some(recovered) = try_recover_reserved(run, &res, runner, now_secs)? {
-                return Ok(JobStartResponse {
-                    job: recovered,
-                    deduplicated: true,
-                });
+                return Ok(JobStartResponse { job: recovered, deduplicated: true });
+            }
+            let _ = remove_reservation(run, &req.request_id);
+        }
+
+        catalog.validate()?;
+        let spec = catalog
+            .get(&req.job)
+            .ok_or_else(|| JobError::UnknownJob(req.job.clone()))?;
+        let deadline_unix_secs = now_secs.saturating_add(spec.limits.timeout_secs);
+        let args = build_docker_run_args(
+            run,
+            spec,
+            &container_name,
+            &job_id,
+            &req.request_id,
+            deadline_unix_secs,
+            &req.paths,
+        )?;
+
+        let existing_records = load_all_records(run)?;
+        let mut running_count = 0usize;
+        for rec in existing_records {
+            if rec.starting {
+                running_count += 1;
+                continue;
+            }
+            let updated = if rec.state == JobState::Running {
+                reconcile_record(run, rec, runner, now_secs)?
+            } else {
+                rec
+            };
+            if updated.state == JobState::Running {
+                running_count += 1;
             }
         }
-        return Err(JobError::InvalidRequest(format!(
-            "request_id '{}' is already starting",
-            req.request_id
-        )));
-    }
+        if running_count >= catalog.max_running_jobs {
+            return Err(JobError::TooManyRunningJobs { limit: catalog.max_running_jobs });
+        }
 
-    let out = match runner.run(&args, 30) {
-        Ok(o) if o.exit_code == Some(0) => o,
+        let reservation = RequestReservation {
+            request_id: req.request_id.clone(),
+            request_fingerprint: fingerprint.clone(),
+            job_id: job_id.clone(),
+            job_name: spec.name.clone(),
+            container_name: container_name.clone(),
+            started_at_unix_secs: now_secs,
+            timeout_secs: spec.limits.timeout_secs,
+            deadline_unix_secs,
+        };
+        if !try_create_reservation(run, &reservation)? {
+            if let Some(existing) = load_record(run, &job_id)? {
+                if existing.request_fingerprint == fingerprint {
+                    return Ok(JobStartResponse { job: existing, deduplicated: true });
+                }
+                return Err(JobError::IdempotencyConflict { request_id: req.request_id.clone() });
+            }
+            return Err(JobError::InvalidRequest(format!(
+                "request_id '{}' is already starting",
+                req.request_id
+            )));
+        }
+
+        let initial_rec = JobRecord {
+            job_id: job_id.clone(),
+            run_id: run.id.clone(),
+            request_id: req.request_id.clone(),
+            request_fingerprint: fingerprint.clone(),
+            job_name: spec.name.clone(),
+            container_name: container_name.clone(),
+            container_id: None,
+            state: JobState::Running,
+            exit_code: None,
+            started_at_unix_secs: now_secs,
+            finished_at_unix_secs: None,
+            timeout_secs: spec.limits.timeout_secs,
+            deadline_unix_secs,
+            error: None,
+            output_truncated: false,
+            logs_saved: false,
+            log_save_attempts: 0,
+            container_removed: false,
+            starting: true,
+        };
+        if let Err(e) = save_record(run, &initial_rec) {
+            let _ = remove_reservation(run, &req.request_id);
+            return Err(e);
+        }
+        (args, initial_rec)
+    };
+
+    let run_res = runner.run(&args, 30);
+
+    let _run_lock = run.lock("jobs").map_err(JobError::Io)?;
+    let mut rec = load_record(run, &job_id)?.unwrap_or(initial_rec);
+    rec.starting = false;
+
+    match run_res {
+        Ok(o) if o.exit_code == Some(0) => {
+            let cid_str = String::from_utf8_lossy(&o.stdout).trim().to_string();
+            if !cid_str.is_empty() {
+                rec.container_id = Some(cid_str);
+            }
+            if rec.state == JobState::Stopped {
+                let _ = stop_and_kill_container(runner, &rec.container_name);
+                finalize_container_logs(run, &mut rec, runner);
+            }
+            save_record(run, &rec)?;
+            Ok(JobStartResponse { job: rec, deduplicated: false })
+        }
         other => {
             let start_err = match other {
                 Ok(o) => format_docker_failure("docker run", &o),
@@ -1064,77 +1088,31 @@ pub fn job_start_with(
             // Comment (invariant): docker run may time out after the daemon already created/started the container; inspect by name before dropping the reservation.
             match inspect_container(runner, &container_name) {
                 Ok(ContainerInspect::Running { id }) | Ok(ContainerInspect::Exited { id, .. }) => {
-                    let rec = JobRecord {
-                        job_id,
-                        run_id: run.id.clone(),
-                        request_id: req.request_id.clone(),
-                        request_fingerprint: fingerprint,
-                        job_name: spec.name.clone(),
-                        container_name,
-                        container_id: if id.is_empty() { None } else { Some(id) },
-                        state: JobState::Running,
-                        exit_code: None,
-                        started_at_unix_secs: now_secs,
-                        finished_at_unix_secs: None,
-                        timeout_secs: spec.limits.timeout_secs,
-                        deadline_unix_secs,
-                        error: None,
-                        output_truncated: false,
-                        logs_saved: false,
-                        log_save_attempts: 0,
-                        container_removed: false,
-                    };
+                    if !id.is_empty() {
+                        rec.container_id = Some(id);
+                    }
+                    if rec.state == JobState::Stopped {
+                        let _ = stop_and_kill_container(runner, &rec.container_name);
+                        finalize_container_logs(run, &mut rec, runner);
+                        save_record(run, &rec)?;
+                        return Ok(JobStartResponse { job: rec, deduplicated: false });
+                    }
                     save_record(run, &rec)?;
                     let updated = reconcile_record(run, rec, runner, now_secs)?;
-                    return Ok(JobStartResponse {
-                        job: updated,
-                        deduplicated: false,
-                    });
+                    Ok(JobStartResponse { job: updated, deduplicated: false })
                 }
                 Ok(ContainerInspect::Missing) => {
+                    let _ = remove_record(run, &job_id);
                     let _ = remove_reservation(run, &req.request_id);
-                    return Err(JobError::Docker(start_err));
+                    Err(JobError::Docker(start_err))
                 }
                 Err(_) => {
-                    return Err(JobError::Docker(start_err));
+                    let _ = remove_record(run, &job_id);
+                    Err(JobError::Docker(start_err))
                 }
             }
         }
-    };
-
-    let cid_str = String::from_utf8_lossy(&out.stdout).trim().to_string();
-    let container_id = if cid_str.is_empty() {
-        None
-    } else {
-        Some(cid_str)
-    };
-
-    let record = JobRecord {
-        job_id,
-        run_id: run.id.clone(),
-        request_id: req.request_id.clone(),
-        request_fingerprint: fingerprint,
-        job_name: spec.name.clone(),
-        container_name,
-        container_id,
-        state: JobState::Running,
-        exit_code: None,
-        started_at_unix_secs: now_secs,
-        finished_at_unix_secs: None,
-        timeout_secs: spec.limits.timeout_secs,
-        deadline_unix_secs,
-        error: None,
-        output_truncated: false,
-        logs_saved: false,
-        log_save_attempts: 0,
-        container_removed: false,
-    };
-    save_record(run, &record)?;
-
-    Ok(JobStartResponse {
-        job: record,
-        deduplicated: false,
-    })
+    }
 }
 
 /// Poll the state of a job and read output from `cursor`.
@@ -1150,10 +1128,13 @@ pub fn job_status_with(
     now_secs: u64,
 ) -> Result<JobStatus, JobError> {
     validate_job_id(&req.job_id)?;
-    let rec = load_record(run, &req.job_id)?.ok_or_else(|| JobError::NotFound {
-        job_id: req.job_id.clone(),
-    })?;
-    let rec = reconcile_record(run, rec, runner, now_secs)?;
+    let rec = {
+        let _run_lock = run.lock("jobs").map_err(JobError::Io)?;
+        let rec = load_record(run, &req.job_id)?.ok_or_else(|| JobError::NotFound {
+            job_id: req.job_id.clone(),
+        })?;
+        reconcile_record(run, rec, runner, now_secs)?
+    };
     let (stdout_all, stderr_all, live_trunc) = read_job_logs(run, &rec, runner)?;
     build_status_response(
         &rec,
@@ -1178,47 +1159,57 @@ pub fn job_stop_with(
     now_secs: u64,
 ) -> Result<JobStatus, JobError> {
     validate_job_id(&req.job_id)?;
-    let mut rec = load_record(run, &req.job_id)?.ok_or_else(|| JobError::NotFound {
-        job_id: req.job_id.clone(),
-    })?;
+    let rec = {
+        let _run_lock = run.lock("jobs").map_err(JobError::Io)?;
+        let mut rec = load_record(run, &req.job_id)?.ok_or_else(|| JobError::NotFound {
+            job_id: req.job_id.clone(),
+        })?;
 
-    if !rec.state.is_terminal() {
-        match inspect_container(runner, &rec.container_name)? {
-            ContainerInspect::Running { id } => {
-                if rec.container_id.is_none() && !id.is_empty() {
-                    rec.container_id = Some(id);
-                }
-                stop_and_kill_container(runner, &rec.container_name)?;
+        if !rec.state.is_terminal() {
+            if rec.starting {
                 rec.state = JobState::Stopped;
                 rec.finished_at_unix_secs = Some(now_secs);
-                finalize_container_logs(run, &mut rec, runner);
                 save_record(run, &rec)?;
-            }
-            ContainerInspect::Exited { id, exit_code } => {
-                if rec.container_id.is_none() && !id.is_empty() {
-                    rec.container_id = Some(id);
+            } else {
+                match inspect_container(runner, &rec.container_name)? {
+                    ContainerInspect::Running { id } => {
+                        if rec.container_id.is_none() && !id.is_empty() {
+                            rec.container_id = Some(id);
+                        }
+                        stop_and_kill_container(runner, &rec.container_name)?;
+                        rec.state = JobState::Stopped;
+                        rec.finished_at_unix_secs = Some(now_secs);
+                        finalize_container_logs(run, &mut rec, runner);
+                        save_record(run, &rec)?;
+                    }
+                    ContainerInspect::Exited { id, exit_code } => {
+                        if rec.container_id.is_none() && !id.is_empty() {
+                            rec.container_id = Some(id);
+                        }
+                        rec.exit_code = Some(exit_code);
+                        rec.state = if exit_code == 0 {
+                            JobState::Succeeded
+                        } else {
+                            JobState::Failed
+                        };
+                        rec.finished_at_unix_secs = Some(now_secs);
+                        finalize_container_logs(run, &mut rec, runner);
+                        save_record(run, &rec)?;
+                    }
+                    ContainerInspect::Missing => {
+                        rec.state = JobState::Stopped;
+                        rec.finished_at_unix_secs = Some(now_secs);
+                        rec.container_removed = true;
+                        save_record(run, &rec)?;
+                    }
                 }
-                rec.exit_code = Some(exit_code);
-                rec.state = if exit_code == 0 {
-                    JobState::Succeeded
-                } else {
-                    JobState::Failed
-                };
-                rec.finished_at_unix_secs = Some(now_secs);
-                finalize_container_logs(run, &mut rec, runner);
-                save_record(run, &rec)?;
             }
-            ContainerInspect::Missing => {
-                rec.state = JobState::Stopped;
-                rec.finished_at_unix_secs = Some(now_secs);
-                rec.container_removed = true;
-                save_record(run, &rec)?;
-            }
+        } else if !rec.logs_saved && !rec.container_removed && !rec.starting {
+            finalize_container_logs(run, &mut rec, runner);
+            save_record(run, &rec)?;
         }
-    } else if !rec.logs_saved && !rec.container_removed {
-        finalize_container_logs(run, &mut rec, runner);
-        save_record(run, &rec)?;
-    }
+        rec
+    };
 
     let (stdout_all, stderr_all, live_trunc) = read_job_logs(run, &rec, runner)?;
     build_status_response(
@@ -1242,6 +1233,7 @@ pub fn recover_jobs_with(
     runner: &dyn DockerRunner,
     now_secs: u64,
 ) -> Result<Vec<JobRecord>, JobError> {
+    let _run_lock = run.lock("jobs").map_err(JobError::Io)?;
     let discovered = discover_run_containers(run, runner)?;
     for d in discovered {
         if validate_job_id(&d.job_id).is_err() {
@@ -1265,11 +1257,7 @@ pub fn recover_jobs_with(
             request_fingerprint: fingerprint,
             job_name: d.job_name,
             container_name: d.container_name,
-            container_id: if d.container_id.is_empty() {
-                None
-            } else {
-                Some(d.container_id)
-            },
+            container_id: if d.container_id.is_empty() { None } else { Some(d.container_id) },
             state: JobState::Running,
             exit_code: None,
             started_at_unix_secs: started_at,
@@ -1281,6 +1269,7 @@ pub fn recover_jobs_with(
             logs_saved: false,
             log_save_attempts: 0,
             container_removed: false,
+            starting: false,
         };
         save_record(run, &rec)?;
     }
@@ -1304,10 +1293,11 @@ pub fn sweep_expired_jobs_with(
     runner: &dyn DockerRunner,
     now_secs: u64,
 ) -> Result<Vec<JobRecord>, JobError> {
+    let _run_lock = run.lock("jobs").map_err(JobError::Io)?;
     let records = load_all_records(run)?;
     let mut expired = Vec::new();
     for rec in records {
-        if !rec.state.is_terminal() && now_secs >= rec.deadline_unix_secs {
+        if !rec.starting && !rec.state.is_terminal() && now_secs >= rec.deadline_unix_secs {
             let updated = reconcile_record(run, rec, runner, now_secs)?;
             expired.push(updated);
         }
@@ -1678,6 +1668,14 @@ fn load_reservation(run: &Run, request_id: &str) -> Result<Option<RequestReserva
     }
 }
 
+fn remove_record(run: &Run, job_id: &str) -> Result<(), JobError> {
+    match fs::remove_file(record_path(run, job_id)) {
+        Ok(()) => Ok(()),
+        Err(e) if e.kind() == ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(JobError::Io(e.to_string())),
+    }
+}
+
 fn remove_reservation(run: &Run, request_id: &str) -> Result<(), JobError> {
     match fs::remove_file(reservation_path(run, request_id)) {
         Ok(()) => Ok(()),
@@ -1714,6 +1712,7 @@ fn try_recover_reserved(
                 logs_saved: false,
                 log_save_attempts: 0,
                 container_removed: false,
+                starting: false,
             };
             save_record(run, &rec)?;
             Ok(Some(reconcile_record(run, rec, runner, now_secs)?))
@@ -1756,6 +1755,9 @@ fn reconcile_record(
     runner: &dyn DockerRunner,
     now_secs: u64,
 ) -> Result<JobRecord, JobError> {
+    if rec.starting {
+        return Ok(rec);
+    }
     if rec.state.is_terminal() {
         if !rec.logs_saved && !rec.container_removed {
             finalize_container_logs(run, &mut rec, runner);
@@ -1960,6 +1962,9 @@ fn read_job_logs(
     rec: &JobRecord,
     runner: &dyn DockerRunner,
 ) -> Result<(Vec<u8>, Vec<u8>, bool), JobError> {
+    if rec.starting {
+        return Ok((Vec::new(), Vec::new(), false));
+    }
     if rec.state.is_terminal() {
         let (stdout_path, stderr_path) = log_paths(run, &rec.job_id);
         let (stdout, to) = read_file_bounded(&stdout_path, MAX_LOG_BYTES)?;
