@@ -320,6 +320,7 @@ pub fn session_name_directive(p: &Value) -> Result<(), String> {
     name_session(p);
     let mut item = desk_cmd_item(&me, &ws, &json!(["--session-name", me, "yes"]), &args);
     item["script"] = json!(rename_desk_script(&question, &args));
+    crate::engine::r2::deskreview::keep_recommendation(&mut item, p, "");
     let _ = save_json(Path::new(&crate::engine::r2::desk::desk_item_path(&item)), &item);
     // Comment (decision): PM-345: one action is confirmed once, so an n pressed after the wait below must count too; the item is kept on the question and read again on the session's next run (rename_when_due)
     if let Ok(_lock) = state_lock("session_name_directive") {
@@ -542,17 +543,46 @@ pub fn release_directive(p: &Value) -> Result<(), String> {
         return Ok(());
     }
     let reg = load_json(Path::new(&sessions_path()), json!({}));
+    // Comment (decision): owner 2026-12-29: a holder recorded in another folder of the project could not be released from here; it is looked up there (enforce::session_folders, as --release does) and asked for with the same question, and two folders holding the name change nothing
+    let mut there: Option<String> = None;
     if target.is_empty() || reg.get(&target).is_none() {
-        let mut names: Vec<String> = reg.as_object().map(|o| o.keys().filter(|n| **n != me).cloned().collect()).unwrap_or_default();
-        names.sort();
-        crate::engine::common::print(&format!("  [RELEASE REFUSED] expected @RELEASE <another session>; sessions: {}. Nothing changed.", if names.is_empty() { "none".to_string() } else { names.join(", ") }));
-        return Ok(());
+        let found = if target.is_empty() { Vec::new() } else { crate::engine::r3::enforce::session_folders(&target) };
+        if found.len() > 1 {
+            crate::engine::common::print(&format!("  [RELEASE REFUSED] session {target} is not recorded in this folder but in {} others: {}; nothing changed, since releasing one could end the other: release it from the folder it belongs to.", found.len(), found.join(", ")));
+            return Ok(());
+        }
+        let Some(f) = found.into_iter().next() else {
+            let mut names: Vec<String> = reg.as_object().map(|o| o.keys().filter(|n| **n != me).cloned().collect()).unwrap_or_default();
+            names.sort();
+            crate::engine::common::print(&format!("  [RELEASE REFUSED] expected @RELEASE <another session>; sessions: {}. Nothing changed.", if names.is_empty() { "none".to_string() } else { names.join(", ") }));
+            return Ok(());
+        };
+        there = Some(f);
     }
     // Comment (decision): N031 dual auto-shell + manual parity: in auto-shell route through @DESK --release <session> instead of failing silently on non-TTY stdin
     if agent_mode() {
-        crate::engine::common::print(&format!("  [RELEASE REFUSED] auto-shell cannot release another session directly -> send '@DESK --release {target}' in a script so it opens in the user's desk tab for one y. Nothing changed."));
+        let at = there.as_ref().map(|f| format!(" (it is recorded in the folder {f}, where --release finds it)")).unwrap_or_default();
+        crate::engine::common::print(&format!("  [RELEASE REFUSED] auto-shell cannot release another session directly -> send '@DESK --release {target}' in a script so it opens in the user's desk tab for one y{at}. Nothing changed."));
         return Ok(());
     }
+    let Some(folder) = there else { return ask_release_here(&me, &target) };
+    let home = std::env::current_dir().map(|d| d.to_string_lossy().into_owned()).unwrap_or_default();
+    let err = enter_workspace(Some(&folder));
+    if !err.is_empty() {
+        crate::engine::common::print(&format!("  [RELEASE REFUSED] session {target} is recorded in the folder {folder}, which could not be entered: {err}. Nothing changed."));
+        return Ok(());
+    }
+    crate::engine::common::print(&format!("  session {target} is recorded in the folder {folder}, not here, so it is released there"));
+    let done = ask_release_here(&me, &target);
+    // Comment (order): the rest of this script runs in its own project, so the workspace is entered again whatever the answer was
+    let _ = enter_workspace(Some(&home));
+    done
+}
+
+/// The release question for `target` as this folder records it, and the release on the owner's Enter or y.
+fn ask_release_here(me: &str, target: &str) -> Result<(), String> {
+    let reg = load_json(Path::new(&sessions_path()), json!({}));
+    let (me, target) = (me.to_string(), target.to_string());
     let when = ago_text(py_float(vget(&reg[&target], "last_active")));
     let paths = strs(vget(vget(&reg[&target], "scope"), "paths"));
     let scope_desc = if paths.is_empty() { "no active scope".to_string() } else { format!("scope: {}", paths.iter().take(6).cloned().collect::<Vec<_>>().join(", ")) };

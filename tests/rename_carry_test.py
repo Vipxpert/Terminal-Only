@@ -342,12 +342,99 @@ def test_manual_tty_immediate_rename():
         shutil.rmtree(ws, ignore_errors=True)
 
 
+def registry(ws):
+    p = os.path.join(ws, ".git", "terminal-only", "sessions.json")
+    try:
+        with open(p, encoding="utf-8") as h:
+            return json.load(h)
+    except (OSError, ValueError):
+        return {}
+
+
+def save_registry(ws, reg):
+    p = os.path.join(ws, ".git", "terminal-only", "sessions.json")
+    os.makedirs(os.path.dirname(p), exist_ok=True)
+    with open(p, "w", encoding="utf-8") as h:
+        json.dump(reg, h)
+
+
+def test_alias_leftover_cleanup():
+    """A renamed chat that sends its old name goes on under the new one; the empty record under the old name goes only when it is that chat's own and holds no scope or uncommitted files."""
+    host = AGENT_ENV["LLM_HARNESS_HOST_SESSION"]
+    renamed = {"aim": "renamed", "aliases": ["alpha"], "host_session_id": host}
+    cases = (
+        ("the same chat's empty leftover under the old name is removed", {"aim": "old", "host_session_id": host}, False, True),
+        ("another chat's record under the old name stays", {"aim": "old", "host_session_id": "another-chat"}, False, False),
+        ("a leftover with a scope stays", {"aim": "old", "host_session_id": host, "scope": {"aim": "a", "paths": ["work.py"]}}, True, False),
+    )
+    for name, left, redirected, gone in cases:
+        ws = make_repo()
+        try:
+            run_script(ws, "seed", "@GIT_STATUS")
+            save_registry(ws, {"beta": dict(renamed), "alpha": left})
+            out = run_script(ws, "alpha", "@GIT_STATUS", env=AGENT_ENV)
+            reg = registry(ws)
+            ok = ("alpha" not in reg) == gone and "beta" in reg
+            if gone or redirected:
+                ok = ok and "this session is now beta" in out
+            check(name, ok, out + "\nregistry: " + json.dumps(sorted(reg)))
+        finally:
+            shutil.rmtree(ws, ignore_errors=True)
+    ws = make_repo()
+    try:
+        run_script(ws, "alpha", "@ROLE developer", "@SCOPE dirty | /work.py", "@FILE /work.py", "@HUNK TOP | edit as alpha",
+                   "=== OLD ===", "def value():", "    return 1", "=== NEW ===", "def value():", "    return 5", "=== END ===")
+        reg = registry(ws)
+        left = dict(reg.get("alpha", {}), host_session_id=host)
+        left.pop("scope", None)
+        reg.update(alpha=left, beta=dict(renamed))
+        save_registry(ws, reg)
+        out = run_script(ws, "alpha", "@GIT_STATUS", env=AGENT_ENV)
+        check("a leftover whose session owns uncommitted files stays", "alpha" in registry(ws) and "this session is now beta" in out and "work.py" in git(ws, "status", "--porcelain"), out)
+    finally:
+        shutil.rmtree(ws, ignore_errors=True)
+
+
+def desk_items(*roots):
+    found = []
+    for root in roots:
+        for d, _, names in os.walk(root):
+            for f in names:
+                if f.endswith(".json") and "desk" in d.replace("\\", "/"):
+                    try:
+                        with open(os.path.join(d, f), encoding="utf-8") as h:
+                            item = json.load(h)
+                    except (OSError, ValueError):
+                        continue
+                    if isinstance(item, dict):
+                        found.append(item)
+    return found
+
+
+def test_desk_items_carry_recommendation():
+    """The desk items for a rename and for moving the git duty show the chat's recommended key."""
+    env = dict(AGENT_ENV, LLM_HARNESS_DESK_TEST_TAB="1")
+    ws = make_repo()
+    try:
+        run_script(ws, "gamma-dev", "@ROLE developer", env=env)
+        out = run_script(ws, "gamma-dev", "@SESSION_NAME gamma-developer | the work is development", "@DESK --recommend y | the new name says what the session does", env=env)
+        items = [i for i in desk_items(ws, HOME_DIR) if "--session-name" in json.dumps(i)]
+        check("the rename's desk item carries the chat's y and its reason", any((i.get("recommend") or {}).get("key") == "y" and "says what the session does" in (i.get("recommend") or {}).get("why", "") for i in items), out + "\nitems: " + json.dumps(items)[-800:])
+        out = run_script(ws, "gamma-dev", "@DESK --git-holder gamma-dev", "@DESK --recommend n | another session should keep the duty", env=env)
+        items = [i for i in desk_items(ws, HOME_DIR) if "--git-holder" in json.dumps(i)]
+        check("moving the git duty in the desk carries the chat's n and its reason", any((i.get("recommend") or {}).get("key") == "n" and "keep the duty" in (i.get("recommend") or {}).get("why", "") for i in items), out + "\nitems: " + json.dumps(items)[-800:])
+    finally:
+        shutil.rmtree(ws, ignore_errors=True)
+
+
 def main():
     try:
         test_immediate_rename_and_git_holder()
         test_name_check_rules()
         test_directive_output_manual_and_auto_shell()
         test_manual_tty_immediate_rename()
+        test_alias_leftover_cleanup()
+        test_desk_items_carry_recommendation()
     finally:
         shutil.rmtree(HOME_DIR, ignore_errors=True)
     print("rename_carry: %d/%d checks passed" % (sum(RESULTS), len(RESULTS)))
