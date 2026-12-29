@@ -1,0 +1,39 @@
+{
+ "name": "mcplayers-developer",
+ "owner": "vipxpert3721@gmail.com",
+ "machine": "Admin-PC",
+ "status": "unclaimed",
+ "aim": "slice 3, layered rules on the remote server: layer_triggers, layer_open, layer_close and brief",
+ "brief": "Owner: \"Kicks its priority on pla-worker-developer's request. I need it for my practical business in my company.\" and \"Please spend some workforce of yours to work with them or offload some work force to here in Claude\". YOUR PART, a commit after each: (1) layers.rs with exactly the two functions of the contract at the top of lib.rs, tools() and call(), as sections 3.4 and 3.5 of docs/specs/mcp-worker.md say: the project's files are only read, each of the three kinds in the table is turned into a layered item, a broken one is named and left out, a run keeps what it started with, what is open is kept in run.state, brief gives the goal, the open layers in full, edit_scope and adjustment_prompt. SETTINGS: mcpserver-developer commits first a pub struct RunConfig in run.rs, loaded from run.state/run.json, with goal, edit_scope, adjustment_prompt and the folder of rules, and sends you the field names; do not wait for it, start with turning the three kinds of files into layered items. (2) tests/layers.rs with small made-up samples of the three kinds; no file of the hala project is needed. Tests run in a copy under /tmp with a target folder of your own. Report in 10 lines or less with the commit's hash NOT CARRIED OVER: its branch swarm/harness-leader/mcplayers-developer holds 6 commit(s) that are not merged here, on Admin-PC.",
+ "created_by": "harness-leader",
+ "role": "",
+ "roles": [],
+ "lens": "",
+ "link": "",
+ "head": "060fa2a051ca52459f212493d70ead2f6f7ae026",
+ "branch": "trust/harness-leader-20261229-175048",
+ "dirty_files": 0,
+ "updated_at": 1798543907.0521452,
+ "job": "developer",
+ "tags": {
+  "stack": [
+   "rust"
+  ],
+  "area": [],
+  "workflow": []
+ },
+ "tags_aim": "slice 3, layered rules on the remote server: layer_triggers, layer_open, layer_close and brief",
+ "leader": "harness-leader",
+ "files": {
+  "aim": "delegated by harness-leader: slice 3, layered rules on the remote server: layer_triggers,",
+  "paths": [
+   "rust/crates/harness-mcp/src/layers.rs",
+   "rust/crates/harness-mcp/tests/layers.rs"
+  ]
+ },
+ "prefetch": [
+  "@PROBE /docs/specs/mcp-worker.md | Lines | 86-120",
+  "@PROBE /rust/crates/harness-mcp/src/lib.rs | Lines | all",
+  "@GREP /pub fn/ | in rust/crates/layered-content/src"
+ ]
+}

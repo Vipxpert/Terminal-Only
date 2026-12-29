@@ -1,0 +1,46 @@
+{
+ "name": "rounds-qa",
+ "owner": "vipxpert3721@gmail.com",
+ "machine": "Admin-PC",
+ "status": "unclaimed",
+ "aim": "checks each finished round for harness-leader and gives a verdict: land it, or what is wrong and whose it is",
+ "brief": "The owner, 2026-12-29: \"isn't asking for a child advisor to give you verdict is a more sensible choice?\" You are that child. FOR EACH ROUND: 1) read the diff of the named commits against the owner's quoted words in their messages and notes; 2) merge the branch into your own with @GIT_MERGE, never into another; 3) in ONE @RUN_BLOCK with --timeout 570: python3 tools/full_run.py --rust (about 4 minutes; it takes no --help) and beside it cargo check --release --manifest-path rust/Cargo.toml --target x86_64-pc-windows-gnu --target-dir /tmp/wt2; write a build's output to a file, never pipe it into head or grep; 4) a test that fails: say if the test is out of date or the program is wrong, and prove it by running that suite alone; an outdated test in another's scope you name with its corrected lines, you do not edit it; 5) write the round into docs/debug/round_checks.md (commits, counts, verdict) and commit that; 6) report to harness-leader in at most 10 lines: LAND or NOT YET, the counts, what is wrong and whose it is. You land nothing and never write to main or cli-redesign. ROUND 1: branch swarm/harness-leader/msg-redirect, commits 43f4ca0 (@PING between projects), 09c1ea6 (--release in every folder), 156434b (a replaced request is not the user's n), 596dd58 (child leader messages without a key). ROUND 2, after it: branch swarm/harness-leader/guard-developer, commits 65aa78b, 7f674a8, 992d0a5, 8d60a07, 576d48f. ALSO in your own file: tests/auto_shell_msg_test.py sleeps a fixed 8 seconds for beta's listener and failed once under load ('a sender to a chat that listens is not told it cannot be woken'); let it wait for the listener's beat file instead, at most 60 seconds. NOT CARRIED OVER: its branch swarm/harness-leader/rounds-qa holds 6 commit(s) that are not merged here, on Admin-PC.",
+ "created_by": "harness-leader",
+ "role": "advisor",
+ "roles": [
+  "advisor",
+  "worker"
+ ],
+ "lens": "qa",
+ "link": "",
+ "head": "060fa2a051ca52459f212493d70ead2f6f7ae026",
+ "branch": "trust/harness-leader-20261229-175048",
+ "dirty_files": 0,
+ "updated_at": 1798543895.6998167,
+ "job": "qa",
+ "duty": {
+  "at": 1798517231.0354266,
+  "owes": "verdict on Round 1 (msg-redirect) and Round 2 (guard-developer), round_checks.md log, and beat-file wait fix in tests/auto_shell_msg_test.py",
+  "state": "working"
+ },
+ "tags": {
+  "stack": [
+   "python"
+  ],
+  "area": [],
+  "workflow": []
+ },
+ "tags_aim": "checks each finished round for harness-leader and gives a verdict: land it, or what is wrong and whose it is",
+ "leader": "harness-leader",
+ "files": {
+  "aim": "delegated by harness-leader: checks each finished round for harness-leader and gives a ve",
+  "paths": [
+   "tests/auto_shell_msg_test.py",
+   "docs/debug/round_checks.md"
+  ]
+ },
+ "prefetch": [
+  "@PROBE /tests/auto_shell_msg_test.py | Lines | all",
+  "@GREP /def main|argv/ | in tools/full_run.py"
+ ]
+}
