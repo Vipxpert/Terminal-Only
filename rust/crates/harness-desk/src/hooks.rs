@@ -794,7 +794,7 @@ mod tests {
         }
         let inst = base.join("inst");
         harness_core::storage::make_dirs(inst.join(".terminal-only").join("bin")).unwrap();
-        fs::write(inst.join(".terminal-only").join("bin").join("llm_harness"), "").unwrap();
+        fs::write(inst.join(".terminal-only").join("bin").join(format!("llm_harness{}", std::env::consts::EXE_SUFFIX)), "").unwrap();
         assert_eq!(root_below(&inst, None), None, "a folder holding the installed program is an install");
         let _ = fs::remove_dir_all(&base);
     }

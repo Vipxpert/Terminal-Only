@@ -856,7 +856,8 @@ mod tests {
             return;
         };
         let ours = format!("{}|{}|{}", dumps(&v, None, false), dumps(&v, Some(1), false), dumps(&v, None, true));
-        assert_eq!(String::from_utf8(py).unwrap(), ours);
+        // Comment (workaround): Windows Python text-mode stdout translates \n to \r\n while dumps emits LF
+        assert_eq!(String::from_utf8(py).unwrap().replace("\r\n", "\n"), ours);
     }
 
     #[test]
