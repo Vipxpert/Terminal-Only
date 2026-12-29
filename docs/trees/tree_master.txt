@@ -3056,7 +3056,7 @@
                                 ├── a_message_stays_not_taken_up_until_a_note_or_spec_names_its_time_or_said_done_clears_it_with_a_why() (L464-L490)
                                 ├── the_words_around_a_wrapper_block_stay_wherever_it_sits_and_a_commands_words_are_kept() (L493-L507)
                                 └── what_looks_like_a_secret_is_masked_and_ids_hashes_and_paths_stay() (L510-L521)
-                        └── enforce.rs
+                        ├── enforce.rs
                             ├── _kbhit() (L24-L24)
                             ├── _getwch() (L25-L25)
                             ├── raw_out() (L30-L34)
@@ -3083,6 +3083,22 @@
                             └── tests() (L509-L535)
                                 ├── gate_bits() (L513-L523)
                                 └── only_break_or_break_with_its_id_ends_a_wait() (L526-L534)
+                        └── msgtext.rs
+                            ├── MessageParts() (L10-L16)
+                            ├── is_option() (L18-L21)
+                            ├── message_parts() (L25-L55)
+                            ├── block_opener() (L58-L70)
+                            ├── block_arg() (L73-L77)
+                            ├── block_end() (L80-L83)
+                            ├── with_text_below() (L87-L106)
+                            ├── footer_text() (L110-L125)
+                            └── tests() (L128-L199)
+                                ├── the_footer_keeps_a_messages_lines_inside_it_and_folds_a_long_one() (L132-L139)
+                                ├── the_desk_tab_shows_a_message_block_as_text_and_never_as_a_run() (L142-L148)
+                                ├── text_under_a_one_line_message_goes_along_and_a_directive_ends_it() (L151-L165)
+                                ├── a_one_line_message_keeps_its_bars_and_still_takes_its_options() (L168-L177)
+                                ├── a_block_carries_its_lines_byte_for_byte() (L180-L188)
+                                └── the_parser_reads_a_block_and_runs_nothing_inside_it() (L191-L198)
                     ├── /r2
                         ├── deskact.rs
                             ├── desk_exit_log() (L23-L29)
