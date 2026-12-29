@@ -28,7 +28,7 @@ body{font-family:var(--font-sans);background:var(--bg-canvas);color:var(--ink-st
 .group-bar .g-mem.rep{border-color:#a78bfa;background:#f5f3ff}
 .group-bar select{font:500 12px var(--font-sans);padding:4px 6px;border:1px solid var(--hair);border-radius:7px;background:#fff;color:var(--ink-body)}.team-bar .tb-acts{margin-left:auto;display:flex;gap:6px;flex-wrap:wrap}
 .meta-sub{font:500 10.4px var(--font-mono);color:var(--ink-faint);overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
-.mq-run{text-overflow:clip!important;-webkit-mask-image:linear-gradient(to right,transparent,#000 14px,#000 calc(100% - 14px),transparent);mask-image:linear-gradient(to right,transparent,#000 14px,#000 calc(100% - 14px),transparent)}.mq-run.mq-nofade{-webkit-mask-image:none;mask-image:none}.mq-loop::after{content:attr(data-mq);padding-left:32px}
+.mq-run{text-overflow:clip!important;-webkit-mask-image:linear-gradient(to right,transparent,#000 14px,#000 calc(100% - 14px),transparent);mask-image:linear-gradient(to right,transparent,#000 14px,#000 calc(100% - 14px),transparent)}.mq-run.mq-nofade{-webkit-mask-image:none;mask-image:none}.mq-loop.mq-rel{position:relative}.mq-loop::after{content:attr(data-mq);position:absolute;width:max-content;padding-left:32px}
 @media (prefers-reduced-motion: reduce){.mq-run{text-overflow:ellipsis!important;-webkit-mask-image:none;mask-image:none}.mq-loop::after{content:none}}
 .note-det{margin-top:4px;font-size:11.4px;color:var(--ink-muted)}.note-det summary{cursor:pointer;font-weight:600;color:var(--ink-faint);user-select:none}
 .ext-link{display:inline-flex;align-items:center;gap:4px;font:600 11.4px var(--font-sans);color:var(--ink-strong);text-decoration:none;border:1px solid var(--hair);border-radius:7px;padding:3px 8px;background:var(--bg-subtle)}.ext-link:hover{border-color:#a1a1aa;background:#fff}
@@ -2063,22 +2063,23 @@ document.addEventListener('keydown',function(e){
  // marquee: begin
  // Comment (decision): owner 2026-12-23: every cut-off single line on the page scrolls by itself, from this one function and the .mq classes, started once below; a view never carries its own copy (a crate test checks it)
  function marquee(){
-  var GAP=32,SPEED=0.12,PAUSE=1800,HOLD=1100,SKIP='pre,input,textarea,select,[contenteditable],.n-con,.con,.w-con,[data-no-marquee]';
-  var els=new Set(),vis=new Set(),st=new Map(),last=0,queued=null;
+  var GAP=32,SPEED=0.12,PAUSE=1800,HOLD=1100,QUIET=1200,SKIP='pre,input,textarea,select,[contenteditable],.n-con,.con,.w-con,[data-no-marquee]';
+  var els=new Set(),vis=new Set(),st=new Map(),last=0,queued=null,typed=-1e9,held=0;
   var rm=window.matchMedia?window.matchMedia('(prefers-reduced-motion: reduce)'):null;
   // Comment (constraint): only lines in view move; the observer sees the tree's zoom transform, while every width below is a layout width (scrollWidth, clientWidth), which the zoom does not change
   var io=window.IntersectionObserver?new IntersectionObserver(function(es){es.forEach(function(e){if(e.isIntersecting)vis.add(e.target);else{vis.delete(e.target);still(e.target);}});}):null;
   function dragging(){return (typeof DRAG_ACT!=='undefined'&&DRAG_ACT)||!!document.querySelector('.t-node.dragging,.msg-bubble.dragging');}
   function still(el){el.classList.remove('mq-run','mq-loop');el.scrollLeft=0;el._mqOn=0;}
-  function drop(el){still(el);el.classList.remove('mq','mq-nofade');el.removeAttribute('data-mq');if(io)io.unobserve(el);els.delete(el);vis.delete(el);el._mq=null;}
+  function drop(el){still(el);el.classList.remove('mq','mq-nofade','mq-rel');el.removeAttribute('data-mq');if(io)io.unobserve(el);els.delete(el);vis.delete(el);el._mq=null;}
   function look(el,now){
    if(el.children.length)return;
    var text=el.textContent;
-   if(el._mq){if(el._mq.text===text){var s0=st.get(el._mq.key);if(s0)s0.seen=now;return;}drop(el);}
+   // Comment (invariant): a line that fits never moves: a tracked line whose box grew wide enough (a panel made wider) is dropped; its natural width is the one taken while it was still, since the running copy widens scrollWidth
+   if(el._mq){if(el._mq.text===text){var m0=el._mq,cw=el.clientWidth;if(cw!==m0.cw){if(m0.nat+m0.pad-cw<3){drop(el);return;}m0.cw=cw;m0.end=m0.nat+m0.pad-cw;}var s0=st.get(m0.key);if(s0)s0.seen=now;return;}drop(el);}
    if(!text.trim()||el.isContentEditable||el.closest(SKIP))return;
    if(el.scrollWidth-el.clientWidth<3)return;
    var cs=getComputedStyle(el);
-   if(cs.whiteSpace!=='nowrap'||cs.textOverflow!=='ellipsis'||cs.overflowX!=='hidden'||cs.display==='inline')return;
+   if(cs.whiteSpace!=='nowrap'||cs.textOverflow!=='ellipsis'||cs.overflowX!=='hidden'||cs.display==='inline'||/flex|grid/.test(cs.display))return;
    var lc=cs.webkitLineClamp||cs.getPropertyValue('-webkit-line-clamp');if(lc&&lc!=='none')return;
    var af=getComputedStyle(el,'::after').content,own=!!af&&af!=='none'&&af!=='normal';
    var bg=cs.backgroundColor,bd=(parseFloat(cs.borderLeftWidth)||0)+(parseFloat(cs.borderRightWidth)||0)+(parseFloat(cs.borderTopWidth)||0)+(parseFloat(cs.borderBottomWidth)||0);
@@ -2086,9 +2087,11 @@ document.addEventListener('keydown',function(e){
    // Comment (constraint): the page rebuilds its cards on every poll, so a line's place lives under its card's data-id, its class and its text, and a rebuilt line goes on where it was; a new text is a new key, which starts at the pause again
    var host=el.closest('[data-id]'),key=(host?host.getAttribute('data-id'):'')+'|'+el.className+'|'+text;
    var pad=(parseFloat(cs.paddingLeft)||0)+(parseFloat(cs.paddingRight)||0);
-   el._mq={key:key,text:text,loop:!own,w:el.scrollWidth-pad+GAP,end:el.scrollWidth-el.clientWidth};
+   var nat=el.scrollWidth-pad,cw=el.clientWidth;
+   el._mq={key:key,text:text,loop:!own,nat:nat,pad:pad,cw:cw,w:nat+GAP,end:nat+pad-cw};
    if(st.has(key))st.get(key).seen=now;else st.set(key,{t:0,seen:now});
-   el.classList.add('mq');el.classList.toggle('mq-nofade',!flat);
+   // Comment (constraint): the running copy is absolutely placed at its static spot right after the text, so it never adds to the line's own size and a flex row, a card or a tree bubble around it keeps its layout; a static line becomes its containing block (mq-rel) only while it runs, so the copy is clipped and scrolls with it
+   el.classList.add('mq');el.classList.toggle('mq-nofade',!flat);el.classList.toggle('mq-rel',!own&&cs.position==='static');
    if(!own)el.setAttribute('data-mq',text);
    els.add(el);if(io)io.observe(el);else vis.add(el);
   }
@@ -2105,7 +2108,8 @@ document.addEventListener('keydown',function(e){
   function tick(now){
    requestAnimationFrame(tick);
    var dt=last?Math.min(100,now-last):0;last=now;
-   if(document.hidden||(rm&&rm.matches)||dragging())return;
+   // Comment (constraint): owner rule 2026-12-29: nothing moves while the owner types (and QUIET ms after), or holds a pointer button down (selecting text, dragging a card, a grip or a scrollbar); the lines stay put and go on from where they stood
+   if(document.hidden||(rm&&rm.matches)||dragging()||held||now-typed<QUIET)return;
    vis.forEach(function(el){
     var m=el._mq;if(!m||!el.isConnected){vis.delete(el);return;}
     var s=st.get(m.key);if(!s||el._mqHold)return;
@@ -2118,6 +2122,9 @@ document.addEventListener('keydown',function(e){
    });
   }
   document.addEventListener('selectionchange',function(){var s=window.getSelection(),on=!!s&&!s.isCollapsed&&s.rangeCount>0;els.forEach(function(el){el._mqHold=on&&s.containsNode(el,true);});});
+  ['keydown','input','compositionupdate'].forEach(function(t){window.addEventListener(t,function(){typed=performance.now();},true);});
+  window.addEventListener('pointerdown',function(){held=1;},true);
+  ['pointerup','pointercancel','blur'].forEach(function(t){window.addEventListener(t,function(){held=0;},true);});
   function rmChange(){if(rm.matches)els.forEach(still);else scan();}
   if(rm){if(rm.addEventListener)rm.addEventListener('change',rmChange);else if(rm.addListener)rm.addListener(rmChange);}
   // Comment (order): the observer watches nodes and text only, never attributes, so the classes and data-mq written here and a dragged card's left/top never start a scan
