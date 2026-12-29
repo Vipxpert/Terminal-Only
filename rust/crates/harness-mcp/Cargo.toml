@@ -1,0 +1,7 @@
+# /llm_harness/rust/crates/harness-mcp/Cargo.toml
+[package]
+name = "harness-mcp"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
