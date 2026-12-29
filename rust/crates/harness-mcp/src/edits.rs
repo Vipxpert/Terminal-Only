@@ -615,7 +615,16 @@ fn undo_call(run: &Run, args: &Value) -> Result<Value, String> {
             return Err(format!("undo of {edit_id} failed writing {rel}: {why}; every file was put back"));
         }
     }
-    journal::mark_undone(run, &edit_id)?;
+    // Comment (invariant): files and journal agree: when the undo can not be journaled, every file goes back to what it was before the undo, as scoped_edit does when append_entry fails
+    if let Err(why) = journal::mark_undone(run, &edit_id) {
+        let mut msg = format!("undo of {edit_id} could not be journaled ({why}), so every file was put back");
+        for (rel, current, _) in &plan {
+            if let Err(e) = put_text(run, rel, current.as_deref()) {
+                msg.push_str(&format!("; could not put back {rel}: {e}"));
+            }
+        }
+        return Err(msg);
+    }
     let mut hashes = Map::new();
     let mut lines = Vec::new();
     for (rel, _, target) in &plan {

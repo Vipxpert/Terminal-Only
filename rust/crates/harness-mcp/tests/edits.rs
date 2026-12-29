@@ -282,3 +282,28 @@ fn the_journal_keeps_hashes_and_the_texts_live_in_blobs() {
     undo(&r, &id).unwrap();
     assert_eq!(read(&r, "a.txt"), "marker-before-7f3\n");
 }
+
+#[test]
+fn undo_puts_the_files_back_when_the_journal_can_not_be_saved() {
+    let r = new_run("undo-journal");
+    put(&r, "a.txt", "one\n");
+    let v = edit(
+        &r,
+        json!({"request_id": "q1", "edits": [
+            {"path": "a.txt", "old": "one", "new": "two"},
+            {"path": "n.txt", "create": true, "new": "new\n"}
+        ]}),
+    )
+    .unwrap();
+    let id = v["edit_id"].as_str().unwrap().to_string();
+    // Comment: a folder where write_atomic puts its temp file makes the journal save (mark_undone) fail after the files were put back
+    let blocker = r.state.join(format!("journal.json.tmp.{}", std::process::id()));
+    fs::create_dir_all(&blocker).unwrap();
+    let err = undo(&r, &id).unwrap_err();
+    assert!(err.contains("put back"), "{err}");
+    assert_eq!((read(&r, "a.txt"), read(&r, "n.txt")), ("two\n".into(), "new\n".into()));
+    fs::remove_dir_all(&blocker).unwrap();
+    undo(&r, &id).unwrap();
+    assert_eq!(read(&r, "a.txt"), "one\n");
+    assert!(!r.root.join("n.txt").exists());
+}
