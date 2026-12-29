@@ -1,0 +1,49 @@
+{
+ "name": "msg-redirect",
+ "owner": "vipxpert3721@gmail.com",
+ "machine": "Admin-PC",
+ "status": "unclaimed",
+ "aim": "messages and waits the user can rely on: BREAK works, nobody waits for a chat that is not there, every folder is looked in",
+ "brief": "The owner, 2026-12-29: \"I can't type into WAITING NOW.\" and \"No I didn't press N. The prompt is still there.\" and \"Got any message sent to you?\" You built the message redirect; since then 95d3014 made a message to a worktree chat arrive (address.rs home_of, common_of; messages.rs take_in_strays): build on those. Each part its own tested commit, in this order. 1) BREAK: wait_for_messages in msgsend.rs only sleeps (nap) in both loops and never reads a key; enforce.rs _poll_typed already reads the real console by _kbhit/_getwch, so a piped stdin is not the cause: poll it in both loops. Unit-test the word check; only the owner can test real typing, on Windows, so say so. 2) A message to a session nobody works as, or one that is idle, is queued with no blocking wait, and the output lists the sessions that exist in that project. 3) @PING reads only this folder's store: it looks at the mail between projects and the project's other folders too, and says where it looked. 4) --release <session> (enforce.rs session_cli) searches only this folder's sessions, so two keys of the owner's did nothing: find the session in the project's other folders, and say which one it was in. 5) deskguard.rs desk_note_cancel records 'the user answered n (or Esc)' also when a proposal was replaced by a newer one: record what really happened. 6) Resuming a paused worker failed with 'cannot find the path' because its saved log path named the old .git/llm_harness/swarm folder (split.rs is not yours: ask me with @MESSAGE for it). 7) Then look for other readers of sessions, messages, groups and teams that see one folder only, and report them before fixing. If a part needs a file you do not hold, ask me. Report in at most 10 lines when a round is committed, or on a blocker. NOT CARRIED OVER: its branch swarm/harness-leader/msg-redirect holds 5 commit(s) that are not merged here, on Admin-PC.",
+ "created_by": "harness-leader",
+ "role": "worker",
+ "roles": [
+  "worker"
+ ],
+ "lens": "developer",
+ "link": "",
+ "head": "c9a306925ec905e4ea22aa4405ce85ff8abc33f5",
+ "branch": "trust/harness-leader-20261229-175048",
+ "dirty_files": 0,
+ "updated_at": 1798544076.2631197,
+ "job": "developer",
+ "tags": {
+  "stack": [
+   "rust"
+  ],
+  "area": [],
+  "workflow": []
+ },
+ "tags_aim": "messages and waits the user can rely on: BREAK works, nobody waits for a chat that is not there, every folder is looked in",
+ "leader": "harness-leader",
+ "files": {
+  "aim": "delegated by harness-leader: messages and waits the user can rely on: BREAK works, nobody",
+  "paths": [
+   "rust/crates/harness-core/src/engine/r3/msgsend.rs",
+   "rust/crates/harness-core/src/engine/r3/enforce.rs",
+   "rust/crates/harness-core/src/engine/r3/waits.rs",
+   "rust/crates/harness-core/src/engine/r2/deskguard.rs",
+   "rust/crates/harness-core/src/engine/r2/deskchannel.rs",
+   "rust/crates/harness-core/src/engine/suite_ports_desk.rs",
+   "tests/wait_break_test.py",
+   "docs/trees/tree_master.txt#/llm_harness > /rust > /crates > /harness-core > /src > /engine > /r3",
+   "docs/trees/tree_master.txt#/llm_harness > /rust > /crates > /harness-core > /src > /engine > /r2 > deskguard.rs",
+   "docs/trees/tree_master.txt#/llm_harness > /rust > /crates > /harness-core > /src > /engine > /r2 > deskchannel.rs"
+  ]
+ },
+ "prefetch": [
+  "@PROBE /rust/crates/harness-core/src/engine/r3/keep.rs | Lines | 185-235",
+  "@PROBE /rust/crates/harness-core/src/engine/r3/sandbox.rs | Lines | 245-290",
+  "@PROBE /rust/crates/harness-core/src/engine/r3/passreads.rs | Lines | 50-150"
+ ]
+}
