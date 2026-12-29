@@ -1,11 +1,19 @@
 // /llm_harness/rust/crates/harness-mcp/src/run.rs
 //! Per-run workspace identity and path-containment guard.
 
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 use std::fs;
 use std::io;
 use std::path::{Component, Path, PathBuf};
 
 const MAX_SYMLINK_HOPS: usize = 40;
+
+/// Identity and directory layout for one isolated worker run.
+///
+/// `root` is the run's workspace folder; `state` sits beside it, outside the
+/// worker's reachable tree.
+pub const RUN_CONFIG_FILE: &str = "run.json";
 
 /// Identity and directory layout for one isolated worker run.
 ///
@@ -18,7 +26,66 @@ pub struct Run {
     pub state: PathBuf,
 }
 
+/// Server-owned per-run configuration stored at `run.state/run.json`.
+///
+/// Written at run creation time (never editable by the worker).
+/// `edits` reads `checks`; `layers` reads `goal`, `edit_scope`,
+/// `adjustment_prompt`, and `layers_dir`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RunConfig {
+    /// Goal for the run, returned by `brief`.
+    #[serde(default)]
+    pub goal: Option<String>,
+    /// Edit scope for page-revision runs (`level_data_only` or `full_html`).
+    #[serde(default)]
+    pub edit_scope: Option<String>,
+    /// Adjustment prompt for page-revision runs, returned by `brief`.
+    #[serde(default)]
+    pub adjustment_prompt: Option<String>,
+    /// Read-only folder of external layer/rule stores (`--layers <dir>`).
+    #[serde(default)]
+    pub layers_dir: Option<PathBuf>,
+    /// Server-set checks per lowercase file extension without leading dot
+    /// (e.g. `"html" => ["node", "/opt/check.js"]`: element 0 is program, rest are args).
+    #[serde(default)]
+    pub checks: BTreeMap<String, Vec<String>>,
+}
+
+impl RunConfig {
+    /// Path to `run.json` inside `run.state`.
+    pub fn path(run: &Run) -> PathBuf {
+        run.state.join(RUN_CONFIG_FILE)
+    }
+
+    /// Load `run.state/run.json`. Returns `RunConfig::default()` if absent.
+    pub fn load(run: &Run) -> Result<Self, String> {
+        let path = Self::path(run);
+        match fs::read_to_string(&path) {
+            Ok(raw) => serde_json::from_str(&raw)
+                .map_err(|e| format!("invalid run config '{}': {e}", path.display())),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(Self::default()),
+            Err(e) => Err(format!("cannot read run config '{}': {e}", path.display())),
+        }
+    }
+
+    /// Persist this configuration to `run.state/run.json`.
+    pub fn save(&self, run: &Run) -> Result<(), String> {
+        fs::create_dir_all(&run.state)
+            .map_err(|e| format!("cannot create run state dir '{}': {e}", run.state.display()))?;
+        let path = Self::path(run);
+        let body = serde_json::to_string_pretty(self)
+            .map_err(|e| format!("cannot serialize run config: {e}"))?;
+        fs::write(&path, body)
+            .map_err(|e| format!("cannot write run config '{}': {e}", path.display()))
+    }
+}
+
 impl Run {
+    /// Load this run's server-owned configuration from `self.state/run.json`.
+    pub fn load_config(&self) -> Result<RunConfig, String> {
+        RunConfig::load(self)
+    }
+
     /// Resolve a workspace-relative path inside `self.root`.
     ///
     /// Refuses absolute or prefixed paths, any `..` component, NUL bytes, and
@@ -311,5 +378,43 @@ mod tests {
         symlink("loop_b", run.root.join("loop_a")).unwrap();
         symlink("loop_a", run.root.join("loop_b")).unwrap();
         assert!(run.resolve("loop_a").is_err());
+    }
+
+    #[test]
+    fn run_config_missing_returns_default() {
+        let tmp = TempDir::new("cfg-missing");
+        let run = make_run(&tmp.0, "run-cfg-1");
+        assert_eq!(RunConfig::load(&run).unwrap(), RunConfig::default());
+        assert_eq!(run.load_config().unwrap(), RunConfig::default());
+    }
+
+    #[test]
+    fn run_config_save_and_load_roundtrip() {
+        let tmp = TempDir::new("cfg-roundtrip");
+        let run = make_run(&tmp.0, "run-cfg-2");
+        let mut checks = BTreeMap::new();
+        checks.insert(
+            "html".to_string(),
+            vec!["node".to_string(), "/opt/check.js".to_string()],
+        );
+        let cfg = RunConfig {
+            goal: Some("revise level 3".to_string()),
+            edit_scope: Some("level_data_only".to_string()),
+            adjustment_prompt: Some("make jumps easier".to_string()),
+            layers_dir: Some(PathBuf::from("/opt/layers")),
+            checks,
+        };
+        cfg.save(&run).unwrap();
+        assert!(run.state.join(RUN_CONFIG_FILE).is_file());
+        assert!(!run.root.join(RUN_CONFIG_FILE).exists());
+        assert_eq!(RunConfig::load(&run).unwrap(), cfg);
+    }
+
+    #[test]
+    fn run_config_invalid_json_returns_err() {
+        let tmp = TempDir::new("cfg-invalid");
+        let run = make_run(&tmp.0, "run-cfg-3");
+        fs::write(run.state.join(RUN_CONFIG_FILE), "{not valid json").unwrap();
+        assert!(RunConfig::load(&run).is_err());
     }
 }
