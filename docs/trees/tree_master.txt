@@ -1697,6 +1697,11 @@
                     ├── /r1
                         ├── git.rs
                             ├── pystr() (L25-L32)
+                            ├── asked_path() (L40-L42)
+                            ├── asked_ahead() (L45-L48)
+                            ├── footer_reads_on() (L52-L85)
+                            ├── footer_reads_off() (L88-L95)
+                            ├── asked_already() (L98-L109)
                             ├── run_git() (L34-L67)
                             ├── git_blockers() (L69-L72)
                             ├── copy_tree() (L97-L109)
@@ -1713,6 +1718,9 @@
                             ├── unpark_tokens() (L471-L487)
                             └── tests() (L490-L518)
                                 └── git_cache_and_constants() (L496-L517)
+                                    ├── -> CacheOff (L643-L643)
+                                    └── Drop() (L644-L648)
+                                        └── drop() (L645-L647)
                         ├── fileops.rs
                             ├── rx() (L21-L23)
                             ├── head() (L35-L37)
