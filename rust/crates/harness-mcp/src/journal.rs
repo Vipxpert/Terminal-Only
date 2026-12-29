@@ -39,15 +39,12 @@ pub struct LineRange {
     pub end: usize,
 }
 
-/// Snapshot of a single file changed by an applied `scoped_edit` call.
+/// A single file changed by an applied `scoped_edit` call; its texts are blobs under `run.state/blobs`, named by these hashes.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FileChangeRecord {
     pub path: String,
-    /// Full content before the call (`None` if this call created the file).
-    pub before: Option<String>,
+    /// Hash of the content before the call (`None` if this call created the file).
     pub before_hash: Option<String>,
-    /// Full content after the call.
-    pub after: String,
     pub after_hash: String,
     /// 1-based line spans modified/inserted in `after`.
     pub changed_spans: Vec<LineRange>,
@@ -171,6 +168,51 @@ fn journal_path(run: &Run) -> PathBuf {
     run.state.join("journal.json")
 }
 
+/// Cursor files kept per run; older ones are removed, and their cursors answer that they expired.
+pub const CURSOR_KEEP: usize = 64;
+
+fn blob_path(run: &Run, hash: &str) -> PathBuf {
+    run.state.join("blobs").join(hash)
+}
+
+/// Keep `text` once under `run.state/blobs/<sha256>` and return that hash.
+pub fn put_blob(run: &Run, text: &str) -> Result<String, String> {
+    let hash = sha256_hex(text.as_bytes());
+    let path = blob_path(run, &hash);
+    if !path.exists() {
+        write_atomic(&path, text.as_bytes())?;
+    }
+    Ok(hash)
+}
+
+/// Read back a text kept with [`put_blob`].
+pub fn get_blob(run: &Run, hash: &str) -> Result<String, String> {
+    if hash.len() != 64 || !hash.bytes().all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase()) {
+        return Err(format!("invalid blob hash: '{hash}'"));
+    }
+    fs::read_to_string(blob_path(run, hash)).map_err(|e| format!("the journal's text {hash} cannot be read: {e}"))
+}
+
+// Comment (decision): the parts of long answers are kept for the last CURSOR_KEEP answers only, so run.state does not grow without end; an older cursor says it expired instead of failing in silence
+fn prune_cursors(run: &Run, keep_token: &str) {
+    let Ok(dir) = fs::read_dir(run.state.join("cursors")) else {
+        return;
+    };
+    let mut others: Vec<(std::time::SystemTime, PathBuf)> = dir
+        .filter_map(|e| e.ok())
+        .filter_map(|e| Some((e.metadata().and_then(|m| m.modified()).ok()?, e.path())))
+        .filter(|(_, p)| p.file_stem().and_then(|s| s.to_str()) != Some(keep_token))
+        .collect();
+    if others.len() < CURSOR_KEEP {
+        return;
+    }
+    others.sort();
+    let excess = others.len() + 1 - CURSOR_KEEP;
+    for (_, p) in others.into_iter().take(excess) {
+        let _ = fs::remove_file(p);
+    }
+}
+
 fn cursor_path(run: &Run, token: &str) -> PathBuf {
     run.state.join("cursors").join(format!("{token}.json"))
 }
@@ -237,6 +279,7 @@ pub fn paginate_text_with_limit(run: &Run, text: &str, limit: usize) -> Result<P
     let encoded = serde_json::to_vec(&stored)
         .map_err(|e| format!("failed to serialize cursor pages: {e}"))?;
     write_atomic(&cursor_path(run, token), &encoded)?;
+    prune_cursors(run, token);
     page_of(stored, token, 1)
 }
 
@@ -277,7 +320,7 @@ fn parse_cursor(cursor: &str) -> Result<(&str, usize), String> {
 pub fn read_cursor(run: &Run, cursor: &str) -> Result<PagedText, String> {
     let (token, part) = parse_cursor(cursor)?;
     let raw = fs::read(cursor_path(run, token))
-        .map_err(|_| format!("unknown cursor in this run: '{cursor}'"))?;
+        .map_err(|_| format!("unknown or expired cursor in this run (only the last {CURSOR_KEEP} long answers keep their parts): '{cursor}'"))?;
     let stored: CursorFile =
         serde_json::from_slice(&raw).map_err(|e| format!("corrupt cursor file: {e}"))?;
     page_of(stored, token, part)
@@ -384,9 +427,7 @@ mod tests {
             undone: false,
             changes: vec![FileChangeRecord {
                 path: path.into(),
-                before: None,
                 before_hash: None,
-                after: "x".into(),
                 after_hash: sha256_hex(b"x"),
                 changed_spans: vec![],
             }],
@@ -448,5 +489,19 @@ mod tests {
         mark_undone(&r, &ids[2]).unwrap();
         assert!(later_entries_touching(&load_journal(&r).unwrap(), &ids[0], "a.html").is_empty());
         assert!(mark_undone(&r, "E-9999").is_err());
+    }
+
+    #[test]
+    fn texts_are_kept_once_as_blobs_and_old_cursors_expire() {
+        let r = run("blobs");
+        let h = put_blob(&r, "some text").unwrap();
+        assert_eq!((h.clone(), put_blob(&r, "some text").unwrap()), (sha256_hex(b"some text"), h.clone()));
+        assert_eq!(get_blob(&r, &h).unwrap(), "some text");
+        assert!(get_blob(&r, "../journal.json").is_err());
+        for i in 0..CURSOR_KEEP + 5 {
+            paginate_text_with_limit(&r, &format!("text number {i}"), 4).unwrap();
+        }
+        assert_eq!(fs::read_dir(r.state.join("cursors")).unwrap().count(), CURSOR_KEEP);
+        assert!(read_cursor(&r, "0123456789abcdef:1").unwrap_err().contains("expired"));
     }
 }

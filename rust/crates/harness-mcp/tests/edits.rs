@@ -270,3 +270,15 @@ fn two_calls_on_one_run_at_the_same_time_never_mix() {
     assert_eq!(load_journal(&r).unwrap().entries.len(), 9);
     assert!(!r.state.join("edit.lock").exists());
 }
+
+#[test]
+fn the_journal_keeps_hashes_and_the_texts_live_in_blobs() {
+    let r = new_run("blobs");
+    put(&r, "a.txt", "marker-before-7f3\n");
+    let id = edit(&r, one("q1", "a.txt", "marker-before-7f3", "marker-after-9c1")).unwrap()["edit_id"].as_str().unwrap().to_string();
+    let journal = fs::read_to_string(r.state.join("journal.json")).unwrap();
+    assert!(!journal.contains("marker-before-7f3") && !journal.contains("marker-after-9c1"), "{journal}");
+    assert_eq!(fs::read_dir(r.state.join("blobs")).unwrap().count(), 2);
+    undo(&r, &id).unwrap();
+    assert_eq!(read(&r, "a.txt"), "marker-before-7f3\n");
+}

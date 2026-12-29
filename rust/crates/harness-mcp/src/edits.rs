@@ -528,24 +528,34 @@ fn scoped_edit_call(run: &Run, args: &Value) -> Result<Value, String> {
         let now = if kept { f.after.as_deref() } else { f.before.as_deref() };
         hashes.insert(f.rel.clone(), sha(now));
     }
-    let changes: Vec<FileChangeRecord> = if kept {
+    // Comment (order): the texts go into blobs before the journal entry, so no entry ever names a blob that is missing
+    let recorded: Result<Vec<FileChangeRecord>, String> = if kept {
         changed
             .iter()
             .map(|&k| {
                 let f = &files[k];
-                let after = f.after.clone().unwrap_or_default();
-                FileChangeRecord {
+                let after = f.after.as_deref().unwrap_or("");
+                Ok(FileChangeRecord {
                     path: f.rel.clone(),
-                    before_hash: f.before.as_deref().map(|s| journal::sha256_hex(s.as_bytes())),
-                    after_hash: journal::sha256_hex(after.as_bytes()),
-                    changed_spans: changed_spans(f.before.as_deref().unwrap_or(""), &after),
-                    before: f.before.clone(),
-                    after,
-                }
+                    before_hash: f.before.as_deref().map(|b| journal::put_blob(run, b)).transpose()?,
+                    after_hash: journal::put_blob(run, after)?,
+                    changed_spans: changed_spans(f.before.as_deref().unwrap_or(""), after),
+                })
             })
             .collect()
     } else {
-        Vec::new()
+        Ok(Vec::new())
+    };
+    let changes = match recorded {
+        Ok(changes) => changes,
+        Err(why) => {
+            let mut msg = format!("the edit could not be journaled ({why}), so every file went back");
+            for e in restore(&files, &changed) {
+                msg.push_str("; ");
+                msg.push_str(&e);
+            }
+            return Err(msg);
+        }
     };
 
     let mut response = json!({"request_id": request_id, "kept": kept, "lines": lines, "hashes": hashes});
@@ -623,11 +633,13 @@ fn undo_call(run: &Run, args: &Value) -> Result<Value, String> {
             Err(e) if e.kind() == ErrorKind::NotFound => None,
             Err(e) => return Err(format!("cannot read {}: {e}", c.path)),
         };
-        let target = if current.as_deref() == Some(c.after.as_str()) {
-            c.before.clone()
+        let after = journal::get_blob(run, &c.after_hash)?;
+        let before = c.before_hash.as_deref().map(|h| journal::get_blob(run, h)).transpose()?;
+        let target = if current.as_deref() == Some(after.as_str()) {
+            before
         } else {
-            let back = match (&current, &c.before) {
-                (Some(cur), Some(before)) => reverse_in_place(cur, before, &c.after),
+            let back = match (&current, &before) {
+                (Some(cur), Some(before)) => reverse_in_place(cur, before, &after),
                 _ => None,
             };
             if back.is_none() {
