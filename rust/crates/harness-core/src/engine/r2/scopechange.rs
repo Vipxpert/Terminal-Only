@@ -137,9 +137,8 @@ fn todo_notes_since(p: &Value, me: &str, after: f64) -> Vec<String> {
     out
 }
 
-/// The line that holds an @SCOPE whose aim moves away from the one in hand after a new message of the user, until a Todo note of this session written since says where the old work stands; None when it may go on.
-// Comment (decision): owner 2026-12-29: "the message distracted you from the previous task": the chat took up a new request and dropped the work in hand with no word of where it stood. The same aim, a first @SCOPE and a chat with no record of the user's messages (a manual chat) are never held
-fn switch_hold(p: &Value, rec: &Value, me: &str, aim: &str) -> Option<String> {
+/// The time of the user's message that came after the aim in hand was claimed, when this @SCOPE moves to another aim; None for the same aim, a first @SCOPE, or a chat with no record of the user's messages.
+fn switch_moment(rec: &Value, aim: &str) -> Option<f64> {
     let scope = vget(rec, "scope");
     let old = vtext(vget(scope, "aim"));
     if old.trim().is_empty() || same_aim(&old, aim) {
@@ -147,9 +146,31 @@ fn switch_hold(p: &Value, rec: &Value, me: &str, aim: &str) -> Option<String> {
     }
     let since = py_float(vget(scope, "at"));
     let msg = user_message_times(&crate::engine::r3::agentrun::host_session_id()).into_iter().filter(|t| *t > since).fold(f64::NAN, f64::max);
-    if msg.is_nan() {
-        return None;
-    }
+    (!msg.is_nan()).then_some(msg)
+}
+
+/// At a switch to another aim after a new message of the user: the team check's answer for the new work, and one ask for what will need the user.
+// Comment (decision): owner 2026-12-29: "you didn't even consider a swarm" and "The pace rule said to need me first so you don't have to need me later": both run by themselves at the moment the work changes, once per message, so neither rests on the chat's memory
+fn switch_team_check(reg: &Value, me: &str, aim: &str, paths: &[String]) -> Vec<String> {
+    let host = crate::engine::r3::agentrun::host_session_id();
+    let said = crate::engine::r3::said::noted_transcript(&host).and_then(|t| std::fs::read_to_string(t).ok()).and_then(|t| crate::engine::r3::said::user_messages(&t).0.pop());
+    let request = said.map(|s| s.text).filter(|t| !t.trim().is_empty()).unwrap_or_else(|| aim.to_string());
+    let reusable = super::team::find_reusable_chats(reg, me, &BTreeSet::new(), now());
+    let (mode, reason) = super::team::evaluate_requirement(&request, paths, &reusable);
+    vec![
+        format!("=== TEAM CHECK (the work moved to '{}') ===", cprefix(aim, 80)),
+        format!("  Request: {}", cprefix(&request.split_whitespace().collect::<Vec<_>>().join(" "), 300)),
+        format!("  Answer: {mode}: {reason}"),
+        if mode == "team" { "  -> its parts can run side by side: a leader proposes them with '@TEAM propose <id> | <request>'; any other session names the parts to the user in one line".to_string() } else { "  -> one track: go on in this session".to_string() },
+        "  [NEEDS THE USER] before the first slice, name in one batch what this work will need from the user (a trust, a pull or merge, an account, a preference with your default), as [L1-Pace] says, or say that nothing will".to_string(),
+    ]
+}
+
+/// The line that holds an @SCOPE whose aim moves away from the one in hand after a new message of the user, until a Todo note of this session written since says where the old work stands; None when it may go on.
+// Comment (decision): owner 2026-12-29: "the message distracted you from the previous task": the chat took up a new request and dropped the work in hand with no word of where it stood. The same aim, a first @SCOPE and a chat with no record of the user's messages (a manual chat) are never held
+fn switch_hold(p: &Value, rec: &Value, me: &str, aim: &str, moment: Option<f64>) -> Option<String> {
+    let msg = moment?;
+    let old = vtext(vget(vget(rec, "scope"), "aim"));
     let notes = todo_notes_since(p, me, msg);
     let stands = |t: &String| {
         let l = t.to_lowercase();
@@ -339,7 +360,8 @@ pub fn apply_scope_change(p: &mut Value) -> Result<(), String> {
                 println!("  [REFUSED] {why}. Scopes are unchanged, and no file change in this script was applied.");
                 return Ok(());
             }
-            if let Some(line) = switch_hold(p, &rec, &me, &aim) {
+            let moment = switch_moment(&rec, &aim);
+            if let Some(line) = switch_hold(p, &rec, &me, &aim, moment) {
                 p["scope_refused"] = json!(true);
                 FAIL_KINDS.lock().unwrap().insert("scope".to_string());
                 println!("{line}");
@@ -471,6 +493,12 @@ pub fn apply_scope_change(p: &mut Value) -> Result<(), String> {
             let old = vget(&rec, "scope");
             let at = if same_aim(&vtext(vget(old, "aim")), &aim) && truthy(vget(old, "at")) { vget(old, "at").clone() } else { json!(now()) };
             reg[me.as_str()]["scope"] = json!({"aim": aim, "paths": paths, "at": at});
+            if let Some(msg) = moment.filter(|m| py_float(vget(&rec, "team_checked")) != *m) {
+                for l in switch_team_check(&reg, &me, &aim, &paths) {
+                    println!("{l}");
+                }
+                reg[me.as_str()]["team_checked"] = json!(msg);
+            }
             if g(&MODE) == "git" {
                 let (rc_br, cur_br, _) = run_git(&["rev-parse", "--abbrev-ref", "HEAD"]);
                 let cur_br = if rc_br == 0 { cur_br.trim().to_string() } else { String::new() };
