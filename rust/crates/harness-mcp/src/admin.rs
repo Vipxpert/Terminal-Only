@@ -49,6 +49,8 @@ pub struct CreateRunOptions {
     pub edit_scope: Option<String>,
     pub adjustment_prompt: Option<String>,
     pub layers_dir: Option<PathBuf>,
+    pub stack: Option<String>,
+    pub repo: bool,
     pub checks: BTreeMap<String, Vec<String>>,
 }
 
@@ -180,7 +182,9 @@ impl RunStore {
                     }
                 }
                 run.write_file("base.html", &bytes)?;
-                let verified = run.read_file("base.html")?;
+                let verified = run
+                    .read_file("base.html")?
+                    .ok_or_else(|| "workspace/base.html missing after copy".to_string())?;
                 let verified_sha = sha256_hex(&verified);
                 if !ct_eq(verified_sha.as_bytes(), actual.as_bytes()) {
                     return Err("workspace/base.html verification after copy failed".to_string());
@@ -195,6 +199,8 @@ impl RunStore {
                 edit_scope: opts.edit_scope,
                 adjustment_prompt: opts.adjustment_prompt,
                 layers_dir: opts.layers_dir,
+                stack: opts.stack,
+                repo: opts.repo,
                 checks: opts.checks,
             };
             cfg.save(&run)?;
@@ -572,6 +578,14 @@ pub fn run_cli(args: &[String]) -> Result<String, String> {
                 opts.layers_dir = Some(PathBuf::from(need_val(args, i, arg)?));
                 i += 2;
             }
+            "--stack" => {
+                opts.stack = Some(need_val(args, i, arg)?.to_string());
+                i += 2;
+            }
+            "--repo" => {
+                opts.repo = true;
+                i += 1;
+            }
             "--check" => {
                 let spec = need_val(args, i, arg)?;
                 let (ext, cmd) = parse_check_spec(spec)?;
@@ -818,6 +832,8 @@ mod tests {
                     edit_scope: Some("level_data_only".to_string()),
                     adjustment_prompt: Some("raise platform 2 by 20px".to_string()),
                     layers_dir: Some(PathBuf::from("/opt/rules")),
+                    stack: Some("phaser".to_string()),
+                    repo: true,
                     checks: checks.clone(),
                     ..Default::default()
                 },
@@ -826,12 +842,17 @@ mod tests {
             .unwrap();
 
         assert_eq!(created.base_html_sha256.as_deref(), Some(good_sha.as_str()));
-        assert_eq!(created.run.read_file("base.html").unwrap(), html);
+        assert_eq!(
+            created.run.read_file("base.html").unwrap().as_deref(),
+            Some(html.as_slice())
+        );
         let cfg = created.run.load_config().unwrap();
         assert_eq!(cfg.goal.as_deref(), Some("tune jump height"));
         assert_eq!(cfg.edit_scope.as_deref(), Some("level_data_only"));
         assert_eq!(cfg.adjustment_prompt.as_deref(), Some("raise platform 2 by 20px"));
         assert_eq!(cfg.layers_dir, Some(PathBuf::from("/opt/rules")));
+        assert_eq!(cfg.stack.as_deref(), Some("phaser"));
+        assert!(cfg.repo);
         assert_eq!(cfg.checks, checks);
     }
 
