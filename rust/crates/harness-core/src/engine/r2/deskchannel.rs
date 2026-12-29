@@ -42,11 +42,14 @@ pub struct Open {
 }
 
 static WORDS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?m)^\s*@(\w+)[ \t]*(.*)$").unwrap());
-// Comment (invariant): only directives that stay inside their script's own folder are listed; @RUN can touch anything, @GIT_PICK writes another branch, and a word not listed here makes the script run alone
-const IN_FOLDER: [&str; 33] = [
-    "SESSION", "WORKSPACE", "DESK", "SCOPE", "PROBE", "GREP", "FIND", "XREF", "LIST_DIR", "HELP", "MORE", "FILE", "HUNK", "NEW_FILE", "END_NEW_FILE", "TEXT_REPLACE", "DELETE_FILE", "RENAME",
-    "TREE", "NOTE_ADD", "NOTE_EDIT", "NOTE_REMOVE", "MESSAGE", "MSG_ACK", "GIT_STATUS", "GIT_COMPARE", "GIT_COMMIT", "END_GIT_COMMIT", "GIT_PUSH", "GIT_MERGE", "GIT_PULL", "GIT_BRANCH", "GIT_TAG",
+// Comment (invariant): only directives that stay inside their script's own folder are listed; @RUN can touch anything, @GIT_PICK writes another branch, and a word in none of these lists makes the script run alone
+const IN_FOLDER: &[&str] = &[
+    "SCOPE", "FILE", "HUNK", "NEW_FILE", "END_NEW_FILE", "TEXT_REPLACE", "DELETE_FILE", "RENAME", "TREE", "NOTE_ADD", "NOTE_EDIT", "NOTE_REMOVE", "GIT_COMMIT", "END_GIT_COMMIT", "GIT_PUSH", "GIT_MERGE", "GIT_PULL",
+    "GIT_BRANCH", "GIT_TAG",
 ];
+// Comment (decision): owner 2026-12-29 "I've never seen the channel feature comes in play. Press s to switch to another channel prompt. Is it working yet or not?": every script touched its folder, so '@TEAM approve' and a script with only a @MESSAGE stood one behind the other; reading changes nothing, and a message or an ack changes only the mail
+const READS: &[&str] = &["SCRIPT", "SESSION", "WORKSPACE", "DESK", "PROBE", "GREP", "FIND", "XREF", "LIST_DIR", "HELP", "MORE", "PING", "GIT_STATUS", "GIT_COMPARE"];
+const ON_MAIL: &[&str] = &["MESSAGE", "MSG_ACK"];
 
 fn folder(item: &Value, ws: &str) -> String {
     let own = vget(item, "ws");
@@ -99,21 +102,29 @@ fn touch(item: &Value, ws: &str, running: bool) -> Touch {
     }
     let sc = vget(item, "script");
     let script = if truthy(sc) { py_str(sc) } else { String::new() };
-    let (mut alone, mut other) = (false, false);
+    let target = WORDS.captures_iter(&script).find(|m| &m[1] == "WORKSPACE" && !m[2].trim().is_empty()).map_or(dir, |m| norm_real_path(m[2].trim()));
+    let (mut alone, mut in_folder) = (false, false);
     for m in WORDS.captures_iter(&script) {
         let (word, rest) = (&m[1], m[2].trim());
-        alone |= !IN_FOLDER.contains(&word);
-        if word == "WORKSPACE" && !rest.is_empty() {
-            other = true;
-            on.insert(format!("folder {}", norm_real_path(rest)));
+        if READS.contains(&word) {
+            continue;
+        }
+        if ON_MAIL.contains(&word) {
+            on.insert("the mail".to_string());
+        } else if word == "TEAM" && rest.to_lowercase().starts_with("approve") {
+            on.insert("the team".to_string());
+        } else if IN_FOLDER.contains(&word) {
+            in_folder = true;
+        } else {
+            alone = true;
         }
         if word == "GIT_MERGE" {
             let b = rest.split_whitespace().next().unwrap_or("");
             on.insert(format!("branch {}", b.strip_prefix("origin/").unwrap_or(b)));
         }
     }
-    if !other {
-        on.insert(format!("folder {dir}"));
+    if in_folder {
+        on.insert(format!("folder {target}"));
     }
     Touch { alone, on }
 }
@@ -364,5 +375,28 @@ mod tests {
         let all: Vec<(&Value, bool)> = going.iter().map(|g| (g, true)).collect();
         assert!(blocked(&next, &all).is_some());
         assert_eq!(blocked(&next, &all[..2]), None);
+    }
+
+    #[test]
+    fn messages_reads_and_a_team_approval_touch_no_folder() {
+        let edit = ask("1", 1.0, "/tmp/chan-a", "@SCRIPT [C: x]\n@SESSION x | y\n@FILE /a.py");
+        let tell = ask("2", 2.0, "/tmp/chan-a", "@SCRIPT [P: tell]\n@SESSION x | y\n@MESSAGE other:z | hello | wait none");
+        let team = ask("3", 3.0, "/tmp/chan-a", "@SESSION x | y\n@TEAM approve");
+        let read = ask("4", 4.0, "/tmp/chan-a", "@SESSION x | y\n@PROBE /a.py | Lines | 1-5\n@GREP foo | in *.rs");
+        let ack = ask("5", 5.0, "/tmp/chan-a", "@SESSION x | y\n@MSG_ACK M-1 | ok");
+        let c1 = ask("6", 6.0, "/tmp/chan-a", "@GIT_COMMIT fix: a\n/a.py\n@END_GIT_COMMIT");
+        let c2 = ask("7", 7.0, "/tmp/chan-a", "@GIT_COMMIT fix: b\n/b.py\n@END_GIT_COMMIT");
+        for running in [true, false] {
+            for me in [&tell, &team, &read] {
+                assert_eq!(blocked(me, &[(&edit, running)]), None, "{} beside an edit of its folder", me["id"]);
+            }
+            assert_eq!(blocked(&team, &[(&tell, running)]), None, "a message and a team approval");
+            assert_eq!(blocked(&ack, &[(&tell, running)]).as_deref(), Some("2"), "the mail itself goes in order");
+            assert_eq!(blocked(&c2, &[(&c1, running)]).as_deref(), Some("6"), "two commits of one folder still queue");
+        }
+        let t = desk_as_open(&tell, false, "/tmp");
+        assert!(!t.runs.alone && t.runs.on.contains("the mail") && !t.runs.on.iter().any(|n| n.starts_with("folder ")), "{:?}", t.runs);
+        assert!(desk_as_open(&ask("8", 8.0, "/tmp/chan-a", "@TEAM disband"), false, "/tmp").runs.alone, "what is not known still runs alone");
+        assert!(desk_as_open(&ask("9", 9.0, "/tmp/chan-a", "@MESSAGE z | hi\n@RUN make"), false, "/tmp").runs.alone);
     }
 }
