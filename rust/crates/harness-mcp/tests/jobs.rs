@@ -16,7 +16,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 static TMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 
@@ -78,6 +78,7 @@ struct FakeState {
     timeout_next_run_after_start: bool,
     fail_next_run_without_start: bool,
     run_delay_ms: u64,
+    stop_delay_ms: u64,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -110,6 +111,26 @@ impl FakeDocker {
             .count()
     }
 
+    fn logs_call_count(&self) -> usize {
+        self.state
+            .lock()
+            .unwrap()
+            .calls
+            .iter()
+            .filter(|c| c.first().map(|s| s.as_str()) == Some("logs"))
+            .count()
+    }
+
+    fn stop_call_count(&self) -> usize {
+        self.state
+            .lock()
+            .unwrap()
+            .calls
+            .iter()
+            .filter(|c| c.first().map(|s| s.as_str()) == Some("stop"))
+            .count()
+    }
+
     fn append_output(&self, container_name: &str, stdout: &[u8], stderr: &[u8]) {
         let mut st = self.state.lock().unwrap();
         let c = st.containers.get_mut(container_name).expect("container exists");
@@ -138,10 +159,10 @@ impl DockerRunner for FakeDocker {
         let delay = {
             let mut st = self.state.lock().unwrap();
             st.calls.push(args.to_vec());
-            if args.first().map(|s| s.as_str()) == Some("run") {
-                st.run_delay_ms
-            } else {
-                0
+            match args.first().map(|s| s.as_str()) {
+                Some("run") => st.run_delay_ms,
+                Some("stop") => st.stop_delay_ms,
+                _ => 0,
             }
         };
         if delay > 0 {
@@ -1146,4 +1167,145 @@ fn log_save_failure_keeps_container_until_retry_succeeds_or_cap_reached() {
         .error
         .as_deref()
         .is_some_and(|e| e.contains("failed to save container logs")));
+}
+
+#[test]
+fn two_concurrent_job_stops_serialize_under_run_lock_and_save_logs_once() {
+    let tmp = TempDir::new("concurrent-stops");
+    let run = make_run(&tmp.0, "run-2stops");
+    let catalog = make_catalog(&tmp.0);
+    let docker = FakeDocker::new();
+
+    let started = job_start_with(
+        &run,
+        &catalog,
+        &JobStartRequest {
+            request_id: "req-2stops".into(),
+            job: "repo_build".into(),
+            paths: BTreeMap::new(),
+        },
+        &docker,
+        1000,
+    )
+    .unwrap();
+    docker.append_output(&started.job.container_name, b"final stdout\n", b"final stderr\n");
+    docker.state.lock().unwrap().stop_delay_ms = 60;
+
+    let (r1, d1, j1) = (run.clone(), docker.clone(), started.job.job_id.clone());
+    let (r2, d2, j2) = (run.clone(), docker.clone(), started.job.job_id.clone());
+
+    let h1 = std::thread::spawn(move || {
+        job_stop_with(
+            &r1,
+            &JobStopRequest { job_id: j1, cursor: None, max_bytes: None },
+            &d1,
+            1010,
+        )
+    });
+    let h2 = std::thread::spawn(move || {
+        job_stop_with(
+            &r2,
+            &JobStopRequest { job_id: j2, cursor: None, max_bytes: None },
+            &d2,
+            1010,
+        )
+    });
+
+    let res1 = h1.join().unwrap().unwrap();
+    let res2 = h2.join().unwrap().unwrap();
+    for res in [&res1, &res2] {
+        assert_eq!(res.state, JobState::Stopped);
+        assert_eq!(res.stdout, "final stdout\n");
+        assert_eq!(res.stderr, "final stderr\n");
+    }
+    assert_eq!(docker.stop_call_count(), 1);
+    assert_eq!(docker.logs_call_count(), 1);
+    assert_eq!(docker.rm_call_count(), 1);
+
+    let rec_path = run
+        .state
+        .join("jobs")
+        .join("records")
+        .join(format!("{}.json", started.job.job_id));
+    let rec: serde_json::Value = serde_json::from_slice(&fs::read(rec_path).unwrap()).unwrap();
+    assert_eq!(rec["logs_saved"], true);
+    assert_eq!(rec["container_removed"], true);
+}
+
+#[test]
+fn status_call_during_slow_start_answers_within_one_second() {
+    let tmp = TempDir::new("slow-start-status");
+    let run = make_run(&tmp.0, "run-slow");
+    let catalog = make_catalog(&tmp.0);
+    let docker = FakeDocker::new();
+
+    let j1 = job_start_with(
+        &run,
+        &catalog,
+        &JobStartRequest {
+            request_id: "req-fast".into(),
+            job: "repo_build".into(),
+            paths: BTreeMap::new(),
+        },
+        &docker,
+        1000,
+    )
+    .unwrap();
+    docker.append_output(&j1.job.container_name, b"j1 running\n", b"");
+
+    // Second job simulates a slow docker run (1.5s) while lock must be free.
+    docker.state.lock().unwrap().run_delay_ms = 1500;
+    let (r_bg, c_bg, d_bg) = (run.clone(), catalog.clone(), docker.clone());
+    let slow_handle = std::thread::spawn(move || {
+        job_start_with(
+            &r_bg,
+            &c_bg,
+            &JobStartRequest {
+                request_id: "req-slow".into(),
+                job: "package_networks".into(),
+                paths: BTreeMap::new(),
+            },
+            &d_bg,
+            1005,
+        )
+    });
+
+    // Wait until the slow docker run has actually been entered (lock already released).
+    let wait_start = Instant::now();
+    while docker.run_call_count() < 2 && wait_start.elapsed() < Duration::from_secs(2) {
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert_eq!(docker.run_call_count(), 2);
+
+    let t0 = Instant::now();
+    let st1 = job_status_with(
+        &run,
+        &JobStatusRequest { job_id: j1.job.job_id.clone(), cursor: None, max_bytes: None },
+        &docker,
+        1006,
+    )
+    .unwrap();
+    let slow_jid = derive_job_id(&run.id, "req-slow");
+    let st2 = job_status_with(
+        &run,
+        &JobStatusRequest { job_id: slow_jid.clone(), cursor: None, max_bytes: None },
+        &docker,
+        1006,
+    )
+    .unwrap();
+    let elapsed = t0.elapsed();
+
+    assert_eq!(st1.state, JobState::Running);
+    assert_eq!(st1.stdout, "j1 running\n");
+    assert_eq!(st2.state, JobState::Running);
+    assert!(
+        elapsed < Duration::from_secs(1),
+        "job_status took {:?} while slow docker run was in progress",
+        elapsed
+    );
+
+    let started2 = slow_handle.join().unwrap().unwrap();
+    assert_eq!(started2.job.job_id, slow_jid);
+    assert_eq!(started2.job.state, JobState::Running);
+    assert!(started2.job.container_id.is_some());
 }
