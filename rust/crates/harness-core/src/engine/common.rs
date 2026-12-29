@@ -128,13 +128,35 @@ pub fn dumps(v: &Value, indent: Option<usize>, sort_keys: bool) -> String {
     out
 }
 
+thread_local! {
+    static HELD_READS: std::cell::RefCell<Option<std::collections::HashMap<std::path::PathBuf, Value>>> = const { std::cell::RefCell::new(None) };
+}
+const HELD_NAMES: &[&str] = &["sessions.json", "agent_turn.json", "contracts.json", "git.json"];
+
+/// While on (the footer prints), this thread reads the registry and its companions once each and answers from memory after that.
+// Comment (constraint): a run opened sessions.json 99 times, and on an SSHFS drive each open is several round trips (2026-12-29). A read under a harness lock always goes to the file, since what is read there is changed and saved back, and a held copy would undo another run's change
+pub fn hold_reads(on: bool) {
+    HELD_READS.with(|h| *h.borrow_mut() = on.then(Default::default));
+}
+
 /// harness.py load_json: the parsed file, or `default` when it is missing or unreadable after a few tries.
 pub fn load_json(path: &Path, default: Value) -> Value {
+    let holds = path.file_name().and_then(|n| n.to_str()).is_some_and(|n| HELD_NAMES.contains(&n)) && crate::engine::r2::LOCK_DEPTH.load(std::sync::atomic::Ordering::SeqCst) == 0;
+    if holds {
+        if let Some(v) = HELD_READS.with(|h| h.borrow().as_ref().and_then(|m| m.get(path).cloned())) {
+            return v;
+        }
+    }
     for attempt in 0..6u64 {
         match fs::read_to_string(path) {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => return default,
             Ok(s) => match serde_json::from_str(&s) {
-                Ok(v) => return v,
+                Ok(v) => {
+                    if holds {
+                        HELD_READS.with(|h| h.borrow_mut().as_mut().map(|m| m.insert(path.to_path_buf(), Value::clone(&v))));
+                    }
+                    return v;
+                }
                 Err(_) if attempt == 5 => return default,
                 Err(_) => {}
             },
@@ -161,19 +183,21 @@ pub static TEST_RENAME_FAIL: std::sync::atomic::AtomicBool = std::sync::atomic::
 
 /// save_json without the hook.
 pub fn save_json_raw(path: &Path, v: &Value) -> Result<(), String> {
+    HELD_READS.with(|h| h.borrow_mut().as_mut().map(|m| m.clear()));
     #[cfg(test)]
     if TEST_SAVE_FAIL.load(std::sync::atomic::Ordering::SeqCst) {
         return Err("sshfs said no".into());
-    }
-    if let Some(d) = path.parent() {
-        if !d.as_os_str().is_empty() {
-            crate::storage::make_dirs(d).map_err(|e| format!("{e} (making the folder {})", d.display()))?;
-        }
     }
     let text = dumps(v, Some(1), false);
     let tmp = std::path::PathBuf::from(format!("{}.{}.tmp", path.display(), std::process::id()));
     // Comment (decision): owner 2026-12-24: a prompt in Antigravity was held back by a bare 'Access is denied. (os error 5)': the temporary file got one try where the replace gets 60, and nothing said which file it was. Windows refuses a file for a moment while a scanner or another program has it open; and where a folder takes no new file, the target itself may still be writable, so the write below is tried before giving up
     let mut made = fs::write(&tmp, text.as_bytes());
+    if made.as_ref().is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound) {
+        if let Some(d) = path.parent().filter(|d| !d.as_os_str().is_empty()) {
+            crate::storage::make_dirs(d).map_err(|e| format!("{e} (making the folder {})", d.display()))?;
+        }
+        made = fs::write(&tmp, text.as_bytes());
+    }
     for _ in 0..20 {
         if !cfg!(windows) || !made.as_ref().is_err_and(|e| matches!(e.raw_os_error(), Some(5) | Some(32) | Some(33))) {
             break;

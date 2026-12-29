@@ -131,7 +131,7 @@ impl Drop for FileLock {
         lock_time_note(&self.path, &self.by, (self.t1 - self.t0).as_secs_f64(), self.t1.elapsed().as_secs_f64());
         if LOCK_DEPTH.load(Ordering::SeqCst) == 0 && TREE_PENDING.load(Ordering::SeqCst) {
             TREE_PENDING.store(false, Ordering::SeqCst);
-            flush_session_tree();
+            super::treepage::request_session_tree();
         }
     }
 }
@@ -177,6 +177,7 @@ pub fn file_lock(path: &str, by: &str) -> Result<FileLock, String> {
 
 /// Give an unnumbered script the next free number, atomically across concurrent harness processes.
 pub fn assign_number(p: &mut Value, state: &mut Value) -> Result<(), String> {
+    super::treepage::session_tree_beside();
     {
         let _lock = state_lock("assign_number")?;
         let sp = state_path();

@@ -38,6 +38,7 @@ pub fn print_footer(state: &Value) -> Result<Value, String> {
     // Comment (decision): every early exit ends with print_footer, while a normal run prints the session state before it; the flag set by print_sessions keeps a normal run from printing it twice
     show_state_if_missing()?;
     *_FOOTER_GIT.lock().unwrap() = Some(Default::default());
+    hold_reads(true);
     print_footer_body(Some(state));
     cases_auto_open(state);
     print_unfinished_report();
@@ -45,7 +46,9 @@ pub fn print_footer(state: &Value) -> Result<Value, String> {
     print_auto_line(state);
     print_context_ledger();
     glossary_commit();
+    hold_reads(false);
     *_FOOTER_GIT.lock().unwrap() = None;
+    finish_session_tree();
     Ok(Value::Null)
 }
 

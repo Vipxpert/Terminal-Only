@@ -53,6 +53,42 @@ def main():
         os.utime(recs[0], (then + 5, then + 5))
         out = run("@LIST_DIR / | 2")
         check("a record with another time is", not held(out), out)
+
+    def git(*a, **more):
+        subprocess.run(["git", "-C", ws] + list(a), check=True, env=dict(env, **more), stdout=subprocess.DEVNULL)
+
+    def change(old, new):
+        return run("@TEXT_REPLACE /a.py", "=== OLD ===", "x = %d" % old, "=== NEW ===", "x = %d" % new, "=== END ===")
+
+    def age(seconds):
+        for d, _, names in os.walk(base):
+            for n in names:
+                if os.path.basename(d) == "history" and n.endswith(".json"):
+                    then = time.time() - seconds
+                    os.utime(os.path.join(d, n), (then, then))
+
+    out = change(2, 3)
+    check("a new change counts", held(out), out)
+    age(100)
+    git("commit", "-qam", "the change")
+    with open(os.path.join(ws, "a.py"), "a") as f:
+        f.write("y = 1\n")
+    out = run("@LIST_DIR / | 1")
+    check("a change committed since does not, though the file was edited again by hand", not held(out), out)
+    out = change(3, 4)
+    check("a change after that commit counts", held(out), out)
+    with open(os.path.join(ws, "b.py"), "w") as f:
+        f.write("b = 1\n")
+    git("add", "b.py")
+    git("commit", "-qm", "another file")
+    out = run("@LIST_DIR / | 2")
+    check("a commit of another file changes nothing for it", held(out), out)
+    age(100)
+    git("commit", "-qa", "--amend", "-m", "both files")
+    with open(os.path.join(ws, "a.py"), "a") as f:
+        f.write("z = 1\n")
+    out = run("@LIST_DIR / | 1")
+    check("a commit that replaced the last one is seen", not held(out), out)
     shutil.rmtree(base, ignore_errors=True)
     print("record index: %d/%d checks passed" % (sum(RESULTS), len(RESULTS)))
     return 0 if all(RESULTS) else 1

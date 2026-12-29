@@ -265,25 +265,57 @@ pub fn journal() -> Vec<Journaled> {
     out
 }
 
-/// When rel was last committed, in seconds since 1970; 0 when it never was. Kept per commit, since a commit's history does not change.
-fn last_commit(rel: &str) -> f64 {
+/// When rel was last committed, in seconds since 1970; 0 when that was before `oldest` (the oldest script record that asks). Kept per commit, and brought up to date from the commits made since.
+fn last_commit(rel: &str, oldest: f64) -> f64 {
+    // Comment (constraint): git was asked once per file, and a file whose last commit is old makes it walk the whole history: 0.6 to 13.5 s each on an SSHFS drive (2026-12-29). One read of the commits since the oldest record answers for every file: a file not in it was committed before any record, so each record is newer
     let head = run_git(&["rev-parse", "--verify", "--quiet", "HEAD"]).1.trim().to_string();
     let here = std::env::current_dir().map(|d| d.to_string_lossy().into_owned()).unwrap_or_default();
     let path = super::filecache::cache_path("commits", &here);
     let mut kept = load_json(&path, json!({}));
-    if head.is_empty() || vget(&kept, "head").as_str() != Some(&head) {
-        kept = json!({"head": head, "at": {}});
+    if head.is_empty() {
+        return 0.0;
     }
-    if let Some(t) = vget(vget(&kept, "at"), rel).as_f64() {
-        return t;
-    }
-    let (rc, out, _) = run_git(&["log", "-1", "--format=%ct", "--", rel]);
-    let t: f64 = if rc == 0 { out.trim().parse().unwrap_or(0.0) } else { 0.0 };
-    if rc == 0 && !head.is_empty() {
-        kept["at"][rel] = json!(t);
+    let was = vget(&kept, "head").as_str().unwrap_or("").to_string();
+    let reaches = vget(&kept, "since").as_f64().is_some_and(|s| s <= oldest);
+    if was != head || !reaches {
+        let onward = reaches && !was.is_empty() && run_git(&["merge-base", "--is-ancestor", &was, &head]).0 == 0;
+        let since = if onward { vget(&kept, "since").as_f64().unwrap_or(0.0) } else { (oldest - 1.0).max(0.0).floor() };
+        let part = if onward { format!("{was}..{head}") } else { format!("--since={} +0000", since as i64) };
+        let (rc, out, _) = run_git(&["log", "-z", "-c", "--relative", "--name-only", "--format=%x01%ct", &part]);
+        if rc != 0 {
+            return run_git(&["log", "-1", "--format=%ct", "--", rel]).1.trim().parse().unwrap_or(0.0);
+        }
+        let mut at = if onward { vget(&kept, "at").as_object().cloned().unwrap_or_default() } else { Default::default() };
+        for (name, t) in commit_times(&out) {
+            at.insert(name, json!(t));
+        }
+        kept = json!({"head": head, "since": since, "at": at});
         let _ = save_json_raw(&path, &kept);
     }
-    t
+    vget(vget(&kept, "at"), rel).as_f64().unwrap_or(0.0)
+}
+
+/// Each file named by 'git log -z --name-only --format=%x01%ct' with the time of the newest commit that names it.
+fn commit_times(out: &str) -> std::collections::BTreeMap<String, f64> {
+    let (mut at, mut t) = (std::collections::BTreeMap::new(), 0.0);
+    for part in out.split(['\0', '\n']).filter(|p| !p.is_empty()) {
+        match part.strip_prefix('\u{1}') {
+            Some(n) => t = n.trim().parse().unwrap_or(0.0),
+            None => {
+                at.entry(part.to_string()).or_insert(t);
+            }
+        }
+    }
+    at
+}
+
+#[cfg(test)]
+mod commit_times_tests {
+    #[test]
+    fn a_file_gets_the_time_of_its_newest_commit() {
+        let at = super::commit_times("\u{1}300\0\nsrc/a.py\0b c.py\0\0\u{1}200\0\nsrc/a.py\0d.py\0");
+        assert_eq!((at["src/a.py"], at["b c.py"], at["d.py"], at.len()), (300.0, 300.0, 200.0, 3));
+    }
 }
 
 /// Sessions whose journaled scripts changed rel after its last commit, while rel still has uncommitted changes (git workspaces only).
@@ -305,7 +337,7 @@ pub fn uncommitted_sessions(rel: &str) -> BTreeSet<String> {
     if touched.is_empty() {
         return BTreeSet::new();
     }
-    let since = last_commit(rel);
+    let since = last_commit(rel, journal().iter().map(|j| j.at).fold(f64::MAX, f64::min));
     touched.into_iter().filter(|j| j.at > since).map(|j| j.session).collect()
 }
 

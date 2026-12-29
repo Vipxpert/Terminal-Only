@@ -13,7 +13,7 @@ use super::{CURRENT_SESSION, LOCK_DEPTH, SESSIONS_SHOWN, TREE_PENDING, _FOOT_CTX
 use crate::engine::common::*;
 use serde_json::{json, Value};
 use std::path::Path;
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{LazyLock, Mutex};
 
 // Comment (workaround): the template bodies are copied verbatim from harness.py into the .txt files beside this one; the harness writes a '# /<project>/<path>' header as each file's first line, so it is dropped here
@@ -98,10 +98,44 @@ pub fn session_tree_after_save(path: &str, obj: &Value) {
     }
 }
 
-/// Writes the session tree now, or, while this process holds a harness lock, once the last one is released.
+static TREE_BESIDE: AtomicBool = AtomicBool::new(false);
+static TREE_TIMER: AtomicBool = AtomicBool::new(false);
+static TREE_WRITER: Mutex<()> = Mutex::new(());
+
+/// From here until finish_session_tree, changes of the registry reach the page from a thread beside the run, several at once.
+pub fn session_tree_beside() {
+    // Comment (constraint): a run saves the registry about 8 times and wrote the page after each, while its chat waited: over half a second each on an SSHFS drive (2026-12-29). A run started by the desk prints no footer, which is where the last write is made, so it keeps writing at once
+    if !cfg!(test) && std::env::var("LLM_HARNESS_DESK_SESSION").map_or(true, |s| s.is_empty()) {
+        TREE_BESIDE.store(true, Ordering::SeqCst);
+    }
+}
+
+fn write_pending_tree() {
+    let _one = TREE_WRITER.lock().unwrap_or_else(|e| e.into_inner());
+    if TREE_PENDING.swap(false, Ordering::SeqCst) {
+        flush_session_tree();
+    }
+}
+
+/// Writes what the page still lacks; returns once no thread is writing it, so the process may end.
+pub fn finish_session_tree() {
+    TREE_BESIDE.store(false, Ordering::SeqCst);
+    write_pending_tree();
+}
+
+/// Writes the session tree now; while this process holds a harness lock, once the last one is released; in a script's run, from a thread shortly after.
 pub fn request_session_tree() {
     if LOCK_DEPTH.load(Ordering::SeqCst) > 0 {
         TREE_PENDING.store(true, Ordering::SeqCst);
+    } else if TREE_BESIDE.load(Ordering::SeqCst) {
+        TREE_PENDING.store(true, Ordering::SeqCst);
+        if !TREE_TIMER.swap(true, Ordering::SeqCst) {
+            std::thread::spawn(|| {
+                std::thread::sleep(std::time::Duration::from_millis(700));
+                TREE_TIMER.store(false, Ordering::SeqCst);
+                write_pending_tree();
+            });
+        }
     } else {
         flush_session_tree();
     }
