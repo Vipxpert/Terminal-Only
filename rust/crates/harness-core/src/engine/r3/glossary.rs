@@ -115,6 +115,7 @@ pub fn session_l1_anchor(state: Option<&Value>, rotate: bool, bump_turn: bool, p
     if cs.is_empty() || g(&HARNESS_DIR).is_empty() {
         return Ok((String::new(), 0, String::new()));
     }
+    transcript_compaction_once();
     let _lock = state_lock("session_l1_anchor")?;
     let mut reg = load_json(Path::new(&sessions_path()), json!({}));
     let Some(rec) = reg.get_mut(&cs).filter(|r| r.is_object()) else { return Ok((String::new(), 0, String::new())) };
@@ -182,6 +183,8 @@ pub fn glossary_window() -> (String, BTreeSet<String>) {
         }
     }
     let (mut win, mut done) = (String::new(), BTreeSet::new());
+    // Comment (order): the footer's first session lines ask for the window before print_footer_body reads compacted_reason, so a compaction the transcript shows is marked here, before anything decides what to print
+    transcript_compaction_once();
     if !key.0.is_empty() && !g(&HARNESS_DIR).is_empty() && compact_on() && !key.1 {
         let rec = vget(&load_json(Path::new(&sessions_path()), json!({})), &key.0).clone();
         let anc = vtext(vget(&rec, "l1_anchor"));
@@ -541,6 +544,8 @@ pub fn compacted_cli() -> Result<(), String> {
     // Comment (decision): PM-356 cause (2): the hook runs in the main folder while the chat's session lives in a worktree's registry, so it marked nothing and still said the next run would restore the rules; the other checkouts are searched for the host id too
     let mut elsewhere: Vec<String> = vec![];
     if let Some(h) = &host {
+        // Comment (invariant): every checkout's state lock is the one state.lock in the shared folder, so holding it keeps a run in a worktree from saving its registry over this mark
+        let _lock = state_lock("compacted_cli elsewhere")?;
         for (folder, state) in crate::engine::r3::messages::sibling_checkouts() {
             let path = Path::new(&state).join("sessions.json");
             let mut sreg = load_json(&path, json!({}));
@@ -566,6 +571,57 @@ pub fn compacted_cli() -> Result<(), String> {
         println!("COMPACTED: marked {} ({reason}); the next run of each restores full L1 and reports the reason.", all.join("; "));
     }
     Ok(())
+}
+
+/// A compaction the host's hook did not record: the chat's own transcript (noted by the prompt hook) got a summary line since this session's last look, so the session is marked as the hook would mark it. Reads only the bytes added since that look.
+// Comment (decision): 2026-12-29: the compactions before S-10883 and S-10925 left no mark in any checkout (the hook did not run, or failed where only the host's hidden stderr saw it), and the chat worked 11 scripts without its rules; the transcript is the chat's own record, so a missing hook no longer loses them
+pub fn transcript_compaction() {
+    let cs = cur_session();
+    let host = crate::engine::r3::agentrun::host_session_id();
+    if cs.is_empty() || host.is_empty() || g(&HARNESS_DIR).is_empty() {
+        return;
+    }
+    let Some(path) = crate::engine::r3::said::noted_transcript(&host) else { return };
+    let Ok(len) = std::fs::metadata(&path).map(|m| m.len()) else { return };
+    let Ok(_lock) = state_lock("transcript_compaction") else { return };
+    let mut reg = load_json(Path::new(&sessions_path()), json!({}));
+    let Some(rec) = reg.get_mut(&cs).filter(|r| r.is_object() && r["host_session_id"] == host.as_str()) else { return };
+    let pos = py_int(vget(rec, "transcript_pos"));
+    // Comment (invariant): a first look, another transcript or a shorter file starts at the end, so a summary from before this session's rules print never counts
+    let fresh = vtext(vget(rec, "transcript_seen")) != path || pos < 0 || pos as u64 > len;
+    if !fresh && pos as u64 == len {
+        return;
+    }
+    let found = !fresh && read_from(&path, pos as u64).is_some_and(|t| SUMMARY.is_match(&t));
+    rec["transcript_seen"] = json!(path);
+    rec["transcript_pos"] = json!(len);
+    if found && !truthy(vget(rec, "compacted_reason")) {
+        mark_compacted(&mut reg, &[cs], "the chat's transcript shows a compaction that the host hook did not record | High");
+    }
+    let _ = save_json(Path::new(&sessions_path()), &reg);
+}
+
+static SUMMARY: LazyLock<regex::Regex> = LazyLock::new(|| regex::Regex::new(r#""isCompactSummary"\s*:\s*true"#).unwrap());
+
+/// transcript_compaction, at most once per session in a run.
+fn transcript_compaction_once() {
+    static DONE: Mutex<Vec<String>> = Mutex::new(Vec::new());
+    let cs = cur_session();
+    if cs.is_empty() || DONE.lock().unwrap().contains(&cs) {
+        return;
+    }
+    DONE.lock().unwrap().push(cs);
+    transcript_compaction();
+}
+
+/// The text of a file from a byte position to its end, or None when it cannot be read.
+fn read_from(path: &str, pos: u64) -> Option<String> {
+    use std::io::{Read, Seek, SeekFrom};
+    let mut f = std::fs::File::open(path).ok()?;
+    f.seek(SeekFrom::Start(pos)).ok()?;
+    let mut buf = vec![];
+    f.read_to_end(&mut buf).ok()?;
+    Some(String::from_utf8_lossy(&buf).into_owned())
 }
 
 /// Marks sessions of a registry as compacted: their anchors go, so their next run prints the rules in full and says why.
