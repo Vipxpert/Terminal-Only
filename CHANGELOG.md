@@ -4,6 +4,14 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- fix(messages): an Antigravity chat that ends its turn with `@WAIT_MSG inbox` in the background is woken by a message; the harness asks you to type there only when the chat is not listening.
+- fix(scope): an aim change after the host woke the chat with a notice (a background command ended) is no longer held: the switch guard and its team check read the user's own messages from the transcript, as `@SAID` does.
+- feat(team): when the work moves to another aim after a new message of the user, the team check runs by itself once on that message, counts a new crate beside two small fixes as separate parts, and asks once what the work will need from the user.
+- fix(desk): requests that only send messages, read or approve a team no longer wait behind the folder's other requests; they can be answered side by side and `s` switches between them.
+- feat(scope): switching to another aim after a new message of the user is held, with one line saying what is missing, until a Todo note of the session written since names the old work's last result and next step; the same aim, a first `@SCOPE` and a manual chat are never held.
+- fix(messages): a message to a session no chat reads now no longer holds its sender in a wait; it stays in that session's mailbox, and the output lists the sessions in every folder of that project.
+- fix(compaction): after a compaction the host hook did not record, the next run still gives the full rules and the to-do notes back, read from the chat's own transcript; `--compacted` holds the shared lock while it marks the other checkouts.
+- fix(messages): typing `BREAK` (or `BREAK <id>`) and Enter while a message wait shows `WAITING NOW` now ends that wait.
 - fix(rules): the rule behind "I'm back" and "bring the work back" shows its steps only while they are being done, and goes back to its condition by itself after the pull; a case line can name what closes it (`closes on:`), and the new case `layered-writing` says what "brief" means whenever a chat writes or changes a rule, note or skill.
 - fix(git): a pull or merge is no longer refused because of a chat that is idle, and the refusal names what each active chat holds; the edit that settles a merge conflict is no longer refused for a third branch that changed the same file; `--allow-parked` works in a worktree.
 - fix(desk): a git command the harness would refuse is refused before the user is asked, with the directive to use; `@GIT_PUSH <branch>` from the wrong folder names the right one, and the help says it pushes the checkpoint's base branch; each request of a script shows its own recommendation; a chat keeps its role in the project's other worktrees.
