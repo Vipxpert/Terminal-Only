@@ -150,7 +150,7 @@ pub fn desk_queue_review() -> Option<Value> {
     }
     let ws = cwd();
     // Comment (decision): 2026-12-29: a merge landed 3 s after the owner pressed c, and found that review, still running, as the one waiting, so no review of its own was opened; a review whose answer runs no longer counts as waiting
-    let waiting = desk_pending(&session).into_iter().find(|it| vget(it, "script").as_str() == Some("@DESK --trust review") && !desk_claim_live(it, None));
+    let waiting = desk_pending(&session).into_iter().find(|it| vget(it, "script").as_str() == Some("@DESK --trust review") && !review_being_answered(it));
     let item = match waiting {
         Some(i) => i,
         None => {
@@ -161,6 +161,16 @@ pub fn desk_queue_review() -> Option<Value> {
     };
     desk_open(&session, &ws);
     Some(item)
+}
+
+/// Whether the owner's answer to a review runs now: its runner holds a live claim, or a key was pressed on it in the last 30 s and the runner is still starting.
+// Comment (order): the tab writes 'answered' into the item at the key (desk_mark_answer) and the spawned runner writes its claim about 1 s later (desk_act); a commit in that gap found the review as waiting, so the 30 s window covers the start, and a runner that never started lets the review wait again after it
+pub fn review_being_answered(item: &Value) -> bool {
+    if desk_claim_live(item, None) {
+        return true;
+    }
+    let fresh = std::fs::metadata(desk_item_path(item)).and_then(|m| m.modified()).ok().and_then(|m| m.elapsed().ok()).map(|d| d.as_secs_f64() < 30.0).unwrap_or(false);
+    truthy(vget(item, "answered")) && fresh
 }
 
 pub fn desk_crash_path(session: &str) -> String {

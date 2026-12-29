@@ -150,6 +150,21 @@ def commit_while_answering(p):
     finally:
         holder.kill()
         holder.wait()
+    # Comment: the tab writes 'answered' into the item at the key and the runner's claim follows about a second later; a commit in that gap gets its own review too
+    # the first review's answer ended: it gets its result, and its claim goes
+    with open(first[0][0][:-5] + ".done.json", "w") as f:
+        json.dump({"state": "ran", "exit": 0, "at": time.time()}, f)
+    os.remove(claim)
+    left = waiting_reviews(p.base)
+    if len(left) != 1:
+        check("one review waits after the first answer ended", False, left)
+        return
+    path, it = left[0]
+    it["answered"] = "the key came 1.0s after the script showed"
+    with open(path, "w", encoding="utf-8") as f:
+        json.dump(it, f)
+    out = p.commit("d.txt", "third", "@DESK --recommend k | third")
+    check("a commit between the owner's key and the runner's claim gets a review of its own", len(waiting_reviews(p.base)) == 2, "%s\n%s" % (out, waiting_reviews(p.base)))
 
 
 def y_beside_trust(p):
