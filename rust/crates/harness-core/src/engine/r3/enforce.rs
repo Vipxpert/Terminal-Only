@@ -357,6 +357,22 @@ pub fn session_cli(flag: &str) -> Result<(), String> {
         println!("usage: harness.py --workspace <project folder> {flag} <session>{}", if err.is_empty() { String::new() } else { format!(" | {err}") });
         return Ok(());
     }
+    // Comment (decision): owner 2026-12-29: '@DESK --release port-r1' answered "no session named port-r1", since its record sat in another checkout's registry; a name not recorded here is looked up in the project's other folders and released there only when exactly one holds it, so two records of one name never lose the wrong one
+    if load_json(Path::new(&sessions_path()), json!({})).get(&sess).is_none() {
+        let found = session_folders(&sess);
+        if found.len() > 1 {
+            println!("session {sess} is not recorded in this folder but in {} others: {}; nothing changed, since releasing one could end the other: release it from the folder it belongs to", found.len(), found.join(", "));
+            return Ok(());
+        }
+        if let Some(f) = found.first() {
+            let err = enter_workspace(Some(f));
+            if !err.is_empty() {
+                println!("session {sess} is recorded in the folder {f}, which could not be entered: {err}; nothing changed");
+                return Ok(());
+            }
+            println!("session {sess} is recorded in the folder {f}, not here, so it is released there");
+        }
+    }
     let kind;
     {
         let _lock = state_lock("session_cli")?;
@@ -364,7 +380,7 @@ pub fn session_cli(flag: &str) -> Result<(), String> {
         if reg.get(&sess).is_none() {
             let mut names: Vec<String> = reg.as_object().map(|o| o.keys().cloned().collect()).unwrap_or_default();
             names.sort();
-            println!("no session named {sess}; sessions: {}", if names.is_empty() { "none".to_string() } else { names.join(", ") });
+            println!("no session named {sess} in this folder or the project's other folders; sessions here: {}", if names.is_empty() { "none".to_string() } else { names.join(", ") });
             return Ok(());
         }
         if flag == "--release" {
@@ -381,6 +397,11 @@ pub fn session_cli(flag: &str) -> Result<(), String> {
     }
     println!("{}: {sess}", kind.to_uppercase());
     Ok(())
+}
+
+/// The project's other folders (main checkout and worktrees on disk) whose session registry records `name`.
+pub fn session_folders(name: &str) -> Vec<String> {
+    sibling_checkouts().into_iter().filter(|(_, state)| load_json(Path::new(&join(&[state, "sessions.json"])), json!({})).get(name).is_some()).map(|(f, _)| f).collect()
 }
 
 pub static AUTO_LINE: Mutex<String> = Mutex::new(String::new());
