@@ -948,8 +948,7 @@ pub fn job_start_with(
     now_secs: u64,
 ) -> Result<JobStartResponse, JobError> {
     validate_request_id(&req.request_id)?;
-    // Comment (decision): per-run lock file serializes count, reservation, docker start, and record save; can switch to run.lock("jobs") once run.rs adds it.
-    let _run_lock = acquire_run_lock(run, "jobs")?;
+    let _run_lock = run.lock("jobs").map_err(JobError::Io)?;
     let fingerprint = request_fingerprint(&req.job, &req.paths);
     let job_id = derive_job_id(&run.id, &req.request_id);
     let container_name = derive_container_name(&run.id, &job_id);
@@ -1534,49 +1533,6 @@ struct DiscoveredContainer {
     request_fingerprint: String,
     timeout_secs: u64,
     deadline_unix_secs: u64,
-}
-
-struct RunLockGuard {
-    path: PathBuf,
-}
-
-impl Drop for RunLockGuard {
-    fn drop(&mut self) {
-        let _ = fs::remove_file(&self.path);
-    }
-}
-
-fn acquire_run_lock(run: &Run, name: &str) -> Result<RunLockGuard, JobError> {
-    let dir = jobs_dir(run);
-    fs::create_dir_all(&dir)?;
-    let path = dir.join(format!("{name}.lock"));
-    let deadline = Instant::now() + Duration::from_secs(5);
-    loop {
-        match OpenOptions::new().write(true).create_new(true).open(&path) {
-            Ok(mut f) => {
-                let _ = writeln!(f, "{}", std::process::id());
-                return Ok(RunLockGuard { path });
-            }
-            Err(e) if e.kind() == ErrorKind::AlreadyExists => {
-                if let Ok(meta) = fs::metadata(&path) {
-                    if let Ok(modified) = meta.modified() {
-                        if modified.elapsed().unwrap_or_default() > Duration::from_secs(60) {
-                            let _ = fs::remove_file(&path);
-                            continue;
-                        }
-                    }
-                }
-                if Instant::now() >= deadline {
-                    return Err(JobError::Io(format!(
-                        "timed out waiting for per-run lock '{}'",
-                        path.display()
-                    )));
-                }
-                std::thread::sleep(Duration::from_millis(5));
-            }
-            Err(e) => return Err(JobError::Io(e.to_string())),
-        }
-    }
 }
 
 fn read_bounded<R: Read>(r: &mut R, max_bytes: usize) -> Vec<u8> {
