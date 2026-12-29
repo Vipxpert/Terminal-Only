@@ -55,12 +55,24 @@ pub struct CreateRunOptions {
 }
 
 /// Result of creating a run. `token` is returned once and never stored on disk.
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct CreatedRun {
     pub run: Run,
     pub token: String,
     pub expires_at: u64,
     pub base_html_sha256: Option<String>,
+}
+
+// Comment (constraint): written by hand so that a log line or a failed assertion never prints the token
+impl std::fmt::Debug for CreatedRun {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("CreatedRun")
+            .field("run", &self.run)
+            .field("token", &"<hidden>")
+            .field("expires_at", &self.expires_at)
+            .field("base_html_sha256", &self.base_html_sha256)
+            .finish()
+    }
 }
 
 /// Authentication failure (kept opaque so HTTP callers get no hint of what exists).
@@ -309,6 +321,15 @@ impl RunStore {
 
     /// List all non-ended runs in this store (used by background job sweeping).
     pub fn list_active_runs(&self) -> Result<Vec<Run>, String> {
+        self.list_runs(false)
+    }
+
+    /// List the ended runs, whose leftover jobs the sweeper stops.
+    pub fn list_ended_runs(&self) -> Result<Vec<Run>, String> {
+        self.list_runs(true)
+    }
+
+    fn list_runs(&self, ended: bool) -> Result<Vec<Run>, String> {
         let entries = match fs::read_dir(&self.state_dir) {
             Ok(e) => e,
             Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
@@ -323,7 +344,7 @@ impl RunStore {
         for entry in entries.flatten() {
             let state_dir = entry.path().join("state");
             if let Ok(rec) = load_record(&state_dir) {
-                if !rec.ended {
+                if rec.ended == ended {
                     runs.push(Run {
                         id: rec.run_id,
                         root: rec.root,
@@ -353,6 +374,9 @@ fn validate_run_id(id: &str) -> Result<(), String> {
         return Err(format!(
             "invalid run_id '{id}' (use 1..=64 ASCII letters, digits, '-' or '_')"
         ));
+    }
+    if crate::run::is_windows_device_name(id) {
+        return Err(format!("invalid run_id '{id}': Windows keeps this name for a device"));
     }
     Ok(())
 }
@@ -668,6 +692,10 @@ pub fn run_cli(args: &[String]) -> Result<String, String> {
                 .or(opts.run_id)
                 .ok_or_else(|| "usage: --mcp-run end <run_id> [--state <dir>]".to_string())?;
             let rec = store.end_run(&run_id)?;
+            let run = Run { id: rec.run_id.clone(), root: rec.root.clone(), state: rec.state.clone() };
+            if let Err(e) = crate::jobs::stop_all_jobs(&run) {
+                eprintln!("run {}: a job could not be stopped now ({e}); a running server tries again on its next sweep", rec.run_id);
+            }
             if json_out {
                 Ok(format!(
                     "{}\n",

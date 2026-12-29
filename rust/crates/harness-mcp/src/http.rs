@@ -10,8 +10,8 @@ use crate::admin::{sha256_hex, RunStore};
 use crate::run::Run;
 use axum::body::{to_bytes, Body};
 use axum::extract::{Request, State};
-use axum::http::header::{AUTHORIZATION, CONTENT_LENGTH, HOST, ORIGIN};
-use axum::http::StatusCode;
+use axum::http::header::{ALLOW, AUTHORIZATION, CONTENT_LENGTH, HOST, ORIGIN};
+use axum::http::{Method, StatusCode};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
 use axum::routing::post_service;
@@ -30,12 +30,17 @@ use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
+use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 
 pub const DEFAULT_LISTEN_ADDR: &str = "127.0.0.1:7337";
 pub const DEFAULT_MAX_BODY_BYTES: usize = 2 * 1024 * 1024;
 pub const DEFAULT_RATE_LIMIT_MAX: usize = 120;
 pub const DEFAULT_RATE_WINDOW_SECS: u64 = 60;
 pub const DEFAULT_JOB_SWEEP_SECS: u64 = 30;
+/// Tool calls of one run that may be under way at once; one more is refused, so a run never takes the threads of the others.
+pub const MAX_CALLS_PER_RUN: usize = 8;
+/// Token look-ups under way at once: they read files, and anyone who reaches the port can cause one.
+const MAX_TOKEN_LOOKUPS: usize = 16;
 
 /// Contract function pointer returning tool schemas for a module.
 pub type ToolsFn = fn() -> Vec<serde_json::Value>;
@@ -51,11 +56,15 @@ pub struct ToolModule {
 
 /// Modules wired into the worker server.
 ///
-/// Only modules implementing `tools()` and `call()` per the `lib.rs` contract
-/// are registered here (`reads`, `edits`, and `layers` are hooked in once their
-/// implementations land).
+/// Every module implementing `tools()` and `call()` per the `lib.rs` contract:
+/// reads, edits, layered rules and jobs.
 pub fn default_tool_modules() -> Vec<ToolModule> {
-    Vec::new()
+    vec![
+        ToolModule { tools: crate::reads::tools, call: crate::reads::call },
+        ToolModule { tools: crate::edits::tools, call: crate::edits::call },
+        ToolModule { tools: crate::layers::tools, call: crate::layers::call },
+        ToolModule { tools: crate::jobs::tools, call: crate::jobs::call },
+    ]
 }
 
 /// Configuration for the worker HTTP server.
@@ -106,6 +115,8 @@ struct GuardState {
     allowed_origins: Arc<Vec<String>>,
     max_body_bytes: usize,
     limiter: Arc<RateLimiter>,
+    implicit_loopback: bool,
+    lookups: Arc<Semaphore>,
 }
 
 struct RateLimiter {
@@ -130,6 +141,7 @@ impl RateLimiter {
         }
         let now = Instant::now();
         let mut map = self.buckets.lock().unwrap_or_else(|e| e.into_inner());
+        map.retain(|key, q| key == token_hash || q.back().is_some_and(|&last| now.duration_since(last) < self.window));
         let q = map.entry(token_hash.to_string()).or_default();
         while let Some(&front) = q.front() {
             if now.duration_since(front) >= self.window {
@@ -146,9 +158,27 @@ impl RateLimiter {
     }
 }
 
+/// The calls under way, counted per run.
+#[derive(Default)]
+struct CallSlots {
+    runs: Mutex<HashMap<String, Arc<Semaphore>>>,
+}
+
+impl CallSlots {
+    /// A place for one more call of this run, or None when the run has [`MAX_CALLS_PER_RUN`] under way.
+    fn take(&self, run_id: &str) -> Option<OwnedSemaphorePermit> {
+        let mut runs = self.runs.lock().unwrap_or_else(|e| e.into_inner());
+        // Comment (invariant): each permit holds a clone of its run's semaphore, so a count of one means no call is under way
+        runs.retain(|_, slots| Arc::strong_count(slots) > 1);
+        let slots = runs.entry(run_id.to_string()).or_insert_with(|| Arc::new(Semaphore::new(MAX_CALLS_PER_RUN)));
+        Arc::clone(slots).try_acquire_owned().ok()
+    }
+}
+
 #[derive(Clone)]
 struct WorkerHandler {
     modules: Arc<Vec<ToolModule>>,
+    slots: Arc<CallSlots>,
 }
 
 impl ServerHandler for WorkerHandler {
@@ -186,6 +216,7 @@ impl ServerHandler for WorkerHandler {
             .and_then(|parts| parts.extensions.get::<Run>())
             .cloned();
         let modules = Arc::clone(&self.modules);
+        let slots = Arc::clone(&self.slots);
         async move {
             let Some(run) = run else {
                 return Ok(CallToolResult::error(vec![ContentBlock::text(
@@ -194,16 +225,23 @@ impl ServerHandler for WorkerHandler {
                 .into());
             };
             let args = serde_json::Value::Object(request.arguments.unwrap_or_default());
-            let name = request.name.as_ref();
-            for module in modules.iter() {
-                if let Some(result) = (module.call)(&run, name, &args) {
-                    return Ok(result_to_response(result));
-                }
-            }
-            Ok(CallToolResult::error(vec![ContentBlock::text(format!(
-                "unknown tool: {name}"
-            ))])
-            .into())
+            let name = request.name.to_string();
+            // Comment (constraint): a tool call waits on the run's lock, on files or on docker, so it runs off the server's own threads; on them a few slow calls would stop every other run's requests
+            let Some(slot) = slots.take(&run.id) else {
+                return Ok(result_to_response(Err(format!(
+                    "too many calls at once: this run already has {MAX_CALLS_PER_RUN} under way; wait for one to end, then send this one again"
+                ))));
+            };
+            let done = tokio::task::spawn_blocking(move || {
+                let _slot = slot;
+                modules
+                    .iter()
+                    .find_map(|m| (m.call)(&run, &name, &args))
+                    .unwrap_or_else(|| Err(format!("unknown tool: {name}")))
+            })
+            .await
+            .unwrap_or_else(|_| Err("the tool call stopped on an internal error".to_string()));
+            Ok(result_to_response(done))
         }
     }
 }
@@ -247,12 +285,16 @@ fn result_to_response(res: Result<serde_json::Value, String>) -> CallToolRespons
                 }
             }
             let text = serde_json::to_string(&val).unwrap_or_else(|_| "{}".to_string());
+            // Comment (decision): a scoped_edit call that kept nothing carries its whole scorecard but is marked as an error, so a chat that reads only the outcome never takes a refused edit for a done one
+            if val.get("kept") == Some(&serde_json::Value::Bool(false)) {
+                return CallToolResult::error(vec![ContentBlock::text(text)]).into();
+            }
             CallToolResult::success(vec![ContentBlock::text(text)]).into()
         }
     }
 }
 
-fn is_allowed_host(host_header: &str, allowed_hosts: &[String]) -> bool {
+fn is_allowed_host(host_header: &str, allowed_hosts: &[String], implicit_loopback: bool) -> bool {
     let norm = host_header.trim().to_ascii_lowercase();
     if norm.is_empty() {
         return false;
@@ -264,7 +306,7 @@ fn is_allowed_host(host_header: &str, allowed_hosts: &[String]) -> bool {
         return true;
     }
     let bare = strip_host_port(&norm);
-    matches!(bare, "127.0.0.1" | "localhost" | "[::1]" | "::1")
+    implicit_loopback && matches!(bare, "127.0.0.1" | "localhost" | "[::1]" | "::1")
 }
 
 fn strip_host_port(host: &str) -> &str {
@@ -299,7 +341,7 @@ async fn host_origin_middleware(
         .headers()
         .get(HOST)
         .and_then(|v| v.to_str().ok())
-        .is_some_and(|h| is_allowed_host(h, &state.allowed_hosts));
+        .is_some_and(|h| is_allowed_host(h, &state.allowed_hosts, state.implicit_loopback));
     if !host_ok {
         return StatusCode::FORBIDDEN.into_response();
     }
@@ -334,11 +376,28 @@ async fn auth_and_limits_middleware(
         return StatusCode::UNAUTHORIZED.into_response();
     };
 
-    let Ok(run) = state.store.authenticate(token) else {
+    // Comment (constraint): the look-up reads every run's record and happens before anyone is known, so what can not be a token costs nothing, and the rest runs off the server's own threads, a few at a time
+    if token.len() != 64 || !token.bytes().all(|b| b.is_ascii_hexdigit()) {
         return StatusCode::UNAUTHORIZED.into_response();
-    };
-
+    }
     let token_hash = sha256_hex(token.as_bytes());
+    let Ok(lookup) = Arc::clone(&state.lookups).acquire_owned().await else {
+        return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+    };
+    let (store, secret) = (state.store.clone(), token.to_string());
+    let found = tokio::task::spawn_blocking(move || {
+        let _lookup = lookup;
+        store.authenticate(&secret)
+    })
+    .await;
+    let run = match found {
+        Ok(Ok(run)) => run,
+        Ok(Err(_)) => return StatusCode::UNAUTHORIZED.into_response(),
+        Err(_) => return StatusCode::INTERNAL_SERVER_ERROR.into_response(),
+    };
+    if req.method() != Method::POST {
+        return (StatusCode::METHOD_NOT_ALLOWED, [(ALLOW, "POST")]).into_response();
+    }
     if !state.limiter.check(&token_hash) {
         return StatusCode::TOO_MANY_REQUESTS.into_response();
     }
@@ -373,13 +432,17 @@ pub fn build_router(cfg: &HttpConfig, modules: Vec<ToolModule>) -> Router {
         allowed_origins: Arc::new(cfg.allowed_origins.clone()),
         max_body_bytes: cfg.max_body_bytes,
         limiter: Arc::new(RateLimiter::new(cfg.rate_limit_max, cfg.rate_window)),
+        implicit_loopback: !cfg.allow_non_loopback || cfg.allowed_hosts.is_empty(),
+        lookups: Arc::new(Semaphore::new(MAX_TOKEN_LOOKUPS)),
     };
+    let slots = Arc::new(CallSlots::default());
 
     let modules = Arc::new(modules);
     let mcp_service = StreamableHttpService::new(
         move || {
             Ok(WorkerHandler {
                 modules: Arc::clone(&modules),
+                slots: Arc::clone(&slots),
             })
         },
         Arc::new(NeverSessionManager::default()),
@@ -388,9 +451,9 @@ pub fn build_router(cfg: &HttpConfig, modules: Vec<ToolModule>) -> Router {
             .with_json_response(true),
     );
 
-    // Comment (order): auth/rate/body middleware is a route_layer so GET/DELETE on
-    // /mcp return 405 Method Not Allowed, while Host/Origin is an outer layer so
-    // bad Host or Origin returns 403 on every connection (spec 4.3).
+    // Comment (order): the token is checked before the method, so a GET or DELETE on
+    // /mcp gets 401 without a valid token and 405 with one, while Host/Origin is an
+    // outer layer so a bad Host or Origin gets 403 on every connection (spec 4.3).
     Router::new()
         .route("/mcp", post_service(mcp_service))
         .route_layer(middleware::from_fn_with_state(
@@ -419,6 +482,9 @@ pub fn spawn_job_sweeper(
                     for run in runs {
                         let _ = crate::jobs::sweep_expired_jobs(&run);
                     }
+                }
+                for run in s.list_ended_runs().unwrap_or_default() {
+                    let _ = crate::jobs::stop_all_jobs(&run);
                 }
             })
             .await;

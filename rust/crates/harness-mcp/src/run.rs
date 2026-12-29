@@ -10,6 +10,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 const MAX_SYMLINK_HOPS: usize = 40;
+/// How long a tool call waits for another call of the same run.
+pub const CALL_LOCK_WAIT: Duration = Duration::from_secs(30);
 static TMP_FILE_SEQ: AtomicU64 = AtomicU64::new(0);
 
 /// Identity and directory layout for one isolated worker run.
@@ -134,6 +136,12 @@ impl Run {
         file.lock()
             .map_err(|e| format!("cannot lock '{}': {e}", path.display()))?;
         Ok(RunLock { file })
+    }
+
+    /// The lock a tool call takes: [`Run::lock_within`] with [`CALL_LOCK_WAIT`], so a call behind a slow one
+    /// ends with a plain refusal instead of holding a server thread for as long as the other one runs.
+    pub fn lock_for_call(&self, name: &str) -> Result<RunLock, String> {
+        self.lock_within(name, CALL_LOCK_WAIT)
     }
 
     /// Non-blocking variant of [`Run::lock`]. Returns `Ok(None)` if already held.
@@ -398,7 +406,7 @@ fn resolve_link_target(
     Ok(cur)
 }
 
-fn is_windows_device_name(name: &str) -> bool {
+pub(crate) fn is_windows_device_name(name: &str) -> bool {
     let stem = name.split('.').next().unwrap_or(name).trim_end_matches(' ');
     matches!(
         stem.to_ascii_uppercase().as_str(),
@@ -771,6 +779,32 @@ const FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x0020_0000;
 #[cfg(windows)]
 const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0400;
 
+/// Where an opened file really is, asked of the handle itself, in the form fs::canonicalize gives.
+// Comment (constraint): a path checked by name can be swapped for a link between the check and the open (a job's container writes in the same folder), so containment is checked on the handle that is read or written
+#[cfg(windows)]
+fn opened_file_path(file: &File) -> io::Result<PathBuf> {
+    use std::os::windows::ffi::OsStringExt;
+    use std::os::windows::io::AsRawHandle;
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn GetFinalPathNameByHandleW(handle: *mut std::ffi::c_void, buf: *mut u16, len: u32, flags: u32) -> u32;
+    }
+    let mut buf = vec![0u16; 512];
+    loop {
+        // SAFETY: the handle is open for as long as `file` is borrowed, and buf has `len` writable u16 values.
+        let n = unsafe {
+            GetFinalPathNameByHandleW(file.as_raw_handle() as *mut std::ffi::c_void, buf.as_mut_ptr(), buf.len() as u32, 0)
+        } as usize;
+        if n == 0 {
+            return Err(io::Error::last_os_error());
+        }
+        if n < buf.len() {
+            return Ok(PathBuf::from(std::ffi::OsString::from_wide(&buf[..n])));
+        }
+        buf.resize(n + 1, 0);
+    }
+}
+
 #[cfg(windows)]
 fn ensure_dirs_no_reparse_windows(
     canon_root: &Path,
@@ -829,7 +863,7 @@ fn read_resolved_no_follow(
     if !meta.is_file() {
         return Err(format!("path is not a regular file: {rel_label}"));
     }
-    if !fs::canonicalize(&full).map_err(|e| format!("cannot canonicalize '{rel_label}': {e}"))?.starts_with(canon_root) {
+    if !opened_file_path(&file).map_err(|e| format!("cannot locate opened '{rel_label}': {e}"))?.starts_with(canon_root) {
         return Err(format!("opened path lies outside run root: {rel_label}"));
     }
     let buf = read_open_file_bounded(&mut file, &meta, max, rel_label)?;
@@ -856,7 +890,7 @@ fn write_resolved_no_follow(canon_root: &Path, target: &Path, rel_label: &str, d
     let mut file = OpenOptions::new().write(true).create_new(true).custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
         .open(&tmp_path).map_err(|e| format!("cannot create temp file for '{rel_label}': {e}"))?;
     let write_res = (|| -> Result<(), String> {
-        if !fs::canonicalize(&tmp_path).map_err(|e| format!("cannot canonicalize temp file: {e}"))?.starts_with(canon_root) {
+        if !opened_file_path(&file).map_err(|e| format!("cannot locate temp file: {e}"))?.starts_with(canon_root) {
             return Err(format!("temp file lies outside run root: {rel_label}"));
         }
         file.write_all(data).map_err(|e| format!("cannot write '{rel_label}': {e}"))?;
@@ -910,130 +944,6 @@ fn remove_segments_no_follow(
         Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(false),
         Err(e) => Err(format!("cannot remove '{rel_label}': {e}")),
     }
-}
-
-#[cfg(windows)]
-const FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x0020_0000;
-#[cfg(windows)]
-const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0400;
-
-#[cfg(windows)]
-fn ensure_dirs_no_reparse_windows(
-    canon_root: &Path,
-    parent_segments: &[&std::ffi::OsStr],
-    create_missing: bool,
-    rel_label: &str,
-) -> Result<PathBuf, String> {
-    use std::os::windows::fs::MetadataExt;
-
-    let mut cur = canon_root.to_path_buf();
-    for seg in parent_segments {
-        cur.push(seg);
-        match fs::symlink_metadata(&cur) {
-            Ok(meta) => {
-                if (meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT) != 0
-                    || meta.file_type().is_symlink()
-                {
-                    return Err(format!(
-                        "directory segment is a symlink or reparse point: {rel_label}"
-                    ));
-                }
-                if !meta.is_dir() {
-                    return Err(format!(
-                        "path segment is not a directory: {rel_label}"
-                    ));
-                }
-            }
-            Err(e) if e.kind() == io::ErrorKind::NotFound && create_missing => {
-                fs::create_dir(&cur).map_err(|ce| {
-                    format!("cannot create directory for '{rel_label}': {ce}")
-                })?;
-            }
-            Err(e) => {
-                return Err(format!("cannot inspect directory for '{rel_label}': {e}"));
-            }
-        }
-    }
-    Ok(cur)
-}
-
-#[cfg(windows)]
-fn read_resolved_no_follow(
-    canon_root: &Path,
-    target: &Path,
-    rel_label: &str,
-) -> Result<Vec<u8>, String> {
-    use std::os::windows::fs::{MetadataExt, OpenOptionsExt};
-
-    let (parents, leaf) = split_relative_segments(canon_root, target, rel_label)?;
-    let parent_dir = ensure_dirs_no_reparse_windows(canon_root, &parents, false, rel_label)?;
-    let full = parent_dir.join(leaf);
-    let mut file = OpenOptions::new()
-        .read(true)
-        .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
-        .open(&full)
-        .map_err(|e| format!("cannot open '{rel_label}' for reading: {e}"))?;
-    let meta = file
-        .metadata()
-        .map_err(|e| format!("cannot inspect '{rel_label}': {e}"))?;
-    if (meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT) != 0
-        || meta.file_type().is_symlink()
-    {
-        return Err(format!("refusing to follow link: {rel_label}"));
-    }
-    if !meta.is_file() {
-        return Err(format!("path is not a regular file: {rel_label}"));
-    }
-    let canon_now = fs::canonicalize(&full)
-        .map_err(|e| format!("cannot canonicalize '{rel_label}': {e}"))?;
-    if !canon_now.starts_with(canon_root) {
-        return Err(format!("opened path lies outside run root: {rel_label}"));
-    }
-    let mut buf = Vec::new();
-    file.read_to_end(&mut buf)
-        .map_err(|e| format!("cannot read '{rel_label}': {e}"))?;
-    Ok(buf)
-}
-
-#[cfg(windows)]
-fn write_resolved_no_follow(
-    canon_root: &Path,
-    target: &Path,
-    rel_label: &str,
-    data: &[u8],
-) -> Result<(), String> {
-    use std::os::windows::fs::{MetadataExt, OpenOptionsExt};
-
-    let (parents, leaf) = split_relative_segments(canon_root, target, rel_label)?;
-    let parent_dir = ensure_dirs_no_reparse_windows(canon_root, &parents, true, rel_label)?;
-    let full = parent_dir.join(leaf);
-    let mut file = OpenOptions::new()
-        .write(true)
-        .create(true)
-        .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
-        .open(&full)
-        .map_err(|e| format!("cannot open '{rel_label}' for writing: {e}"))?;
-    let meta = file
-        .metadata()
-        .map_err(|e| format!("cannot inspect '{rel_label}': {e}"))?;
-    if (meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT) != 0
-        || meta.file_type().is_symlink()
-    {
-        return Err(format!("refusing to follow link: {rel_label}"));
-    }
-    if !meta.is_file() {
-        return Err(format!("path is not a regular file: {rel_label}"));
-    }
-    let canon_now = fs::canonicalize(&full)
-        .map_err(|e| format!("cannot canonicalize '{rel_label}': {e}"))?;
-    if !canon_now.starts_with(canon_root) {
-        return Err(format!("opened path lies outside run root: {rel_label}"));
-    }
-    file.set_len(0)
-        .map_err(|e| format!("cannot truncate '{rel_label}': {e}"))?;
-    file.write_all(data)
-        .map_err(|e| format!("cannot write '{rel_label}': {e}"))?;
-    Ok(())
 }
 
 #[cfg(test)]

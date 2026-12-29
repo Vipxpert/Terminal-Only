@@ -18,6 +18,8 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 const CHECK_TIMEOUT: Duration = Duration::from_secs(120);
+/// How much of each of a check's two outputs is kept; the rest is read and dropped, so the check never blocks.
+const MAX_CHECK_OUTPUT_BYTES: u64 = 1024 * 1024;
 
 /// The tools of this module, one `{"name", "description", "inputSchema"}` each.
 pub fn tools() -> Vec<Value> {
@@ -318,7 +320,11 @@ fn run_check(run: &Run, abs: &Path, rel: &str, program: &str, args: &[String], d
         .map(|mut p| {
             thread::spawn(move || {
                 let mut buf = Vec::new();
-                let _ = p.read_to_end(&mut buf);
+                let _ = p.by_ref().take(MAX_CHECK_OUTPUT_BYTES).read_to_end(&mut buf);
+                let more = std::io::copy(&mut p, &mut std::io::sink()).unwrap_or(0);
+                if more > 0 {
+                    buf.extend_from_slice(format!("\n[{more} more bytes of the check's output left out]\n").as_bytes());
+                }
                 buf
             })
         })
@@ -389,7 +395,7 @@ fn sha(text: Option<&str>) -> Value {
 fn scoped_edit_call(run: &Run, args: &Value) -> Result<Value, String> {
     let (request_id, edits) = parse_edits(args)?;
     let request_hash = journal::canonical_hash(&json!({"tool": "scoped_edit", "edits": args.get("edits")}))?;
-    let _lock = run.lock("edits")?;
+    let _lock = run.lock_for_call("edits")?;
     match journal::lookup_request(run, &request_id, &request_hash)? {
         IdempotencyLookup::Replay(saved) => return Ok(saved),
         IdempotencyLookup::Conflict { .. } => {
@@ -547,7 +553,7 @@ fn undo_call(run: &Run, args: &Value) -> Result<Value, String> {
         Some(Value::String(s)) if !s.trim().is_empty() => s.trim().to_string(),
         _ => return Err("edit_id is required: the edit_id of a scoped_edit answer".into()),
     };
-    let _lock = run.lock("edits")?;
+    let _lock = run.lock_for_call("edits")?;
     let journal = journal::load_journal(run)?;
     let entry = journal
         .entries

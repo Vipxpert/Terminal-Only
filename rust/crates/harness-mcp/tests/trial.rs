@@ -228,6 +228,11 @@ const PNG: &[u8] = &[
 
 const PAGE: &str = "<html><body><h1>Old title</h1></body></html>\n";
 
+/// The page's one line with this title: scoped_edit takes whole lines in old and new, as its schema says.
+fn page_line(title: &str) -> String {
+    format!("<html><body><h1>{title}</h1></body></html>")
+}
+
 #[test]
 fn trial_a_over_http() {
     let Some(bin) = std::env::var_os("HARNESS_MCP_BIN") else {
@@ -274,7 +279,7 @@ fn trial_a_over_http() {
 
     // 3.2: scoped_edit with request_id and expect.
     let edit = json!({"request_id": "trial-r1", "edits": [
-        {"file": "base.html", "old": "Old title", "new": "New title", "expect": hash}]});
+        {"path": "base.html", "old": page_line("Old title"), "new": page_line("New title"), "expect": hash}]});
     let e1 = ca.call("scoped_edit", edit.clone()).expect("scoped_edit");
     let edit_id = e1["edit_id"].as_str().expect("scoped_edit gives edit_id").to_string();
     assert_eq!(page(), PAGE.replace("Old title", "New title"));
@@ -285,11 +290,11 @@ fn trial_a_over_http() {
     assert_eq!(page(), PAGE.replace("Old title", "New title"));
     // The same id with other content is refused.
     let mut other = edit.clone();
-    other["edits"][0]["new"] = json!("Other title");
+    other["edits"][0]["new"] = json!(page_line("Other title"));
     assert!(ca.call("scoped_edit", other).is_err(), "same request_id, other content must be refused");
     // A stale expect is refused.
     let stale = json!({"request_id": "trial-r2", "edits": [
-        {"file": "base.html", "old": "New title", "new": "Stale title", "expect": hash}]});
+        {"path": "base.html", "old": page_line("New title"), "new": page_line("Stale title"), "expect": hash}]});
     assert!(ca.call("scoped_edit", stale).is_err(), "an edit on a changed file must be refused");
     assert_eq!(page(), PAGE.replace("Old title", "New title"));
 
@@ -320,8 +325,8 @@ fn trial_a_over_http() {
 
 // harness-leader, PM-654, from mcpsafety-qa's review: the same request sent twice at the same moment changes the
 // file once, two different edits at the same moment are both in the history, and Windows-special names are refused.
-// Comment (decision): the new-file shape {"file", "create": <text>} is a reading of spec 3.2 ("or a new file"),
-// kept with the other open shapes until edits.rs lands.
+// Comment (decision): the request shapes are those of the tool's own schema in edits.rs (a new file is path, create: true, new),
+// since that schema is all a remote chat sees; spec 3.2 names the parts but not the keys.
 #[test]
 fn concurrent_edits_and_windows_names() {
     let Some(bin) = std::env::var_os("HARNESS_MCP_BIN") else {
@@ -358,7 +363,7 @@ fn concurrent_edits_and_windows_names() {
 
     // The same request twice at the same moment: the file changes once; two answers are the same answer.
     let edit = json!({"request_id": "same-1", "edits": [
-        {"file": "base.html", "old": "Old title", "new": "New title", "expect": hash_of("base.html")}]});
+        {"path": "base.html", "old": page_line("Old title"), "new": page_line("New title"), "expect": hash_of("base.html")}]});
     let answers = at_once(vec![edit.clone(), edit]);
     assert!(answers.iter().any(|r| r.is_ok()), "one of the two must succeed: {answers:?}");
     if let (Ok(x), Ok(y)) = (&answers[0], &answers[1]) {
@@ -368,9 +373,9 @@ fn concurrent_edits_and_windows_names() {
 
     // Two different edits at the same moment: both kept, both in the history (each undoes on its own).
     let ea = json!({"request_id": "diff-a", "edits": [
-        {"file": "base.html", "old": "New title", "new": "Title A", "expect": hash_of("base.html")}]});
+        {"path": "base.html", "old": page_line("New title"), "new": page_line("Title A"), "expect": hash_of("base.html")}]});
     let eb = json!({"request_id": "diff-b", "edits": [
-        {"file": "other.html", "old": "one", "new": "two", "expect": hash_of("other.html")}]});
+        {"path": "other.html", "old": "<p>one</p>", "new": "<p>two</p>", "expect": hash_of("other.html")}]});
     let answers = at_once(vec![ea, eb]);
     let ids: Vec<String> = answers
         .iter()
@@ -386,7 +391,7 @@ fn concurrent_edits_and_windows_names() {
 
     // Names Windows treats specially are refused on every platform.
     for (i, name) in ["NUL.txt", "a.html:x", "name."].iter().enumerate() {
-        let r = c.call("scoped_edit", json!({"request_id": format!("bad-{i}"), "edits": [{"file": name, "create": "x"}]}));
+        let r = c.call("scoped_edit", json!({"request_id": format!("bad-{i}"), "edits": [{"path": name, "create": true, "new": "x"}]}));
         assert!(r.is_err(), "{name} must be refused: {r:?}");
         assert!(!a.join(name).exists(), "{name} must not be created");
     }

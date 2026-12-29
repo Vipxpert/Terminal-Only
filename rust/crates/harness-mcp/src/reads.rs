@@ -15,7 +15,6 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 use std::fmt::Write as _;
 use std::fs;
-use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 use std::time::UNIX_EPOCH;
 use walkdir::{DirEntry, WalkDir};
@@ -94,94 +93,19 @@ fn stat_fingerprint(run: &Run, rel: &str) -> Result<FileFingerprint, String> {
     Ok(fingerprint_from_meta(&meta))
 }
 
-/// Read a workspace file up to `max` bytes, checking size on the opened file before reading
-/// and refusing symlink swaps.
-// Comment (workaround): replace this body with `run.read_file_max(rel, max)` (returning
-// Result<Option<Vec<u8>>, String> like Run::read_file) once mcpserver-developer adds it.
+/// Read a workspace file up to `max` bytes through [`Run::read_file_max`], which refuses links on the opened file itself.
 fn read_file_max(run: &Run, rel: &str, max: usize) -> Result<Vec<u8>, ReadMaxError> {
-    let canon_root = fs::canonicalize(&run.root).map_err(|e| {
-        ReadMaxError::Other(format!(
-            "cannot canonicalize run root '{}': {e}",
-            run.root.display()
-        ))
-    })?;
     let target = run.resolve(rel).map_err(ReadMaxError::Other)?;
-    let lmeta = fs::symlink_metadata(&target).map_err(|e| {
-        if e.kind() == io::ErrorKind::NotFound {
-            ReadMaxError::NotFound
-        } else {
-            ReadMaxError::Other(format!("cannot inspect '{rel}': {e}"))
-        }
-    })?;
-    if lmeta.file_type().is_symlink() {
-        return Err(ReadMaxError::Other(format!(
-            "refusing to follow symlink at '{rel}'"
-        )));
-    }
-    if !lmeta.is_file() {
-        return Err(ReadMaxError::Other(format!(
-            "'{rel}' is not a regular file"
-        )));
-    }
-    if lmeta.len() > max as u64 {
-        return Err(ReadMaxError::TooLarge {
-            size: lmeta.len(),
-            limit: max,
-        });
-    }
-
-    let file = fs::File::open(&target).map_err(|e| {
-        if e.kind() == io::ErrorKind::NotFound {
-            ReadMaxError::NotFound
-        } else {
-            ReadMaxError::Other(format!("failed to open '{rel}': {e}"))
-        }
-    })?;
-    let fmeta = file
-        .metadata()
-        .map_err(|e| ReadMaxError::Other(format!("failed to stat opened '{rel}': {e}")))?;
-    if !fmeta.is_file() {
-        return Err(ReadMaxError::Other(format!(
-            "'{rel}' is not a regular file"
-        )));
-    }
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::MetadataExt;
-        if lmeta.dev() != fmeta.dev() || lmeta.ino() != fmeta.ino() {
-            return Err(ReadMaxError::Other(format!(
-                "file changed while opening '{rel}' (possible symlink swap)"
-            )));
+    if let Ok(meta) = fs::symlink_metadata(&target) {
+        if meta.is_file() && meta.len() > max as u64 {
+            return Err(ReadMaxError::TooLarge { size: meta.len(), limit: max });
         }
     }
-    let canon_after = fs::canonicalize(&target)
-        .map_err(|e| ReadMaxError::Other(format!("cannot verify '{rel}': {e}")))?;
-    if !canon_after.starts_with(&canon_root) {
-        return Err(ReadMaxError::Other(format!(
-            "path escapes run root: {rel}"
-        )));
+    match run.read_file_max(rel, max) {
+        Ok(Some(bytes)) => Ok(bytes),
+        Ok(None) => Err(ReadMaxError::NotFound),
+        Err(why) => Err(ReadMaxError::Other(why)),
     }
-
-    let open_len = fmeta.len();
-    if open_len > max as u64 {
-        return Err(ReadMaxError::TooLarge {
-            size: open_len,
-            limit: max,
-        });
-    }
-
-    let mut buf = Vec::with_capacity(open_len as usize);
-    let mut limited = file.take((max as u64).saturating_add(1));
-    limited
-        .read_to_end(&mut buf)
-        .map_err(|e| ReadMaxError::Other(format!("failed to read '{rel}': {e}")))?;
-    if buf.len() > max {
-        return Err(ReadMaxError::TooLarge {
-            size: buf.len() as u64,
-            limit: max,
-        });
-    }
-    Ok(buf)
 }
 
 /// Tool definitions exposed by the reading module (`probe`, `grep`, `view`).
