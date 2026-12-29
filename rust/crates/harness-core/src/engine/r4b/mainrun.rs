@@ -71,6 +71,7 @@ pub fn main() -> i32 {
     use std::sync::atomic::Ordering::SeqCst;
     DESK_ASKED.store(0, SeqCst);
     crate::engine::r2::deskguard::IN_TAB.store(0, SeqCst);
+    crate::engine::r1::run::RUN_CUT.store(false, SeqCst);
     let done = main_run();
     // Comment (order): a run that stopped on an error after its commit still owes the user the review
     crate::engine::r2::deskopen::desk_review_flush();
@@ -78,11 +79,13 @@ pub fn main() -> i32 {
         // Comment (decision): a merge refused after the user's y was reported as 'ran, exit 0' (2026-12-22); a chat's own run keeps exit 0, since its host would take another code for a broken tool, but an approved one reports the failed step
         Ok(0) if env("LLM_HARNESS_DESK_APPROVED").map_or(false, |v| !v.is_empty()) && !FAIL_KINDS.lock().unwrap().is_empty() => 1,
         // Comment (decision): the one exception to that exit 0. Owner 2026-12-28: "there was nothing for me to press": a refused request ended as 'completed (exit code 0)' in the background, so its chat never read the refusal and named a key that nothing waited for
+        // Comment (decision): owner 2026-12-29 (round two): a @RUN stopped at its time limit has failed, so the script's exit code is not 0 either; a run that fails with its own code keeps the exit 0 above, as its output already judges it
         Ok(0) => match desk_missed(DESK_ASKED.load(SeqCst), crate::engine::r2::deskguard::IN_TAB.load(SeqCst)) {
             Some(line) => {
                 println!("{line}");
                 3
             }
+            None if crate::engine::r1::run::RUN_CUT.load(SeqCst) => crate::engine::r1::run::RUN_CUT_EXIT,
             None => 0,
         },
         Ok(c) => c,
