@@ -1591,7 +1591,8 @@ fn desk_tui_suite() {
     assert_eq!(desk_act(&ity, "n", false, None, None), "taken");
 
     // Running item shows RUNNING with live output and bar says y and n wait until it ends
-    let it3 = desk_queue("s9", "@SESSION s9 | slow one\n@PROBE /a.txt | Lines | 1-1", &ws_s);
+    // Comment: a read holds no folder (owner 2026-12-29, the desk channels), so the run that holds the next edit back is an edit itself
+    let it3 = desk_queue("s9", "@SESSION s9 | slow one\n@FILE /b.txt", &ws_s);
     std::fs::write(desk_live_path(&it3), "first line\n").unwrap();
     std::fs::write(format!("{}.claim", desk_result_path(&it3)), me.to_string()).unwrap();
     let ents9 = desk_entries("s9", &ws_s, &mut DeskCache::default());
@@ -1691,6 +1692,21 @@ fn desk_tui_suite() {
     std::fs::remove_file(format!("{}.claim", desk_result_path(&kept))).unwrap();
     std::fs::remove_file(desk_live_path(&kept)).unwrap();
     save_json(Path::new(&desk_result_path(&kept)), &json!({"state": "ran", "exit": 0, "output": []})).unwrap();
+
+    // Comment: owner 2026-12-29 "Press s to switch to another channel prompt. Is it working yet or not?": a message and a team approval touch no folder, so both wait for the user beside the merge and s goes from one to the other and back; two commits of one folder still queue
+    let tell = desk_queue("s11", "@SESSION s11 | tell\n@MESSAGE other:z | hello | wait none", &ws_s);
+    let team = desk_queue("s11", "@SESSION s11 | approve\n@TEAM approve", &ws_s);
+    let (t, a) = (of(&tell), of(&team));
+    assert!(t.waiting && !t.queued && a.waiting && !a.queued, "both can be answered: {} / {}", t.title, a.title);
+    let pair = vec![t.clone(), a.clone()];
+    let next = |pin: &str| crate::engine::r2::deskscreen::desk_next_prompt(&json!({"pin": pin}), &pair).unwrap().key.clone();
+    assert_eq!((next(&t.key), next(&a.key)), (a.key.clone(), t.key.clone()), "s goes to the other and back");
+    let c1 = desk_queue("s11", "@SESSION s11 | one\n@GIT_COMMIT fix: a\n/a.py\n@END_GIT_COMMIT", &ws_s);
+    let c2 = desk_queue("s11", "@SESSION s11 | two\n@GIT_COMMIT fix: b\n/b.py\n@END_GIT_COMMIT", &ws_s);
+    assert!(of(&c2).queued, "a second commit of the folder queues: {}", of(&c2).title);
+    for i in [&tell, &team, &c1, &c2] {
+        save_json(Path::new(&desk_result_path(i)), &json!({"state": "ran", "exit": 0, "output": []})).unwrap();
+    }
 
     // A review whose files the chat is editing again is queued until they are committed; other files, and edits left behind long ago, do not hold it
     use crate::engine::r2::deskreview::review_held;

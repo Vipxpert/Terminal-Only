@@ -42,12 +42,81 @@ fn clean(s: &str) -> String {
     crate::engine::r2::names::clean_session_name(s)
 }
 
-fn nap(deadline: f64) {
-    std::thread::sleep(std::time::Duration::from_secs_f64((deadline - now()).max(0.05).min(0.25)));
+/// One step of a message wait: reads what the user types at the console until the next check (enforce::_poll_typed); true when they broke the wait with BREAK (or BREAK <id>), or confirmed a break after Ctrl+C.
+// Comment (decision): owner 2026-12-29 "I can't type into WAITING NOW.": these loops only slept and never read a key, though the banner says to type BREAK; _poll_typed reads the real console (_kbhit/_getwch), so a piped stdin does not stop it
+fn nap_or_break(deadline: f64, w: &Value) -> bool {
+    let mids = strs(vget(w, "mids"));
+    match crate::engine::r3::enforce::_poll_typed((deadline - now()).max(0.05).min(0.25)) {
+        Ok(Some(typed)) if crate::engine::r3::enforce::is_break_word(&typed, &mids) => {
+            _notify_break(w);
+            true
+        }
+        Ok(_) => false,
+        Err(()) => _prompt_break_wait(w),
+    }
 }
 
 fn note_paren(note: &str) -> String {
     if note.is_empty() { String::new() } else { format!(" ({note})") }
+}
+
+/// Who reads a message to a session with this registry record now: None when a chat works as it and ran a script within ACTIVE_S, or can be woken (`wakes`), else why nobody does.
+pub fn nobody_reads(to: &str, rec: Option<&Value>, t: f64, wakes: bool) -> Option<String> {
+    let Some(rec) = rec.filter(|r| r.is_object()) else { return Some(format!("no chat works as {to} there: no session of that name exists in that folder")) };
+    if truthy(vget(rec, "unclaimed")) {
+        return Some(format!("no chat works as {to} yet: no chat has taken it up"));
+    }
+    // Comment (decision): leader PM-551: a chat with no script for 15 minutes still reads a message when its '@WAIT_MSG inbox' runs in the background or it is this chat's worker, which the message wakes; the wait holds for those
+    if wakes {
+        return None;
+    }
+    let idle = t - py_float(vget(rec, "last_active"));
+    (idle >= crate::engine::r1::git::ACTIVE_S as f64).then(|| format!("{to}'s chat has run nothing for {} min", (idle / 60.0) as i64))
+}
+
+/// The sessions of a project, from the registry of each of its folders: 'Sessions in that project: a (active), b (idle, in <folder>), ...', the most recently active record of a name winning.
+pub fn project_sessions(stores: &[(String, Value)], t: f64) -> String {
+    let mut best: std::collections::BTreeMap<String, (f64, String, String)> = std::collections::BTreeMap::new();
+    let first = stores.first().map(|s| s.0.clone()).unwrap_or_default();
+    for (folder, reg) in stores {
+        for (name, rec) in reg.as_object().into_iter().flatten() {
+            let at = py_float(vget(rec, "last_active"));
+            let state = if truthy(vget(rec, "unclaimed")) { "no chat yet" } else if nobody_reads(name, Some(rec), t, false).is_none() { "active" } else { "idle" };
+            if best.get(name).map_or(true, |b| at > b.0) {
+                best.insert(name.clone(), (at, state.to_string(), folder.clone()));
+            }
+        }
+    }
+    if best.is_empty() {
+        return "That project has no sessions yet.".into();
+    }
+    let rows: Vec<String> = best.into_iter().map(|(n, (_, st, f))| if f == first { format!("{n} ({st})") } else { format!("{n} ({st}, in {f})") }).collect();
+    format!("Sessions in that project: {}.", rows.join(", "))
+}
+
+/// Whether session `name`, its records in the folder `state`, is woken by a message now: its '@WAIT_MSG inbox' beats there (the same file inbox_listener_path names for this folder), or it is a worker of `me` that is not paused.
+fn wakes_in(state: &str, name: &str, me: &str) -> bool {
+    let safe: String = name.chars().map(|c| if c.is_ascii_alphanumeric() || "_.-".contains(c) { c } else { '_' }).collect();
+    let beat = load_json(Path::new(&join(&[state, "listeners", &(safe + ".json")])), json!({}));
+    let w = vget(&load_json(Path::new(&swarm_path()), json!({})), name).clone();
+    now() - py_float(vget(&beat, "at")) < 30.0 || (vtext(vget(&w, "leader")) == me && !matches!(vtext(vget(&w, "state")).as_str(), "" | "paused"))
+}
+
+/// Each folder of this project (this one first, then the main checkout and the other worktrees) with its session registry.
+fn local_stores(reg: &Value) -> Vec<(String, Value)> {
+    let mut out: Vec<(String, Value)> = vec![(cwd(), reg.clone())];
+    for (folder, state) in sibling_checkouts() {
+        if _norm_ws(&folder) != _norm_ws(&cwd()) {
+            out.push((folder, load_json(Path::new(&join(&[&state, "sessions.json"])), json!({}))));
+        }
+    }
+    out
+}
+
+/// The line under a message no chat reads now: why, that no wait holds the sender, and which sessions there are.
+// Comment (decision): owner 2026-12-29 "Got any message sent to you?": a message to a session nobody works as, or one whose chat is idle, held its sender in a wait nothing could answer; it is queued for the chat that takes the session up, and the sender sees which sessions exist
+fn no_wait_line(to: &str, why: &str, sessions: &str) -> String {
+    format!("    nobody reads it now ({why}), so no wait holds this chat; it stays in {to}'s mailbox for the chat that takes {to} up. {sessions}")
 }
 
 /// @WAIT_MSG (and a message's automatic wait): waits until the rule of each awaited message is met, the user types BREAK, or its time runs out.
@@ -165,7 +234,7 @@ pub fn wait_for_messages(p: &Value) -> Result<(), String> {
             }
             let want_rank = *MSG_RANK.get(target_st.as_str()).unwrap_or(&2);
             let deadline = wait_started + timeout_s;
-            let (mut reached, broken) = (false, false);
+            let (mut reached, mut broken) = (false, false);
             let mut replies: Vec<Value>;
             let pid_up = vtext(&prec["id"]).to_uppercase();
             loop {
@@ -183,7 +252,10 @@ pub fn wait_for_messages(p: &Value) -> Result<(), String> {
                 if now() >= deadline {
                     break;
                 }
-                nap(deadline);
+                if nap_or_break(deadline, &wait_info) {
+                    broken = true;
+                    break;
+                }
             }
             let r = vget(&prec, "receipt").clone();
             println!("\n=== WAIT_MSG: {} (target: {target_st}) ===", vtext(&prec["id"]));
@@ -232,7 +304,7 @@ pub fn wait_for_messages(p: &Value) -> Result<(), String> {
             wait_banner(&me, &wait_info);
         }
         let deadline = wait_started + timeout_s;
-        let broken = false;
+        let mut broken = false;
         // Comment (decision): owner 2026-12-15: @UNSEND cleared the session's wait but a run already waiting kept waiting and held the desk tab; once a second the loop looks whether the session still waits on this message
         let (mut withdrawn, mut checked) = (false, now());
         // Comment (constraint): Ctrl+C must not clear the session wait state; only an explicit BREAK <M-###> confirmation breaks it and reports [WAIT_BROKEN] to the AI
@@ -248,7 +320,10 @@ pub fn wait_for_messages(p: &Value) -> Result<(), String> {
                     break;
                 }
             }
-            nap(deadline);
+            if nap_or_break(deadline, &wait_info) {
+                broken = true;
+                break;
+            }
         }
         let (reached, rows, replies) = _wait_status(&wait_info, &me);
         println!("\n=== WAIT_MSG: {id} (target: {}) ===", if correlate { format!("rule {rule}") } else { target_st.clone() });
@@ -507,8 +582,11 @@ pub fn send_messages(p: &mut Value) -> Result<(), String> {
                 println!("  [NOT SENT] peer message to '{raw_to}': cannot send to self");
                 continue;
             }
+            let peer_reg = load_json(Path::new(&join(&[&crate::storage::own_state_dir(Path::new(&to_ws)).to_string_lossy(), "sessions.json"])), json!({}));
+            let peer_rec = peer_reg.as_object().and_then(|o| o.iter().find(|(n, _)| n.eq_ignore_ascii_case(&target_sess)).map(|(_, r)| r.clone()));
+            let unread = nobody_reads(&target_sess, peer_rec.as_ref(), now(), wakes_in(&crate::storage::own_state_dir(Path::new(&to_ws)).to_string_lossy(), &target_sess, &me));
             let (mid, dup) = record_peer_message(&cwd(), &me, &to_ws, &matched_alias, &target_sess, &text, sid)?;
-            if !dup {
+            if !dup && unread.is_none() {
                 _queue_auto_wait(p, &mid, &text, wr);
             }
             if dup {
@@ -516,13 +594,19 @@ pub fn send_messages(p: &mut Value) -> Result<(), String> {
                 continue;
             }
             println!("  [SENT] peer message [{mid}] to {matched_alias}:{target_sess}: {text}");
-            println!("{}", crate::engine::r3::address::reach(&target_sess, &to_ws, &me));
+            match &unread {
+                Some(why) => println!("{}", no_wait_line(&target_sess, why, &project_sessions(&[(to_ws.clone(), peer_reg.clone())], now()))),
+                None => println!("{}", crate::engine::r3::address::reach(&target_sess, &to_ws, &me)),
+            }
             continue;
         }
         let to = to_clean;
         let known = reg.get(&to).is_some();
         if !known || to == me || text.is_empty() {
-            println!("  [NOT SENT] {kind} to '{}': {}", parts.first().cloned().unwrap_or_default(), if known && to != me { "no text" } else { "no other session by that name (see the sessions list)" });
+            println!("  [NOT SENT] {kind} to '{}': {}", parts.first().cloned().unwrap_or_default(), if known && to != me { "no text" } else { "no other session by that name" });
+            if !known {
+                println!("    {}", project_sessions(&local_stores(&reg), now()));
+            }
             continue;
         }
         if kind == "scope request" {
@@ -548,9 +632,10 @@ pub fn send_messages(p: &mut Value) -> Result<(), String> {
             println!("  [REDIRECT BROKEN] {to}'s messages go to {mail_to}, which is gone: this one stays in this folder's mailbox ({to} clears it with @MSG_REDIRECT off, or sets another folder)");
         }
         if kind == "message" {
+            let unread = nobody_reads(&to, reg.get(&to), now(), wakes_in(&dirname(&sessions_path()), &to, &me));
             let (mid, dup) = record_message(&me, &[to.clone()], &text, sid, false);
             // Comment (invariant): a duplicate is a message already sent, so it must not queue a second wait; otherwise pasting a script again after BREAK trapped its sender in a new wait on the same message
-            if !dup {
+            if !dup && unread.is_none() {
                 _queue_auto_wait(p, &mid, &text, wr);
             }
             if dup {
@@ -559,6 +644,9 @@ pub fn send_messages(p: &mut Value) -> Result<(), String> {
             }
             log_event(json!({"session": me, "kind": kind, "to": to, "text": text, "msg_id": mid}));
             println!("  [SENT] {kind} [{mid}] to {to}: {text}");
+            if let Some(why) = &unread {
+                println!("{}", no_wait_line(&to, why, &project_sessions(&local_stores(&reg), now())));
+            }
         } else {
             log_event(json!({"session": me, "kind": kind, "to": to, "text": text}));
             println!("  [SENT] {kind} to {to}: {text}");
@@ -711,5 +799,31 @@ mod peer_attach_tests {
             vec!["hala".to_string(), "llm_harness".to_string()]
         );
         let _ = std::fs::remove_dir_all(&base);
+    }
+}
+
+#[cfg(test)]
+mod reader_tests {
+    use super::*;
+
+    #[test]
+    fn nobody_reads_a_missing_unclaimed_or_idle_session() {
+        let t = 100_000.0;
+        assert!(nobody_reads("a", None, t, false).unwrap().starts_with("no chat works as a there"));
+        assert!(nobody_reads("a", None, t, true).is_some(), "a listener of a name no folder knows is no reader");
+        assert!(nobody_reads("a", Some(&json!({"unclaimed": true, "last_active": t})), t, false).unwrap().starts_with("no chat works as a yet"));
+        assert_eq!(nobody_reads("a", Some(&json!({"last_active": t - 60.0})), t, false), None, "ran a script a minute ago");
+        assert_eq!(nobody_reads("a", Some(&json!({"last_active": t - 20.0 * 60.0})), t, false).unwrap(), "a's chat has run nothing for 20 min");
+        assert_eq!(nobody_reads("a", Some(&json!({"last_active": t - 20.0 * 60.0})), t, true), None, "quiet, but its inbox wait runs or it is a worker this chat wakes");
+    }
+
+    #[test]
+    fn the_sessions_of_every_folder_are_listed_once() {
+        let t = 100_000.0;
+        let here = json!({"lead": {"last_active": t}, "w1": {"last_active": t - 3600.0}});
+        let other = json!({"w1": {"last_active": t - 5.0}, "fresh": {"unclaimed": true}});
+        let line = project_sessions(&[("/p".into(), here), ("/p.wt".into(), other)], t);
+        assert_eq!(line, "Sessions in that project: fresh (no chat yet, in /p.wt), lead (active), w1 (active, in /p.wt).");
+        assert_eq!(project_sessions(&[("/p".into(), json!({}))], t), "That project has no sessions yet.");
     }
 }

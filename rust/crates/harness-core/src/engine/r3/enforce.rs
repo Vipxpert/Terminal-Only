@@ -74,6 +74,12 @@ pub fn _poll_typed(secs: f64) -> Result<Option<String>, ()> {
     Ok(None)
 }
 
+/// Whether a typed line breaks a wait on mids: BREAK, or BREAK and one of its message ids, in any case and spacing.
+pub fn is_break_word(typed: &str, mids: &[String]) -> bool {
+    let norm = typed.to_uppercase().split_whitespace().collect::<Vec<_>>().join(" ");
+    norm == "BREAK" || mids.iter().any(|x| norm == format!("BREAK {}", x.trim().to_uppercase()))
+}
+
 fn broke_line(me: &str, w: &Value) -> Result<String, String> {
     _set_session_wait(me, None, None)?;
     let mids = strs(vget(w, "mids"));
@@ -126,8 +132,7 @@ pub fn _poll_session_wait(me: &str, w: &Value) -> Result<String, String> {
         }
         match _poll_typed((deadline - now()).max(0.05).min(0.5)) {
             Ok(Some(typed)) => {
-                let norm = typed.to_uppercase().split_whitespace().collect::<Vec<_>>().join(" ");
-                if norm == "BREAK" || mids.iter().any(|x| norm == format!("BREAK {}", x.to_uppercase())) {
+                if is_break_word(&typed, &mids) {
                     _notify_break(w);
                     return broke_line(me, w);
                 }
@@ -515,5 +520,16 @@ mod tests {
         assert_eq!(evidence_text(&json!({})), "");
         assert_eq!(evidence_text(&json!({"none": "no edit or @RUN recorded"})), " [UNVERIFIED: no edit or @RUN recorded]");
         assert_eq!(_poll_typed(0.0), Ok(None));
+    }
+
+    #[test]
+    fn only_break_or_break_with_its_id_ends_a_wait() {
+        let mids = vec!["M-12".to_string(), "PM-7".to_string()];
+        for ok in ["BREAK", "break", "  Break  ", "BREAK M-12", "break   m-12", "Break pm-7"] {
+            assert!(is_break_word(ok, &mids), "{ok}");
+        }
+        for no in ["", "n", "BREAK M-13", "BREAKM-12", "please break", "BREAK M-12 now"] {
+            assert!(!is_break_word(no, &mids), "{no}");
+        }
     }
 }
