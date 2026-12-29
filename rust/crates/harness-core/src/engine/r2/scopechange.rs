@@ -106,14 +106,12 @@ fn same_aim(a: &str, b: &str) -> bool {
     norm(a) == norm(b)
 }
 
-/// The times of the user's messages in this chat, as the prompt hook noted them (r3/said.rs note_prompt); empty in a chat with no such record.
-fn user_message_times(host: &str) -> Vec<f64> {
-    if host.is_empty() || host.contains(['/', '\\']) || host.starts_with('.') {
-        return vec![];
-    }
-    let file = std::path::PathBuf::from(crate::engine::r4b::install::home_dir()).join("said").join(format!("{host}.json"));
-    let rec = load_json(&file, json!({}));
-    rec["times"].as_array().map(|a| a.iter().filter_map(Value::as_f64).collect()).unwrap_or_default()
+/// The user's own messages in this chat's transcript newer than a time, as @SAID reads them (wrappers cut, the host's notices dropped); empty in a chat with no noted transcript.
+// Comment (constraint): leader PM-561: the prompt hook also fires for the host's notices (a background command ended, a task notification), several an hour in a leader's chat, so its noted times are not the user's messages; only the transcript tells them apart. It is read only at a change of aim
+fn user_messages_after(after: f64) -> Vec<crate::engine::r3::said::Said> {
+    let host = crate::engine::r3::agentrun::host_session_id();
+    let Some(text) = crate::engine::r3::said::noted_transcript(&host).and_then(|t| std::fs::read_to_string(t).ok()) else { return vec![] };
+    crate::engine::r3::said::user_messages(&text).0.into_iter().filter(|s| s.epoch as f64 > after && !s.text.trim().is_empty()).collect()
 }
 
 /// The 'Todo:' notes this session wrote or edited at or after a time: in this script, and in its saved runs since then.
@@ -137,24 +135,20 @@ fn todo_notes_since(p: &Value, me: &str, after: f64) -> Vec<String> {
     out
 }
 
-/// The time of the user's message that came after the aim in hand was claimed, when this @SCOPE moves to another aim; None for the same aim, a first @SCOPE, or a chat with no record of the user's messages.
-fn switch_moment(rec: &Value, aim: &str) -> Option<f64> {
+/// The time and words of the user's newest message since the aim in hand was claimed, when this @SCOPE moves to another aim; None for the same aim, a first @SCOPE, or a chat with no such message on record.
+fn switch_moment(rec: &Value, aim: &str) -> Option<(f64, String)> {
     let scope = vget(rec, "scope");
     let old = vtext(vget(scope, "aim"));
     if old.trim().is_empty() || same_aim(&old, aim) {
         return None;
     }
-    let since = py_float(vget(scope, "at"));
-    let msg = user_message_times(&crate::engine::r3::agentrun::host_session_id()).into_iter().filter(|t| *t > since).fold(f64::NAN, f64::max);
-    (!msg.is_nan()).then_some(msg)
+    user_messages_after(py_float(vget(scope, "at"))).into_iter().max_by_key(|s| s.epoch).map(|s| (s.epoch as f64, s.text))
 }
 
 /// At a switch to another aim after a new message of the user: the team check's answer for the new work, and one ask for what will need the user.
 // Comment (decision): owner 2026-12-29: "you didn't even consider a swarm" and "The pace rule said to need me first so you don't have to need me later": both run by themselves at the moment the work changes, once per message, so neither rests on the chat's memory
-fn switch_team_check(reg: &Value, me: &str, aim: &str, paths: &[String]) -> Vec<String> {
-    let host = crate::engine::r3::agentrun::host_session_id();
-    let said = crate::engine::r3::said::noted_transcript(&host).and_then(|t| std::fs::read_to_string(t).ok()).and_then(|t| crate::engine::r3::said::user_messages(&t).0.pop());
-    let request = said.map(|s| s.text).filter(|t| !t.trim().is_empty()).unwrap_or_else(|| aim.to_string());
+fn switch_team_check(reg: &Value, me: &str, aim: &str, said: &str, paths: &[String]) -> Vec<String> {
+    let request = if said.trim().is_empty() { aim.to_string() } else { said.to_string() };
     let reusable = super::team::find_reusable_chats(reg, me, &BTreeSet::new(), now());
     let (mode, reason) = super::team::evaluate_requirement(&request, paths, &reusable);
     vec![
@@ -361,7 +355,7 @@ pub fn apply_scope_change(p: &mut Value) -> Result<(), String> {
                 return Ok(());
             }
             let moment = switch_moment(&rec, &aim);
-            if let Some(line) = switch_hold(p, &rec, &me, &aim, moment) {
+            if let Some(line) = switch_hold(p, &rec, &me, &aim, moment.as_ref().map(|m| m.0)) {
                 p["scope_refused"] = json!(true);
                 FAIL_KINDS.lock().unwrap().insert("scope".to_string());
                 println!("{line}");
@@ -493,8 +487,8 @@ pub fn apply_scope_change(p: &mut Value) -> Result<(), String> {
             let old = vget(&rec, "scope");
             let at = if same_aim(&vtext(vget(old, "aim")), &aim) && truthy(vget(old, "at")) { vget(old, "at").clone() } else { json!(now()) };
             reg[me.as_str()]["scope"] = json!({"aim": aim, "paths": paths, "at": at});
-            if let Some(msg) = moment.filter(|m| py_float(vget(&rec, "team_checked")) != *m) {
-                for l in switch_team_check(&reg, &me, &aim, &paths) {
+            if let Some((msg, said)) = moment.filter(|m| py_float(vget(&rec, "team_checked")) != m.0) {
+                for l in switch_team_check(&reg, &me, &aim, &said, &paths) {
                     println!("{l}");
                 }
                 reg[me.as_str()]["team_checked"] = json!(msg);
