@@ -77,6 +77,15 @@ git(other, "push", "-q", "origin", "HEAD")
 git(ws, "fetch", "-q")
 out = read(ws)
 check("the next such commit shows it again", "two places" in out, out[-1200:])
+commit(other, "unseen.txt", now - 500)
+git(other, "push", "-q", "origin", "HEAD")
+had = git(ws, "rev-parse", "origin/" + br)
+asking = dict(os.environ, LLM_HARNESS_FETCH="0")
+for word, says, asks in (("one-machine", "WORK MODE IS ONE MACHINE", False), ("collab", "WORK MODE IS COLLABORATION", True)):
+    out = subprocess.run([sys.executable, HARNESS, "--workspace", ws, "--work-mode", word], capture_output=True, text=True).stdout
+    check("--work-mode %s is saved and reported" % word, says in out, out)
+    out = subprocess.run([sys.executable, HARNESS], input="@WORKSPACE %s\n@SESSION alpha | alpha\n@LIST_DIR /\n" % ws, capture_output=True, text=True, env=asking).stdout
+    check("%s: a run %s" % (word, "asks GitHub and names the new commit" if asks else "neither asks GitHub nor compares with its copy"), (git(ws, "rev-parse", "origin/" + br) != had) == asks and ("[NEW COMMITS]" in out) == asks and ("two places" not in out), out[-1500:])
 out = subprocess.run([sys.executable, HARNESS, "--workspace", ws, "--work-mode", "collab"], capture_output=True, text=True).stdout
 check("--work-mode collab goes back to collaboration mode", "WORK MODE IS COLLABORATION" in out and mode(ws) == "collab", (out, mode(ws)))
 out = subprocess.run([sys.executable, HARNESS, "--workspace", ws, "--work-mode", "on"], capture_output=True, text=True).stdout

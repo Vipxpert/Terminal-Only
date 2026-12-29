@@ -66,7 +66,7 @@ fn main() -> ExitCode {
         println!("  --tell <session> \"<message>\"       Send a user message to <session>");
         println!("  --contract-close <id>              Close standing contract <id>");
         println!("  --trust <session|review|status|off> [--sandbox IMG]  Manage trust checkpoint branch");
-        println!("  --work-mode [solo|collab]                  Show or set work-mode in the project's git.json");
+        println!("  --work-mode [one-machine|solo|collab]      Show or set who works on the project: just you on this computer, just you on several, others too");
         println!("  --portable-sessions [on|redact|off] [--local]  Show or set portable-sessions policy");
         println!("  --switch-rust                      Switch host hooks (Claude Code & Antigravity) to Rust");
         println!("  --install-hooks <agent> [--bin P]  Install native Rust hooks (antigravity|claude-code)");
@@ -155,13 +155,9 @@ fn main() -> ExitCode {
                     eprintln!("work-mode is project-wide in {}/git.json; drop --local", harness_core::storage::project_dir_name(&ws));
                     return ExitCode::from(1);
                 }
-                let wm = match v.to_ascii_lowercase().as_str() {
-                    "solo" => harness_core::session::WorkMode::Solo,
-                    "collab" => harness_core::session::WorkMode::Collab,
-                    _ => {
-                        eprintln!("invalid --work-mode '{v}' (expected solo|collab)");
-                        return ExitCode::from(1);
-                    }
+                let Some(wm) = harness_core::session::WorkMode::from_word(v) else {
+                    eprintln!("invalid --work-mode '{v}' (expected one-machine|solo|collab)");
+                    return ExitCode::from(1);
                 };
                 if let Err(e) = harness_core::session::write_work_mode(&ws, wm) {
                     eprintln!("POLICY SAVE ERROR: {e}");

@@ -51,6 +51,10 @@ fn upstream_ref_seen() -> (i32, String, String) {
 
 /// upstream_status asked before any directive acts; the answer stands for the rest of the script until a pull or merge (upstream_forget).
 pub fn upstream_early() -> Option<Value> {
+    if crate::engine::r3::switches::one_machine() {
+        *UPSTREAM_SEEN.lock().unwrap_or_else(|e| e.into_inner()) = Some(None);
+        return None;
+    }
     if gv(&MODE) == "git" {
         *UPSTREAM_REF_SEEN.lock().unwrap_or_else(|e| e.into_inner()) = Some(upstream_ref());
     }

@@ -341,13 +341,12 @@ pub fn menu_allowlist() {
 
 /// The switches that are kept per project on this machine.
 pub fn menu_settings() {
-    let switches: [(&str, &str, fn(), fn() -> bool, &str); 6] = [
+    let switches: [(&str, &str, fn(), fn() -> bool, &str); 5] = [
         ("1", "--compact", compact_cli, compact_on, "compaction-aware standing rules"),
         ("2", "--auto", auto_cli, auto_on, "the AUTO status line"),
         ("3", "--steward", steward_cli, steward_on, "the backlog and review rule"),
         ("4", "--step", step_cli, step_on, "step mode (the AI stops after each request instead of going on through the backlog)"),
         ("5", "--experimental-context", experimental_context_cli, experimental_context, "experimental context mode (every project on this machine): outputs kept under the host's limit with @MORE, notes every prompt"),
-        ("7", "--work-mode", solo_cli, solo_on, "solo mode (only you, one machine at a time: the upstream is checked every 30 minutes instead of every minute; someone else's commits bring one suggestion to switch back)"),
     ];
     // Comment (decision): session surgery has three modes, so its item steps off -> shadow -> on -> off instead of flipping; it stays apart from item 5 (owner 2026-12-13: the two switches stay separate)
     let surgery_next = |m: &str| match m { "off" => "shadow", "shadow" => "on", _ => "off" };
@@ -357,10 +356,15 @@ pub fn menu_settings() {
             println!("  {key}) {label}: {}", if on() { "ON" } else { "OFF" });
         }
         println!("  6) session surgery (every project on this machine; off, shadow measures only, on trims a woken swarm worker's session): {}", session_surgery().to_uppercase());
+        let mode = crate::engine::r3::switches::work_mode();
+        println!("  7) who works on it (one-machine: just you, on this computer only, no routine GitHub checks; solo: just you, on several computers, a check every 30 minutes; collab: other people too, a check every minute): {}", mode.map_or("NOT SET".to_string(), |m| m.word().to_uppercase()));
         println!("  type a number to switch it, b to go back");
         let Some(ans) = ask_line("choose: ") else { return };
         if ["", "b", "back"].contains(&ans.to_lowercase().as_str()) {
             return;
+        }
+        if ans == "7" {
+            run_cli_as(solo_cli, "--work-mode", &w(&[mode.map_or(crate::session::WorkMode::OneMachine, |m| m.next()).word()]));
         }
         if ans == "6" {
             run_cli_as(session_surgery_cli, "--session-surgery", &w(&[surgery_next(&session_surgery())]));
@@ -427,9 +431,9 @@ pub fn menu_project(path: &str, shell: &str) -> &'static str {
     let solo = solo_state();
     let has_on = match &solo { Value::Object(m) => m.contains_key("on"), Value::String(s) => s.contains("on"), Value::Array(a) => a.iter().any(|x| x.as_str() == Some("on")), _ => false };
     if g(&MODE) == "git" && !has_on {
-        let ans = ask_line("  do you work on this project alone (s: solo, one machine at a time) or with other people (c: collaboration)? [s/c, Enter to ask later]: ").unwrap_or_default().trim().to_lowercase();
-        if ans == "s" || ans == "c" {
-            run_cli_as(solo_cli, "--work-mode", &w(&[if ans == "s" { "solo" } else { "collab" }]));
+        let ans = ask_line("  who works on this project: just you on this computer (o: one machine), just you on several computers (s: solo) or other people too (c: collaboration)? [o/s/c, Enter to ask later]: ").unwrap_or_default().trim().to_lowercase();
+        if let Some(m) = crate::session::WorkMode::ALL.into_iter().find(|m| ans.len() == 1 && m.word().starts_with(&ans)) {
+            run_cli_as(solo_cli, "--work-mode", &w(&[m.word()]));
         }
     }
     loop {

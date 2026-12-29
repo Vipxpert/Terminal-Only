@@ -1141,11 +1141,7 @@ fn load_ui_settings(workspace: &Path) -> UiSettings {
         .ok()
         .and_then(|s| serde_json::from_str(&s).ok())
         .unwrap_or_default();
-    let work_mode = match resolve_work_mode(&proj, &loc) {
-        Some(WorkMode::Solo) => "solo".to_string(),
-        Some(WorkMode::Collab) => "collab".to_string(),
-        None => "unset".to_string(),
-    };
+    let work_mode = resolve_work_mode(&proj, &loc).map_or("unset", WorkMode::word).to_string();
     let portable_sessions = match resolve_portable_mode(&proj, &loc) {
         PortableSessionMode::On => "on".to_string(),
         PortableSessionMode::Redact => "redact".to_string(),
@@ -2613,12 +2609,7 @@ pub fn format_team_preview(workspace: &Path) -> String {
 
 fn copy_work_mode_to_worktree(main_ws: &Path, wt_path: &Path) {
     // Comment (decision): backlog 2026-12-20 -- worktrees created for swarm/team workers lacked work_mode, causing WORK MODE NOT SET refusals; inherit the main checkout's resolved work_mode into the worktree's .llm_harness/git.json
-    let wm = match load_ui_settings(main_ws).work_mode.as_str() {
-        "solo" => Some(WorkMode::Solo),
-        "collab" => Some(WorkMode::Collab),
-        _ => None,
-    };
-    if let Some(mode) = wm {
+    if let Some(mode) = WorkMode::from_word(&load_ui_settings(main_ws).work_mode) {
         let wt_policy_path = mem_dir(&wt_path).join("git.json");
         let mut wt_proj: ProjectPolicy = fs::read_to_string(&wt_policy_path)
             .ok()
@@ -4182,11 +4173,7 @@ pub fn update_ui_settings(
 
     if req.work_mode.is_some() || req.portable_sessions.is_some() {
         let next_wm = match req.work_mode {
-            Some(wm) => Some(match wm.trim().to_ascii_lowercase().as_str() {
-                "solo" => "solo",
-                "collab" => "collab",
-                other => return Err(format!("invalid work_mode '{other}' (expected solo|collab)")),
-            }),
+            Some(wm) => Some(WorkMode::from_word(&wm).ok_or_else(|| format!("invalid work_mode '{wm}' (expected one-machine|solo|collab)"))?.word()),
             None => None,
         };
         let next_pm = match req.portable_sessions {

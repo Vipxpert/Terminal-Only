@@ -405,6 +405,8 @@ mod pace_tests {
     }
 }
 
+use crate::session::WorkMode;
+
 pub const SOLO_FETCH_EVERY: i64 = 1800;
 
 pub fn solo_path() -> String {
@@ -425,15 +427,21 @@ pub fn solo_state() -> Value {
         m.remove("on");
         m.remove("at");
     }
-    if let Some(wm) = crate::session::read_work_mode(Path::new(".")) {
-        st["on"] = json!(wm == crate::session::WorkMode::Solo);
-    } else {
-        let e = env("LLM_HARNESS_WORK_MODE").unwrap_or_default().trim().to_lowercase();
-        if e == "solo" || e == "collab" {
-            st["on"] = json!(e == "solo");
-        }
+    if let Some(wm) = work_mode() {
+        st["on"] = json!(wm != WorkMode::Collab);
     }
     st
+}
+
+/// The step this project is set to, else the one LLM_HARNESS_WORK_MODE names, else None.
+pub fn work_mode() -> Option<WorkMode> {
+    crate::session::read_work_mode(Path::new(".")).or_else(|| WorkMode::from_word(&env("LLM_HARNESS_WORK_MODE").unwrap_or_default()))
+}
+
+/// Whether only the user works here, and on this computer alone: then no run asks GitHub, or compares with its copy, unless told to pull or push.
+pub fn one_machine() -> bool {
+    // Comment (decision): owner 2026-12-29, about a project on a small board: "the microcontroller project is solo dev and single machine and it still do all that?"
+    !hdir().is_empty() && work_mode() == Some(WorkMode::OneMachine)
 }
 
 /// True when the user switched solo mode on for this project on this machine.
@@ -445,24 +453,28 @@ pub fn solo_on() -> bool {
 /// User-only command: harness.py --workspace <folder> --work-mode [solo | collab], the terminal's form of @WORK_MODE.
 pub fn solo_cli() {
     // Comment (decision): owner 2026-12-14: one command with one vocabulary, not --solo on/off beside @WORK_MODE solo/collab; on and off are still taken because the settings menu flips every switch with them
-    let Some(word) = switch_word("--work-mode", &["", "solo", "collab"], "usage: harness.py --workspace <project folder> --work-mode [solo | collab]") else { return };
+    let Some(word) = switch_word("--work-mode", &["", "one-machine", "solo", "collab"], "usage: harness.py --workspace <project folder> --work-mode [one-machine | solo | collab]") else { return };
     if !word.is_empty() {
-        let wm = if word == "solo" || word == "on" { crate::session::WorkMode::Solo } else { crate::session::WorkMode::Collab };
+        let wm = WorkMode::from_word(&word).unwrap_or(if word == "on" { WorkMode::Solo } else { WorkMode::Collab });
         let _ = crate::session::write_work_mode(Path::new("."), wm);
     }
-    if solo_state().get("on").is_none() {
-        println!("WORK MODE IS NOT SET for {} (its git.json): solo if only you work on it (one machine at a time), collab if other people do too (--work-mode solo or collab here, @WORK_MODE solo or collab in a script)", abspath("."));
+    let Some(now_is) = work_mode() else {
+        println!("WORK MODE IS NOT SET for {} (its git.json): {} (--work-mode <word> here, @WORK_MODE <word> in a script)", abspath("."), WorkMode::WORDS);
         return;
-    }
-    let on = solo_on();
-    println!("WORK MODE IS {} for {} (its git.json): {}. The switch is kept in the project's git-tracked git.json so other machines and worktrees inherit it, and only you change it (here, in the run.cmd menu, or with @WORK_MODE in a script you run or approve).", if on { "SOLO" } else { "COLLABORATION" }, abspath("."), if on { format!("the upstream is checked every {} minutes instead of every minute, and commits pushed from elsewhere while this machine holds unpushed work suggest collaboration mode each time", SOLO_FETCH_EVERY / 60) } else { "collaboration mode: the upstream is checked every minute".to_string() });
+    };
+    let (name, what) = match now_is {
+        WorkMode::OneMachine => ("ONE MACHINE", "just you, on this computer only: no run asks GitHub anything unless you or a chat pulls or pushes".to_string()),
+        WorkMode::Solo => ("SOLO", format!("just you, on several computers: the upstream is checked every {} minutes instead of every minute, and commits pushed from elsewhere while this machine holds unpushed work suggest collaboration mode each time", SOLO_FETCH_EVERY / 60)),
+        WorkMode::Collab => ("COLLABORATION", "other people too: the upstream is checked every minute".to_string()),
+    };
+    println!("WORK MODE IS {} for {} (its git.json): {}. The switch is kept in the project's git-tracked git.json so other machines and worktrees inherit it, and only you change it (here, in the run.cmd menu, or with @WORK_MODE in a script you run or approve).", name, abspath("."), what);
 }
 
 /// In solo mode: commits the upstream gained from elsewhere while this machine held unpushed work, not shown yet. -> [{"sha", "who"}, ...].
 pub fn solo_foreign_commits() -> Vec<Value> {
     // Comment (decision): owner 2026-12-14: one person may commit under several names and emails, so who committed proves nothing; work done elsewhere at the same time as this machine's (one machine at a time is what solo means) is the sign, shown each time new such commits arrive and hidden right after
     let st = solo_state();
-    if !truthy(vget(&st, "on")) || g(&MODE) != "git" {
+    if !truthy(vget(&st, "on")) || g(&MODE) != "git" || one_machine() {
         return vec![];
     }
     let (rc, up, _) = upstream_ref();

@@ -501,23 +501,23 @@ fn script_run(mut p: Value, mut raw_txt: String, shell: String) -> Result<i32, S
     // Comment (decision): the owner found the pasted hand-over scripts hard to read with no colour (2026-12-10); on Windows an untrusted script that changes files or git goes to the chat's desk tab instead, before it takes a number (so the user's run there is no replay), and a session trusted under another host id still leads with the --trust offer below
     // Comment (decision): owner 2026-12-14: the work mode is the user's own choice, and a chat the user runs by hand must set it too; a script the user runs at their own terminal is that choice, while a chat's script sends it to the desk, where the user's y is
     let wm = opt_str(&p, "work_mode");
-    let wm_ok = wm.as_deref().map_or(false, |w| w == "solo" || w == "collab");
+    let step = wm.as_deref().and_then(crate::session::WorkMode::from_word);
+    let wm_ok = step.is_some();
     if let Some(w) = wm.as_deref().filter(|_| !wm_ok) {
-        println!("  [WORK MODE REFUSED] '@WORK_MODE solo' (only you work on it, one machine at a time) or '@WORK_MODE collab' (other people too), not '{w}'");
+        println!("  [WORK MODE REFUSED] @WORK_MODE takes {}, not '{w}'", crate::session::WorkMode::WORDS);
     }
     let dup: Vec<String> = strs(vget(&p, "desk_cmds")).into_iter().filter(|a| matches!(a.split_whitespace().next(), Some("--work-mode") | Some("--solo"))).collect();
     if let Some(d0) = dup.first() {
-        println!("  [DESK REFUSED] the work mode is set with the script line '@WORK_MODE solo' or '@WORK_MODE collab' (in a chat's own script it asks the user in the desk), not with '@DESK {d0}'");
+        println!("  [DESK REFUSED] the work mode is set with the script line '@WORK_MODE one-machine', '@WORK_MODE solo' or '@WORK_MODE collab' (in a chat's own script it asks the user in the desk), not with '@DESK {d0}'");
         p["desk_cmds"] = json!(strs(vget(&p, "desk_cmds")).into_iter().filter(|a| !dup.contains(a)).collect::<Vec<_>>());
     }
     if wm_ok && agent_mode() {
         let mut cmds = strs(vget(&p, "desk_cmds"));
         cmds.insert(0, format!("--work-mode {}", wm.clone().unwrap()));
         p["desk_cmds"] = json!(cmds);
-    } else if wm_ok && g(&MODE) == "git" && !g(&HARNESS_DIR).is_empty() {
-        let mode = if wm.as_deref() == Some("solo") { crate::session::WorkMode::Solo } else { crate::session::WorkMode::Collab };
+    } else if let Some(mode) = step.filter(|_| g(&MODE) == "git" && !g(&HARNESS_DIR).is_empty()) {
         let _ = crate::session::write_work_mode(Path::new("."), mode);
-        println!("  [WORK MODE] {} for this project (its git.json), set by this script you ran", if mode == crate::session::WorkMode::Solo { "solo" } else { "collaboration" });
+        println!("  [WORK MODE] {} for this project (its git.json), set by this script you ran", if mode == crate::session::WorkMode::Collab { "collaboration" } else { mode.word() });
     }
     for pk in arr(&p, "picks") {
         git_pick_directive(&mut p, &pk);
@@ -586,7 +586,7 @@ fn script_run(mut p: Value, mut raw_txt: String, shell: String) -> Result<i32, S
     // Comment (decision): owner 2026-12-14: a project with no work mode chosen blocks the harness, not only shows a footer line, for a chat run by hand as much as for one that runs its own scripts; reads, searches and @RUN still work, so the chat can ask the user and send @WORK_MODE
     let solo_has_on = solo_state().get("on").is_some();
     if g(&MODE) == "git" && !g(&HARNESS_DIR).is_empty() && !solo_has_on && (t(&p, "ops") || t(&p, "git")) {
-        println!("  [REFUSED] WORK MODE NOT SET: this project has no solo or collaboration choice in its git.json, so no edit or git change in this script was applied (reads, searches and @RUN still work) -> ask the user whether they work on it alone or with other people, then put '@WORK_MODE solo' (alone) or '@WORK_MODE collab' (with others) in the next script; the run.cmd menu asks it too");
+        println!("  [REFUSED] WORK MODE NOT SET: its git.json does not say who works on this project, so no edit or git change in this script was applied (reads, searches and @RUN still work) -> ask the user which of three fits, then put it in the next script: '@WORK_MODE one-machine' (just them, on this computer only), '@WORK_MODE solo' (just them, on several computers) or '@WORK_MODE collab' (other people too); the run.cmd menu asks it too");
         return footer(&state);
     }
     if !confirm_tree_prune(&mut p, &raw_txt) {

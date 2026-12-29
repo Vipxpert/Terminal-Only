@@ -159,7 +159,7 @@ Terminal Only's primary runtime is a standalone, zero-Python **Rust workspace** 
 - **Privileges, roles & multi-session conflict safety**:
   - What a session may do is a set of 3 privileges (`worker`, `advisor`, `leader`), enforced via `--session-role` and `@ROLE` with held-scope guards; what it is for is its role, a preset such as `ba` or `ui-advisor` or your own words, with what it delivers and when it ends (see [Roles](#roles-mode-x-territory)).
   - **Pre-edit & pre-commit dirty-file guards**: per-session `dirty_files` attribution blocks sibling edits even after the holder moves its active `@SCOPE`, safely auto-clears stale attribution when `git status` is clean (never touching live uncommitted code), auto-queues deduplicated `[CONFLICT NOTICE]` alerts in the holder's next output, and auto-emits `[UNBLOCKED]` notices to waiting sessions on commit, release, or handover.
-  - **Portable project & machine policy**: `--work-mode [solo|collab] [--local]` and `--portable-sessions [on|redact|off] [--local]` keep project defaults in `.terminal-only/git.json` with optional per-machine overrides.
+  - **Portable project & machine policy**: `--work-mode [one-machine|solo|collab]` and `--portable-sessions [on|redact|off] [--local]` keep project defaults in `.terminal-only/git.json` with optional per-machine overrides.
 - **Zero-Python host hooks, timeout-guarded `@RUN`, `@REDO` & self-updater**:
   - Native `--hook-pretool <agent>` and silent-by-default `--hook-turn <agent>` (with automatic `agent_turn_rs.json` turn advancement) replace Python host hook scripts.
   - `@RUN` runs with `LLM_HARNESS_RUN_TIMEOUT` process-tree termination (`taskkill /T /F` on Windows, direct POSIX `kill(-pid)` syscall on Unix) and head-40/tail-120 output clipping; scripts are saved pre-execution so failed `@HUNK` runs can always be replayed via `@REDO` (with `@TREE sync` defaulting empty/`/`/`prune` targets to `/docs/trees/tree_master.txt`), and `@RULE_GO` persists cursors in `layered_rs.json`.
@@ -315,12 +315,18 @@ If you prefer the careful way, `llm_harness --workspace <project> --step on` tur
 
 ### Work mode: alone or with others
 
-Every git project needs a work mode on each machine before a chat may change its files or its git: solo (only you, one machine at a time) or collaboration (other people too). Until one is set, edits and git changes are refused while reads and searches still work, so the chat asks you.
+Every git project needs a work mode before a chat may change its files or its git. It has three steps, each adding checks to the one before. Until one is set, edits and git changes are refused while reads and searches still work, so the chat asks you.
 
-- In a script it is the line `@WORK_MODE solo` or `@WORK_MODE collab`. In a chat you run by hand, running that script is your choice; in a chat that runs its own scripts, the line opens in the desk tab and your y is the choice. A chat's `@DESK --work-mode` is refused, so there is one way to set it.
-- At your own terminal the same switch is `llm_harness --workspace <project> --work-mode solo` (or `collab`), and the run.cmd menu asks it when you open a project with none set (menu 7 settings switches it later).
-- Every way writes the same setting, kept per project on this machine outside the project, so every chat sees the same choice on its next run; another machine asks once for its own.
-- In solo mode the upstream is checked every 30 minutes instead of every minute. When GitHub got commits made elsewhere while this machine held unpushed work (two places at once, whoever committed them, since one person can commit under several names), the footer shows `SHARED PROJECT?` once for each new batch, so the chat can ask you and offer `@WORK_MODE collab`.
+| Word | Who works on the project | What a run asks GitHub |
+|---|---|---|
+| `one-machine` | just you, on this computer only | nothing, unless you or a chat pulls or pushes |
+| `solo` | just you, on several computers | whether something new is there, every 30 minutes |
+| `collab` | other people too | the same, every minute |
+
+- In a script it is the line `@WORK_MODE` with one of these words. In a chat you run by hand, running that script is your choice; in a chat that runs its own scripts, the line opens in the desk tab and your y is the choice. A chat's `@DESK --work-mode` is refused, so there is one way to set it.
+- At your own terminal the same switch is `llm_harness --workspace <project> --work-mode` with one of these words, and the run.cmd menu asks it when you open a project with none set (menu 7 settings switches it later).
+- Every way writes the same setting, kept in the project's git.json, which is committed, so every chat, worktree and computer sees the same choice on its next run.
+- In solo mode, when GitHub got commits made elsewhere while this machine held unpushed work (two places at once, whoever committed them, since one person can commit under several names), the footer shows `SHARED PROJECT?` once for each new batch, so the chat can ask you and offer `@WORK_MODE collab`.
 
 ## Install (once per machine)
 

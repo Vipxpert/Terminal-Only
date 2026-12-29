@@ -338,6 +338,10 @@ fn solo_mode_suite() {
     assert_eq!(git_run(&other, &["push", "-q", "origin", "HEAD"], None).0, 0);
     assert_eq!(git_run(&ws, &["fetch", "-q"], None).0, 0);
     assert_eq!(solo_foreign_commits().len(), 1, "next foreign commit shows again");
+    crate::session::write_work_mode(&ws, crate::session::WorkMode::OneMachine).unwrap();
+    assert!(solo_on() && crate::engine::r3::switches::one_machine() && solo_foreign_commits().is_empty(), "one machine: solo, and nothing is compared with GitHub's copy");
+    assert_eq!(crate::engine::r1::footer_git::upstream_early(), None, "one machine: a run does not look at the upstream");
+    crate::engine::r1::footer_git::upstream_forget();
 
     let fresh = base.join("fresh");
     assert_eq!(git_run(&base, &["init", "-q", &fresh.to_string_lossy()], None).0, 0);

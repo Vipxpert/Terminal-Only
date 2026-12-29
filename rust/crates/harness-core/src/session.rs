@@ -32,8 +32,37 @@ impl Default for PortableSessionMode {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum WorkMode {
+    #[serde(rename = "one-machine")]
+    OneMachine,
     Solo,
     Collab,
+}
+
+// Comment (decision): owner 2026-12-29: "I think I need solo / multi dev and solo / multi machine 2 separated preferences in the backend. It's 2 levels of precaution." and, on the fourth combination, "does one machine several people even make sense somehow at all?": so one setting with three steps, each adding checks to the one before
+impl WorkMode {
+    pub const ALL: [WorkMode; 3] = [WorkMode::OneMachine, WorkMode::Solo, WorkMode::Collab];
+    /// The words as a refusal or a usage line names them.
+    pub const WORDS: &'static str = "one-machine (just you, on this computer only), solo (just you, on several computers) or collab (other people too)";
+
+    /// The word it is set and saved with.
+    pub fn word(self) -> &'static str {
+        match self {
+            WorkMode::OneMachine => "one-machine",
+            WorkMode::Solo => "solo",
+            WorkMode::Collab => "collab",
+        }
+    }
+
+    pub fn from_word(word: &str) -> Option<WorkMode> {
+        let word = word.trim().to_ascii_lowercase();
+        WorkMode::ALL.into_iter().find(|m| m.word() == word)
+    }
+
+    /// The step after this one, for a menu that goes through them.
+    pub fn next(self) -> WorkMode {
+        let at = WorkMode::ALL.iter().position(|m| *m == self).unwrap_or(0);
+        WorkMode::ALL[(at + 1) % WorkMode::ALL.len()]
+    }
 }
 
 /// Subset of `.llm_harness/git.json` (git-tracked project defaults).
@@ -109,12 +138,8 @@ pub fn read_work_mode(workspace: &Path) -> Option<WorkMode> {
 
 /// Persist `work_mode` to `.llm_harness/git.json`, preserving `"version": 1` and all other keys.
 pub fn write_work_mode(workspace: &Path, mode: WorkMode) -> io::Result<()> {
-    let val = match mode {
-        WorkMode::Solo => "solo",
-        WorkMode::Collab => "collab",
-    };
     update_git_policy_json(workspace, |map| {
-        map.insert("work_mode".to_string(), serde_json::json!(val));
+        map.insert("work_mode".to_string(), serde_json::json!(mode.word()));
     })?;
     Ok(())
 }
@@ -331,8 +356,12 @@ mod tests {
         assert_eq!(doc["header_max"], serde_json::json!(72));
         assert_eq!(doc["work_mode"], serde_json::json!("solo"));
         assert_eq!(read_work_mode(&tmp), Some(WorkMode::Solo));
-        write_work_mode(&tmp, WorkMode::Collab).unwrap();
-        assert_eq!(read_work_mode(&tmp), Some(WorkMode::Collab));
+        for m in WorkMode::ALL {
+            write_work_mode(&tmp, m).unwrap();
+            assert_eq!((read_work_mode(&tmp), WorkMode::from_word(m.word())), (Some(m), Some(m)), "what is written is read back");
+        }
+        assert_eq!(WorkMode::ALL.map(WorkMode::next), [WorkMode::Solo, WorkMode::Collab, WorkMode::OneMachine]);
+        assert_eq!(WorkMode::from_word("alone"), None);
         let _ = fs::remove_dir_all(&tmp);
     }
 

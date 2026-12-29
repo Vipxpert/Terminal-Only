@@ -645,7 +645,7 @@ impl<'a, R: BufRead, W: Write, F: FnMut(&Path) -> Result<(), String>> Menu<'a, R
         while !self.quit {
             let s = self.state().settings;
             let rows = [
-                Row::new("Work mode", &s.work_mode, "solo: only you, on one computer at a time. collab: others push here too, so the harness checks for their work more often. Enter changes it."),
+                Row::new("Work mode", &s.work_mode, "one-machine: just you, on this computer only, so no routine GitHub checks. solo: just you, on several computers. collab: others push here too, so the harness checks for their work more often. Enter changes it."),
                 Row::new("Carry sessions", &s.portable_sessions, "on: sessions travel with the repository to your other computers. redact: without private details. off: they stay here. Enter changes it."),
                 Row::new("Backlog rule", if s.steward { "on" } else { "off" }, "Chats keep docs/backlog.md and review their own work. Always on while that file exists. Enter changes it."),
             ];
@@ -653,7 +653,7 @@ impl<'a, R: BufRead, W: Write, F: FnMut(&Path) -> Result<(), String>> Menu<'a, R
             at = i;
             let mut req = web::UpdateSettingsRequest::default();
             match i {
-                0 => req.work_mode = Some(if s.work_mode == "solo" { "collab" } else { "solo" }.into()),
+                0 => req.work_mode = Some(harness_core::session::WorkMode::from_word(&s.work_mode).map_or(harness_core::session::WorkMode::OneMachine, |m| m.next()).word().into()),
                 1 => req.portable_sessions = Some(match s.portable_sessions.as_str() { "on" => "redact", "redact" => "off", _ => "on" }.into()),
                 _ => req.steward = Some(!s.steward),
             }

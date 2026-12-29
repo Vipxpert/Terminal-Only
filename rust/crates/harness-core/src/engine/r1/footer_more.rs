@@ -358,7 +358,7 @@ pub fn _foot_solo_others(_why: &str) -> FootText {
 }
 
 pub fn _foot_work_mode_unset(_why: &str) -> FootText {
-    FootText::One("WORK MODE NOT SET: no solo or collaboration choice in the project's git.json, so edits and git changes are refused | ask the user whether they work on it alone (one machine at a time) or with other people, then put '@WORK_MODE solo' (alone) or '@WORK_MODE collab' (with others) in the next script (a script run by hand sets it; a chat's own script asks the user in the desk); the run.cmd menu asks it too".to_string())
+    FootText::One("WORK MODE NOT SET: the project's git.json does not say who works on it, so edits and git changes are refused | ask the user which of three fits, then put it in the next script: '@WORK_MODE one-machine' (just them, on this computer only), '@WORK_MODE solo' (just them, on several computers) or '@WORK_MODE collab' (other people too) (a script run by hand sets it; a chat's own script asks the user in the desk); the run.cmd menu asks it too".to_string())
 }
 
 /// The incoming files sorted into 'inside your scope', project memory and other files. Nothing is pulled.
