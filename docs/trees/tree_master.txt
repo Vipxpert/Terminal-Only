@@ -3225,7 +3225,6 @@
                                 ├── a_tab_closes_itself_when_asked_and_is_never_stopped() (L434-L451)
                                 ├── stale_desk_message_distinguishes_busy_and_stamp_mismatch() (L378-L383)
                                 └── desk_send_opens_tab_before_queuing() (L461-L467)
-                            └── self_exe() (L42-L44)
                         ├── scopes.rs
                             ├── show_state_if_missing() (L19-L29)
                             ├── name_session() (L32-L35)
@@ -3651,7 +3650,6 @@
                             ├── tests() (L504-L534)
                                 ├── review_text_helpers() (L508-L524)
                                 └── shlex_matches_python() (L527-L533)
-                            └── merge_behind_review() (L311-L326)
                         ├── deskcli.rs
                             ├── win() (L25-L33)
                                 ├── GetStdHandle() (L28-L28)
