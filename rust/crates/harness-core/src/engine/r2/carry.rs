@@ -147,6 +147,7 @@ fn drop_worker_files(sess: &str) -> bool {
             gone |= std::fs::remove_file(ent.path()).is_ok();
         }
     }
+    super::sessions::forget_carried();
     gone
 }
 

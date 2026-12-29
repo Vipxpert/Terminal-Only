@@ -40,12 +40,19 @@ fn walk_files(dir: &str, out: &mut Vec<String>) {
 
 /// Files under base: tracked plus untracked-but-not-ignored in git mode, else a walk that skips tool and build folders.
 pub fn repo_files(base: &str) -> Vec<String> {
+    repo_files_where(base, &|_| true)
+}
+
+/// repo_files of only the names `wanted` takes: no other file is looked at.
+// Comment (constraint): git also names tracked files that are gone, so each name is looked up on disk, one round trip apiece on a network drive: a caller that needs a few of them says which first
+pub fn repo_files_where(base: &str, wanted: &dyn Fn(&str) -> bool) -> Vec<String> {
     let (rc, out) = if gv(&MODE) == "git" { let (rc, o, _) = run_git(&["ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", base]); (rc, o) } else { (1, String::new()) };
     let mut files: Vec<String> = Vec::new();
     if rc == 0 {
-        files = out.split('\0').filter(|p| !p.is_empty() && os_path_isfile(p)).map(String::from).collect();
+        files = out.split('\0').filter(|p| !p.is_empty() && wanted(p) && os_path_isfile(p)).map(String::from).collect();
     } else {
         walk_files(base, &mut files);
+        files.retain(|f| wanted(f));
     }
     files.into_iter().filter(|f| {
         let parts: Vec<&str> = f.split('/').collect();

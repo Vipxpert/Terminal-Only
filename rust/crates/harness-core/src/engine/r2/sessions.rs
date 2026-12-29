@@ -168,6 +168,7 @@ pub fn write_portable_session(name: &str, rec: &Value, status: &str, dirty_files
         }
     }
     let _ = save_json(Path::new(&portable_session_path(name)), &data);
+    forget_carried();
 }
 
 /// The user's "Carry sessions" setting: this machine's own choice, else the project's, else on.
@@ -184,29 +185,42 @@ pub fn remove_portable_session(name: &str) {
     let p = portable_session_path(name);
     if isfile(&p) {
         let _ = std::fs::remove_file(&p);
+        forget_carried();
     }
+}
+
+static CARRIED: std::sync::Mutex<Option<(String, std::time::Instant, Vec<Value>)>> = std::sync::Mutex::new(None);
+
+/// Read the carried session files again at the next question: this run wrote or removed one, or a pull may have brought some.
+pub fn forget_carried() {
+    *CARRIED.lock().unwrap_or_else(|e| e.into_inner()) = None;
+}
+
+/// The carried session files of this project, by file name.
+// Comment (constraint): every look at the registry reads them, about 16 times a run, and on an SSHFS drive each file is several round trips each time (2026-12-29). Only a pull and this computer's own hand-overs change them, so one reading stands for up to a minute, or until forget_carried
+fn carried_sessions() -> Vec<Value> {
+    let dir = std::path::absolute(portable_sessions_dir()).map(|p| p.to_string_lossy().into_owned()).unwrap_or_default();
+    if let Some((d, at, list)) = CARRIED.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
+        if !cfg!(test) && *d == dir && at.elapsed().as_secs() < 60 {
+            return list.clone();
+        }
+    }
+    let mut files: Vec<std::path::PathBuf> = std::fs::read_dir(&dir).into_iter().flatten().flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|x| x == "json")).collect();
+    files.sort();
+    let list: Vec<Value> = files.iter().filter(|p| p.is_file()).map(|p| load_json(p, Value::Null)).filter(|m| m.is_object() && truthy(vget(m, "name"))).collect();
+    *CARRIED.lock().unwrap_or_else(|e| e.into_inner()) = Some((dir, std::time::Instant::now(), list.clone()));
+    list
 }
 
 /// Overlay git-tracked portable session manifests (.llm_harness/sessions/*.json) into a session registry dict without importing machine-local scope locks or host IDs. Returns True if reg changed.
 pub fn sync_portable_sessions(reg: &mut Value) -> bool {
-    let pdir = portable_sessions_dir();
-    if !isdir(&pdir) {
+    let carried = carried_sessions();
+    if carried.is_empty() {
         return false;
     }
     let mut changed = false;
     let me_machine = session_machine_id();
-    let Ok(rd) = std::fs::read_dir(&pdir) else { return false };
-    let mut entries: Vec<std::fs::DirEntry> = rd.flatten().collect();
-    entries.sort_by_key(|e| e.file_name());
-    for ent in entries {
-        let name_os = ent.file_name().to_string_lossy().into_owned();
-        if !ent.path().is_file() || !name_os.ends_with(".json") {
-            continue;
-        }
-        let m = load_json(&ent.path(), Value::Null);
-        if !m.is_object() || !truthy(vget(&m, "name")) {
-            continue;
-        }
+    for m in carried {
         let name = vstr(&m["name"]);
         let m_ts = py_float(vget(&m, "updated_at"));
         let m_machine = vtext(vget(&m, "machine"));

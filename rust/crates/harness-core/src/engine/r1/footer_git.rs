@@ -91,6 +91,7 @@ pub fn upstream_forget() {
     }
     *UPSTREAM_SEEN.lock().unwrap_or_else(|e| e.into_inner()) = None;
     *UPSTREAM_REF_SEEN.lock().unwrap_or_else(|e| e.into_inner()) = None;
+    crate::engine::r2::sessions::forget_carried();
 }
 
 /// Tests: stand in for upstream_early's answer.

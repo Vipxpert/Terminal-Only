@@ -1035,7 +1035,9 @@ fn script_body(mut p: Value, raw_txt: String, shell: String, mut state: Value, t
     }
     let touched: Vec<String> = arr(&p, "ops").iter().flat_map(|op| [vget(op, "file"), vget(op, "to")].into_iter().filter_map(|n| n.as_str().filter(|s| !s.is_empty()).map(|s| s.trim_start_matches('/').to_string()))).collect();
     let loose_before = listing.join().unwrap_or_default();
-    let made_by_runs = |x: &String| std::fs::metadata(x).and_then(|m| m.created()).is_ok_and(|t| t >= runs_began);
+    // Comment (constraint): each look is a round trip on a network drive, so a project with a great many untracked files goes without this check
+    let few = loose_before.len() <= 50;
+    let made_by_runs = |x: &String| few && std::fs::metadata(x).and_then(|m| m.created()).is_ok_and(|t| t >= runs_began);
     let left: Vec<String> = untracked().into_iter().filter(|x| (!loose_before.contains(x) || made_by_runs(x)) && !touched.contains(x)).collect();
     if !left.is_empty() {
         let named: Vec<String> = left.iter().take(8).map(|x| format!("/{x}")).collect();

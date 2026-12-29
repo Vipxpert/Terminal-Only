@@ -127,7 +127,17 @@ fn name_in(root: &Path, move_on: bool) -> &'static str {
 
 /// The name of the memory folder of the project at root.
 pub fn project_dir_name(root: &Path) -> &'static str {
-    name_in(root, MOVE_ON)
+    // Comment (constraint): a run asks this about eight times, seven file requests each. Only the new name is remembered: once the harness's own folder is there under it, no run gives it another
+    static NEW_HERE: std::sync::Mutex<Option<PathBuf>> = std::sync::Mutex::new(None);
+    let here = (!cfg!(test) && root == Path::new(".")).then(|| std::env::current_dir().ok()).flatten();
+    if here.is_some() && *NEW_HERE.lock().unwrap_or_else(|e| e.into_inner()) == here {
+        return NEW_DIR;
+    }
+    let name = name_in(root, MOVE_ON);
+    if here.is_some() && name == NEW_DIR && root.join(NEW_DIR).is_dir() {
+        *NEW_HERE.lock().unwrap_or_else(|e| e.into_inner()) = here;
+    }
+    name
 }
 
 // Comment (constraint): in a worktree .git is a file naming the real folder, so a path joined onto it never exists: the page and the menu showed no chats, messages or contracts there, and saved none

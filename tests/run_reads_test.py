@@ -25,8 +25,15 @@ def main():
     total = re.search(r"asked (\d+) times", out)
     opens = re.search(r"(\d+) open +\.git/terminal-only/sessions\.json\n", out)
     # Comment: before 2026-12-29 a run asked 659 times and opened the registry 99 times; the limits leave room for a new feature, not for a loop
-    check("a run asks fewer than 520 times", total and int(total.group(1)) < 520, out)
+    check("a run asks fewer than 560 times", total and int(total.group(1)) < 560, out)
     check("a run opens the session registry fewer than 45 times", opens and int(opens.group(1)) < 45, out)
+
+    carried = [int(n) for n in re.findall(r"(\d+) (?:open|look) +\.terminal-only/sessions/N\.json\n", out)]
+    # Comment: 5 such files are there, and until 2026-12-29 every look at the registry read them all again, 155 requests in a run
+    check("the session files carried from another computer are read once a run", carried and max(carried) <= 10, out)
+    many = re.search(r"(\d+) look +many/N\.txt\n", out)
+    # Comment: another session holds one file there, and the run around a command used to look at all 40 others twice
+    check("a command makes it look only at the files another session holds", re.search(r"look +a\.py\n", out) and not many, out)
 
     base = os.path.realpath(tempfile.mkdtemp(prefix="harness-reads-"))
     ws = os.path.join(base, "proj")

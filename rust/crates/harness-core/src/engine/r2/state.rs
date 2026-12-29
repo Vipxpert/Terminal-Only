@@ -101,9 +101,16 @@ pub fn _os_unlock(f: &File) {
 
 /// Cross-process lock around shared state updates; held only for those updates, never while commands run.
 pub fn state_lock(by: &str) -> Result<FileLock, String> {
-    makedirs(&harness_dir());
+    static MADE: Mutex<Vec<String>> = Mutex::new(Vec::new());
     let shared = crate::engine::r2::pyutil::g(&SHARED_DIR);
-    makedirs(&shared);
+    let folders = [harness_dir(), shared.clone()];
+    // Comment (constraint): a run takes this lock about 20 times, and asking each time whether both folders are there was a tenth of all it asks a network drive; one removed since is made again by file_lock, or by the save that misses it
+    if cfg!(test) || !folders.iter().all(|f| MADE.lock().unwrap().contains(f)) {
+        for f in &folders {
+            makedirs(f);
+        }
+        MADE.lock().unwrap().extend(folders);
+    }
     file_lock(&join(&[&shared, "state.lock"]), by)
 }
 
@@ -151,9 +158,12 @@ pub fn file_lock(path: &str, by: &str) -> Result<FileLock, String> {
                     // Comment (decision): owner 2026-12-16: Antigravity's sandbox refused to create .git\llm_harness\state.lock, and after 30s the run said another harness run held the lock; a refused open is not a busy lock, so it says so at once
                     return Err(format!("the harness may not write its state folder {} ([Errno 13] Permission denied: {}): nothing ran. In an AI app's terminal sandbox (Antigravity), allow writing to that folder in its permissions; it is not another harness run", dirname(&abspath(path)), py_repr(path)));
                 }
-                Err(_) => {
+                Err(e) => {
                     if now() > deadline {
                         return Err(busy());
+                    }
+                    if e.kind() == std::io::ErrorKind::NotFound {
+                        makedirs(&dirname(&abspath(path)));
                     }
                     std::thread::sleep(Duration::from_millis(50));
                     continue;

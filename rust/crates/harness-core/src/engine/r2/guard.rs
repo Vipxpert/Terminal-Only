@@ -378,6 +378,18 @@ fn stat_of(f: &str) -> Option<(u64, i128)> {
     Some((m.len(), mt))
 }
 
+/// The files these scopes cover now. Entries that each name one file are looked up by themselves; only a folder or a pattern needs the list of all files.
+// Comment (constraint): the list of all files took git 0.4 to 1 s on an SSHFS drive, twice around every command (2026-12-29)
+fn files_in_scopes(pats: &[(String, String)]) -> Vec<String> {
+    let items: Vec<String> = pats.iter().map(|(_, gp)| super::scopes::scope_item(gp).0).collect();
+    let one_file = |p: &String| !p.is_empty() && !p.contains(['*', '?', '[']) && !Path::new(p).is_dir();
+    if items.len() <= 30 && items.iter().all(one_file) {
+        let named: std::collections::BTreeSet<String> = items.into_iter().filter(|p| isfile(p)).collect();
+        return named.into_iter().collect();
+    }
+    crate::engine::r1::readonly::repo_files_where(".", &|f| pats.iter().any(|(_, gp)| scope_path_covers(f, gp)))
+}
+
 pub fn watch_other_scopes(me: Option<&str>) -> Option<ScopeWatch> {
     let reg = load_json(Path::new(&sessions_path()), json!({}));
     let mut pats = vec![];
@@ -394,7 +406,7 @@ pub fn watch_other_scopes(me: Option<&str>) -> Option<ScopeWatch> {
         return None;
     }
     let mut marks = vec![];
-    for f in repo_files(".") {
+    for f in files_in_scopes(&pats) {
         if let Some((n, _)) = pats.iter().find(|(_, gp)| scope_path_covers(&f, gp)) {
             if let Some((size, mt)) = stat_of(&f) {
                 marks.push((f.clone(), (n.clone(), size, mt)));
@@ -417,12 +429,10 @@ pub fn report_scope_changes(watched: &ScopeWatch) {
             None => hits.push((owner.clone(), f.clone(), "deleted")),
         }
     }
-    let known: HashSet<&String> = watched.marks.iter().map(|(f, _)| f).collect();
-    for f in repo_files(".") {
-        if !known.contains(&f) {
-            if let Some((n, _)) = watched.pats.iter().find(|(_, gp)| scope_path_covers(&f, gp)) {
-                hits.push((n.clone(), f.clone(), "created"));
-            }
+    let known: HashSet<&str> = watched.marks.iter().map(|(f, _)| f.as_str()).collect();
+    for f in files_in_scopes(&watched.pats).into_iter().filter(|f| !known.contains(f.as_str())) {
+        if let Some((n, _)) = watched.pats.iter().find(|(_, gp)| scope_path_covers(&f, gp)) {
+            hits.push((n.clone(), f.clone(), "created"));
         }
     }
     // Comment (decision): a long @RUN overlaps other sessions' own edits; a file whose current content (or __deleted__ tombstone) is what the harness wrote/deleted for any session since this run started is that edit, not the command's, so only unattributed changes are alerted
