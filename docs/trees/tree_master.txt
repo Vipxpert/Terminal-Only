@@ -3916,6 +3916,7 @@
                             ├── session_tree_logo_src() (L72-L85)
                             ├── session_tree_after_save() (L88-L99)
                             ├── session_tree_beside() (L106-L111)
+                            ├── from_desk() (L114-L116)
                             ├── write_pending_tree() (L113-L118)
                             ├── finish_session_tree() (L121-L124)
                             ├── request_session_tree() (L127-L142)
