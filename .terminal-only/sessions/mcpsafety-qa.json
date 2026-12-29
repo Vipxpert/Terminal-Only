@@ -1,0 +1,27 @@
+{
+ "name": "mcpsafety-qa",
+ "owner": "vipxpert3721@gmail.com",
+ "machine": "Admin-PC",
+ "status": "unclaimed",
+ "aim": "reviews the remote server's code for safety and correctness, changes nothing",
+ "brief": "Owner, 2026-12-29: \"I've got to utilize one of the manual chat's token's work force. Gemini browser chat is being too unused right now.\" You are a manual chat: the owner copies each script and each output by hand, so use as FEW turns as possible. Your first run prints all the code you need; then think it through and answer with ONE script. THE THING: a server through which a remote Claude Code reads, edits and builds inside one run's folder on a company machine; whoever holds a token can start work there, so a hole is serious. FIND, in run.rs, journal.rs and jobs.rs: (1) ways out of the run's folder: links, races between the check of a path and its use, Windows path forms such as drive letters, UNC paths, device names and trailing dots; (2) ways a job could get another command, more network, more rights, another run's files or our Docker socket; (3) a request repeated or two requests at once that change or start something twice; (4) output, records or parts lost, or growing without a limit; (5) jobs never stopped, or not found again after a restart; (6) where the code does not do what docs/specs/mcp-worker.md says. For each finding: file and line, how it would happen step by step, how bad, and the smallest fix. Leave out style. Say plainly what you checked and found sound, and mark what you only suspect. DELIVER in one script: @MESSAGE harness-leader | <findings, worst first> | wait none. Later the same review follows for http.rs and admin.rs, which are being written now",
+ "created_by": "harness-leader",
+ "role": "advisor",
+ "roles": [
+  "advisor",
+  "worker"
+ ],
+ "lens": "qa",
+ "link": "",
+ "head": "6fa8be770f686d4673067dea6e203381ea7b4343",
+ "branch": "trust/harness-leader-20261229-150721",
+ "dirty_files": 0,
+ "updated_at": 1798533004.924527,
+ "job": "qa",
+ "prefetch": [
+  "@PROBE /docs/specs/mcp-worker.md | Lines | all",
+  "@PROBE /rust/crates/harness-mcp/src/run.rs | Lines | all",
+  "@PROBE /rust/crates/harness-mcp/src/journal.rs | Lines | 1-340",
+  "@PROBE /rust/crates/harness-mcp/src/jobs.rs | Lines | all"
+ ]
+}
