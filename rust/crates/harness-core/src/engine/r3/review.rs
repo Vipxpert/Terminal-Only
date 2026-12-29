@@ -45,8 +45,7 @@ pub fn checkpoint_start(session: &str, old: Option<&Value>) -> (Option<Value>, O
         }
     }
     let sha = run_git(&["rev-parse", "HEAD"]).1;
-    static NONWORD: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"[^\w.-]+").unwrap());
-    let base = format!("trust/{}-{}", NONWORD.replace_all(session, "-"), strftime("%Y%m%d-%H%M%S", &localtime(now())));
+    let base = format!("trust/{}-{}", crate::engine::r2::events::branch_spelling(session), strftime("%Y%m%d-%H%M%S", &localtime(now())));
     let (mut name, mut n) = (base.clone(), 2);
     while run_git(&["rev-parse", "--verify", "--quiet", &format!("refs/heads/{name}")]).0 == 0 {
         name = format!("{base}-{n}");
