@@ -141,11 +141,11 @@ Someone who holds a token can change files and start builds on our machine, so:
 
 1. The server listens on 127.0.0.1 only and refuses another address unless a flag says so. TLS is the front's part.
 2. A token is random (32 bytes), belongs to one run, ends with it or after a set time, and can be withdrawn at once. Only its hash is stored. It never stands in a URL, a log or an answer.
-3. `Origin` and `Host` are checked: the transport asks for the `Origin` check on every connection and for 403 when it is wrong [looked up]. A request without a token gets no hint of what exists.
+3. `Origin` and `Host` are checked: the transport asks for the `Origin` check on every connection and for 403 when it is wrong [looked up]. A request without a valid token gets 401 and no hint of what exists. Only POST is taken: GET and DELETE get 405, since there is no stream or session to open or close.
 4. Size, rate and running jobs are limited per token, and disk per run.
 5. Making and ending a run (`run create`, `run end`) is done on the server's own command line or by Hatchet on the same machine, never by a worker's token.
 6. A worker reads pages and files that others wrote. What they say can mislead it, so nothing here gives it more than its own folder: no secrets in the container, no network by default.
-7. The brain's own tools for files and commands are switched off on the Mac, or it would write there by mistake: `claude -p --tools "" --mcp-config <file> --strict-mcp-config`, which leaves the MCP tools on [looked up]. The token comes from the environment through `headersHelper` in that file, never written into it.
+7. The brain's own tools for files and commands are switched off on the Mac, or it would write there by mistake: `claude -p --tools "" --mcp-config <file> --strict-mcp-config`, which leaves the MCP tools on [looked up]. The token comes from the environment through `headersHelper` in that file, never written into it. Claude Code gives that helper 10 seconds and asks it once more after a 401 or 403 [looked up], so a withdrawn token must stay refused on the second try.
 
 ## 5. The first version
 
@@ -161,7 +161,7 @@ The order in which `hala:pla-worker-developer` needs them (PM-623): 1, 3, 2, 4, 
 
 Slices 2 to 4 touch different files and can go to different workers. Slice 1 comes first and alone.
 
-HTTP and MCP come from the official Rust crate `rmcp` (3.17.1, stable, Apache-2.0, needs Rust 1.88) [looked up], recommended over writing them ourselves: the protocol changed much in its last revision, and the crate carries that. The price is tokio and its family, only in the crate `harness-mcp`. [CHECK: that it builds for Windows with our cross-compiler, before slice 1]
+HTTP and MCP come from the official Rust crate `rmcp` (3.17.1, stable, Apache-2.0, needs Rust 1.88) [looked up], recommended over writing them ourselves: the protocol changed much in its last revision, and the crate carries that. The price is tokio and its family, only in the crate `harness-mcp`. It builds for Linux and passes the check for Windows with our cross-compiler [validated: S-11658, 2026-12-29]. The server uses its `StreamableHttpService` with `NeverSessionManager`, not the default that keeps sessions, so every call stands alone and only the token says which run it is.
 
 ## 6. What was looked up, and what is still open
 
