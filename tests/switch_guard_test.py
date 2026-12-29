@@ -38,8 +38,9 @@ def main():
 
     def user_says(words, n):
         transcript = os.path.join(base, host + ".jsonl")
+        stamp = time.strftime("%Y-%m-%dT%H:%M:%S.000Z", time.gmtime())
         with open(transcript, "a") as f:
-            f.write(json.dumps({"type": "user", "message": {"role": "user", "content": words}}) + "\n")
+            f.write(json.dumps({"type": "user", "timestamp": stamp, "message": {"role": "user", "content": words}}) + "\n")
         turn = json.dumps({"session_id": host, "prompt_id": "p%d" % n, "hook_event_name": "UserPromptSubmit", "prompt": words, "cwd": ws, "transcript_path": transcript})
         subprocess.run([HARNESS, "--hook-turn", "claude-code"], input=turn, env=chat, cwd=ws, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, timeout=120)
 
@@ -61,10 +62,24 @@ def main():
     out = run("s", ["@NOTE_EDIT %s Todo: finish the parser || last result: 3 of 5 tests pass; next step: the error path" % nid])
     out = run("s", ["@SCOPE docs work | c.md"])
     check("a Todo note written since with the last result and the next step lets it go on", "scope set: docs work" in out and "SCOPE HELD" not in out, out)
+    check("at that moment the team check runs by itself", out.count("=== TEAM CHECK") == 1 and "Answer: solo" in out and "[NEEDS THE USER]" in out, out)
+    out = run("s", ["@SCOPE docs work | c.md, d.md"])
+    check("and shows its answer once", "TEAM CHECK" not in out and "NEEDS THE USER" not in out, out)
     time.sleep(1.2)
     user_says("now the tests", 2)
     out = run("s", ["@NOTE_EDIT %s Todo: the docs || last result: c.md drafted; next step: review" % nid, "@SCOPE tests work | t.py"])
     check("a note in the same script as the @SCOPE counts", "scope set: tests work" in out, out)
+    time.sleep(1.2)
+    user_says("add a new crate harness-watch for the file watcher; fix the footer's missing space; fix the scope refusal wording", 4)
+    out = run("s", ["@NOTE_EDIT %s Todo: the tests || last result: t.py written; next step: run it" % nid, "@SCOPE watcher and fixes | rust/crates/harness-watch/src/lib.rs, rust/crates/harness-core/src/footer.rs, rust/crates/harness-core/src/scope.rs"])
+    check("the team check sees a new crate beside two small fixes as separate parts", "Answer: team" in out and "3 separate parts" in out, out)
+    out = run("s", ["@SCOPE_END"])
+    out = run("s", ["@SCOPE quiet work | q.py"])
+    time.sleep(1.2)
+    # Comment: leader PM-561: the host wakes a chat with notices that reach the prompt hook like a message of the user
+    user_says("<task-notification><task-id>b1</task-id><status>completed</status><summary>Background command finished</summary></task-notification>", 5)
+    out = run("s", ["@SCOPE loud work | l.py"])
+    check("a chat with only the host's notices since the claim is not held", "scope set: loud work" in out and "SCOPE HELD" not in out and "TEAM CHECK" not in out, out)
     out = run("s", ["@SCOPE_END"])
     time.sleep(1.2)
     user_says("then the build", 3)

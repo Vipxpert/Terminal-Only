@@ -194,7 +194,38 @@ pub fn evaluate_requirement(request: &str, paths: &[String], reusable_chats: &[S
     if cues.len() >= 3 {
         return ("team", format!("spans {} distinct tracks ({}); parallel specialists may fit after approval", cues.len(), cues.join(", ")));
     }
+    // Comment (decision): owner 2026-12-29: the check called a new crate beside two small fixes one single track, since all of it sat under rust/ and named no web/api/docs word; parts of the request that touch separate crates or packages, or a new component beside other work, are separate tracks
+    let parts = request_parts(req);
+    let units = work_units(paths);
+    let new_part = NEW_COMPONENT.is_match(&low);
+    if parts.len() >= 2 && (units.len() >= 2 || new_part) {
+        let what = if units.len() >= 2 { format!("touching {} separate units ({})", units.len(), units.into_iter().collect::<Vec<_>>().join(", ")) } else { "one of them a new component".to_string() };
+        return ("team", format!("{} separate parts ({}), {what}: each can be its own worker", parts.len(), parts.iter().map(|p| cprefix(p, 60)).collect::<Vec<_>>().join("; ")));
+    }
     ("solo", "focused single-track requirement; handle normally in this session without spawning extra workers".into())
+}
+
+static NEW_COMPONENT: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| regex::Regex::new(r"\bnew (crate|package|module|service|app|library|tool|program)\b").unwrap());
+
+/// The parts a request lists: its items split at ';', line ends, '1)' or '2.' numbering, ' also ' and ' plus ', each of at least three words.
+fn request_parts(request: &str) -> Vec<String> {
+    static SPLIT: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| regex::Regex::new(r"(?i);|\n|(?:^|\s)\(?\d{1,2}[).]\s|\s(?:and )?also\s|\splus\s").unwrap());
+    SPLIT.split(request).map(|s| s.trim().trim_end_matches(['.', ',']).trim().to_string()).filter(|s| s.split_whitespace().count() >= 3).collect()
+}
+
+/// The crates, packages or folders the paths fall in: the first three folders under a crates/packages/apps/services folder, else the first two.
+fn work_units(paths: &[String]) -> BTreeSet<String> {
+    paths
+        .iter()
+        .filter_map(|p| {
+            let norm = p.trim().replace('\\', "/").trim_start_matches('/').to_lowercase();
+            let dirs: Vec<&str> = norm.split('/').collect();
+            let dirs = &dirs[..dirs.len().saturating_sub(1)];
+            let deep = dirs.get(1).is_some_and(|d| ["crates", "packages", "apps", "services", "libs"].contains(d));
+            let n = if deep { 3 } else { 2 }.min(dirs.len());
+            (n > 0).then(|| dirs[..n].join("/"))
+        })
+        .collect()
 }
 
 /// Discover existing chats eligible for reuse in a team proposal (decision 3: no scope/uncommitted handoff, no wait, no pending review, idle).
@@ -1038,6 +1069,16 @@ mod tests {
 
         let (mode, _) = evaluate_requirement("split this into a team running in parallel", &[], &[]);
         assert_eq!(mode, "team");
+
+        let (mode, reason) = evaluate_requirement(
+            "add a new crate harness-watch for the file watcher; fix the footer's missing space; fix the scope refusal wording",
+            &["rust/crates/harness-watch/src/lib.rs".into(), "rust/crates/harness-core/src/engine/r4/footer_body.rs".into(), "rust/crates/harness-core/src/engine/r2/scopechange.rs".into()],
+            &[],
+        );
+        assert_eq!(mode, "team", "a new crate beside two small fixes is not one track: {reason}");
+        assert!(reason.contains("3 separate parts") && reason.contains("rust/crates/harness-watch"), "{reason}");
+        let (mode, _) = evaluate_requirement("fix the footer's missing space; and the wording of its next line", &["rust/crates/harness-core/src/engine/r4/footer_body.rs".into()], &[]);
+        assert_eq!(mode, "solo", "two small fixes in one place stay one track");
     }
 
     #[test]
