@@ -42,30 +42,86 @@ fn env_is(k: &str, v: &str) -> bool {
 
 static REVIEW_DUE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 static REVIEW_ASKED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+static COMMIT_SENT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
-/// This script committed trusted work: its review is queued by desk_review_flush, once the script has made its last commit.
+/// This script committed or merged trusted work: its review is queued by desk_review_flush, once the script has made its last commit.
 pub fn desk_review_due() {
     REVIEW_DUE.store(true, std::sync::atomic::Ordering::SeqCst);
 }
 
-/// This script recommended an answer: its review opens whatever it holds.
+/// This script recommended an answer: its review opens whatever it holds, once there is something in it.
 pub fn desk_review_asked() {
     REVIEW_ASKED.store(true, std::sync::atomic::Ordering::SeqCst);
-    desk_review_due();
 }
 
-/// Queue the review this script's commits asked for, if any; one that holds only docs or memory waits for the next one, unless the chat recommended an answer.
+/// This script holds a @GIT_COMMIT or @GIT_MERGE: when none of them lands, its recommendation alone opens no review.
+pub fn desk_review_commit_sent() {
+    COMMIT_SENT.store(true, std::sync::atomic::Ordering::SeqCst);
+}
+
+/// The owner answered a review of this checkpoint during this script: what the script asked for until now is answered, so the flush opens nothing for it.
+// Comment (decision): owner 2026-12-29, "Recommendation slipped again": '@DESK --recommend p' beside '@DESK --trust review' marked a review as due, the second line opened one and waited for p, and the script then opened the marked one, empty, with no recommendation
+pub fn desk_review_answered() {
+    REVIEW_ASKED.store(false, std::sync::atomic::Ordering::SeqCst);
+    REVIEW_DUE.store(false, std::sync::atomic::Ordering::SeqCst);
+}
+
+#[derive(Debug, PartialEq)]
+pub enum FlushAction {
+    Nothing,
+    CommitMissed,
+    Empty,
+    DocsOnly,
+    Open,
+}
+
+/// What the flush does: nothing asked, a commit that did not land, an empty checkpoint, docs alone, or open the review. The git checks run only when needed.
+pub fn review_flush_action(asked: bool, committed: bool, commit_sent: bool, empty: impl FnOnce() -> bool, docs: impl FnOnce() -> bool) -> FlushAction {
+    if !asked && !committed {
+        return FlushAction::Nothing;
+    }
+    // Comment (invariant): a refused or held @GIT_COMMIT puts nothing new on the checkpoint, so the script's recommendation, meant for that commit, opens no review of older work
+    if commit_sent && !committed {
+        return FlushAction::CommitMissed;
+    }
+    if empty() {
+        return FlushAction::Empty;
+    }
+    if !asked && docs() {
+        return FlushAction::DocsOnly;
+    }
+    FlushAction::Open
+}
+
+/// Queue the review this script's commits asked for, if any; one that holds only docs or memory waits for the next one, unless the chat recommended an answer; a checkpoint with no commit opens none.
 // Comment (decision): 2026-12-23: the owner had to answer a review, and wait for the keep, for a mock-up and notes alone; that work stays listed as not reviewed and is part of the next review
 pub fn desk_review_flush() {
     let asked = REVIEW_ASKED.swap(false, std::sync::atomic::Ordering::SeqCst);
-    if !REVIEW_DUE.swap(false, std::sync::atomic::Ordering::SeqCst) {
-        return;
+    let committed = REVIEW_DUE.swap(false, std::sync::atomic::Ordering::SeqCst);
+    let sent = COMMIT_SENT.swap(false, std::sync::atomic::Ordering::SeqCst);
+    // Comment (order): a review key sent with a commit waits for that commit (COMMIT_RECOMMEND) and marks nothing until it lands; it still counts as asked here, so a commit that never lands is reported
+    // Comment (order): main() flushes again after the run; the stash is taken here, so that second flush does not read a refused commit's recommendation as a new request and open a review of older work
+    let stashed = crate::engine::r1::stubs::COMMIT_RECOMMEND.lock().unwrap().take().is_some();
+    match review_flush_action(asked || stashed, committed, sent, review_empty, review_docs_only) {
+        FlushAction::Nothing => {}
+        FlushAction::CommitMissed => print("  [NOT RECOMMENDED] this script's commit did not land, so no review was opened and its '@DESK --recommend' was not saved; recommend again with the commit that lands"),
+        FlushAction::Empty => print("  [DESK] no review was opened: the checkpoint holds no commit since it started (a review the user answered already covered this work)"),
+        FlushAction::DocsOnly => print("  [DESK] only docs or project memory wait for review, so none was opened: they are part of the next one ('@DESK --recommend <key> | <why>' opens it now)"),
+        FlushAction::Open => {
+            desk_queue_review();
+        }
     }
-    if !asked && review_docs_only() {
-        print("  [DESK] only docs or project memory wait for review, so none was opened: they are part of the next one ('@DESK --recommend <key> | <why>' opens it now)");
-        return;
+}
+
+/// Whether the checkpoint has no commit since its start; false when there is no checkpoint or git cannot say.
+fn review_empty() -> bool {
+    let cp = vget(vget(&load_json(Path::new(&trust_path()), json!({})), &trust_key()), "checkpoint").clone();
+    let (base, branch) = (vtext(vget(&cp, "base_sha")), vtext(vget(&cp, "branch")));
+    if base.is_empty() || branch.is_empty() || branch_head(&branch).is_empty() {
+        return false;
     }
-    desk_queue_review();
+    let (rc, out, _) = crate::engine::r1::git::run_git(&["rev-list", "--count", &format!("{base}..refs/heads/{branch}")]);
+    rc == 0 && out.trim() == "0"
 }
 
 /// Whether everything the checkpoint holds is docs or project memory; false when git cannot say.
@@ -93,7 +149,9 @@ pub fn desk_queue_review() -> Option<Value> {
         return None;
     }
     let ws = cwd();
-    let item = match desk_queued_same(&session, "@DESK --trust review") {
+    // Comment (decision): 2026-12-29: a merge landed 3 s after the owner pressed c, and found that review, still running, as the one waiting, so no review of its own was opened; a review whose answer runs no longer counts as waiting
+    let waiting = desk_pending(&session).into_iter().find(|it| vget(it, "script").as_str() == Some("@DESK --trust review") && !review_being_answered(it));
+    let item = match waiting {
         Some(i) => i,
         None => {
             let i = desk_cmd_item(&session, &ws, &json!(["--trust", "review"]), "--trust review");
@@ -103,6 +161,16 @@ pub fn desk_queue_review() -> Option<Value> {
     };
     desk_open(&session, &ws);
     Some(item)
+}
+
+/// Whether the owner's answer to a review runs now: its runner holds a live claim, or a key was pressed on it in the last 30 s and the runner is still starting.
+// Comment (order): the tab writes 'answered' into the item at the key (desk_mark_answer) and the spawned runner writes its claim about 1 s later (desk_act); a commit in that gap found the review as waiting, so the 30 s window covers the start, and a runner that never started lets the review wait again after it
+pub fn review_being_answered(item: &Value) -> bool {
+    if desk_claim_live(item, None) {
+        return true;
+    }
+    let fresh = std::fs::metadata(desk_item_path(item)).and_then(|m| m.modified()).ok().and_then(|m| m.elapsed().ok()).map(|d| d.as_secs_f64() < 30.0).unwrap_or(false);
+    truthy(vget(item, "answered")) && fresh
 }
 
 pub fn desk_crash_path(session: &str) -> String {
@@ -353,7 +421,7 @@ pub fn desk_cmd_rows(item: &Value) -> Vec<String> {
     let argv = strs(vget(item, "argv"));
     let mut rows = vec![
         paint("  RUNS THE HARNESS AS YOU, at this console (its own questions are yours to answer):", "1;33"),
-        paint(&format!("  python harness.py --workspace '{}' {}", py_str(vget(item, "ws")), argv.join(" ")), "1;35"),
+        paint(&format!("  {} --workspace '{}' {}", harness_call(if cfg!(windows) { "powershell" } else { "sh" }), py_str(vget(item, "ws")), argv.join(" ")), "1;35"),
     ];
     if desk_widens(&argv) {
         rows.push(paint("  this widens what the chat may do on its own", "1;31"));
@@ -473,7 +541,39 @@ mod tests {
         assert!(!desk_widens(&[]));
         let rows = desk_cmd_rows(&json!({"ws": "/p", "argv": ["--grant", "x"]}));
         assert_eq!(rows.len(), 3);
-        assert_eq!(rows[1], "\x1b[1;35m  python harness.py --workspace '/p' --grant x\x1b[0m");
+        assert_eq!(rows[1], format!("\x1b[1;35m  {} --workspace '/p' --grant x\x1b[0m", harness_call(if cfg!(windows) { "powershell" } else { "sh" })));
+        assert!(!rows[1].contains("harness.py --workspace"), "the row names the installed program, not a source file");
+    }
+
+    #[test]
+    fn flush_opens_a_review_only_for_work_in_it() {
+        let yes = || true;
+        let no = || false;
+        assert_eq!(review_flush_action(false, false, false, yes, yes), FlushAction::Nothing);
+        assert_eq!(review_flush_action(true, false, false, yes, no), FlushAction::Empty, "a recommendation for a checkpoint with no commit opens nothing");
+        assert_eq!(review_flush_action(false, true, true, yes, no), FlushAction::Empty);
+        assert_eq!(review_flush_action(true, false, true, no, no), FlushAction::CommitMissed, "a refused or held commit opens no review of older work");
+        assert_eq!(review_flush_action(false, true, false, no, yes), FlushAction::DocsOnly);
+        assert_eq!(review_flush_action(true, false, false, no, yes), FlushAction::Open, "a recommendation opens a docs-only review");
+        assert_eq!(review_flush_action(false, true, true, no, no), FlushAction::Open);
+        let mut checked = false;
+        assert_eq!(review_flush_action(false, false, true, || { checked = true; true }, no), FlushAction::Nothing);
+        assert!(!checked, "git is not asked when nothing is due");
+    }
+
+    #[test]
+    fn an_answered_review_clears_what_the_script_asked() {
+        let _g = crate::engine::suite_ports::SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+        desk_review_asked();
+        desk_review_due();
+        desk_review_answered();
+        assert!(!REVIEW_ASKED.load(std::sync::atomic::Ordering::SeqCst) && !REVIEW_DUE.load(std::sync::atomic::Ordering::SeqCst));
+        desk_review_due();
+        assert!(REVIEW_DUE.swap(false, std::sync::atomic::Ordering::SeqCst), "a commit after the answer is due again");
+    }
+
+    #[test]
+    fn not_applied_lines_and_view() {
         assert!(DESK_NOT_APPLIED_RE.is_match("  [MISMATCH] /a.rs | Scope: TOP | x"));
         assert!(!DESK_NOT_APPLIED_RE.is_match("  [REFUSED] the sandbox did not start"));
         assert!(!desk_runs_in_view(&json!({"console": true})));
