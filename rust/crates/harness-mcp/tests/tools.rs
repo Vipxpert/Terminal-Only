@@ -405,3 +405,166 @@ fn two_runs_never_see_each_other() {
     // Cross-run path traversal is refused.
     let _ = call_err(&run_a, "probe", json!({ "path": "../run-b/workspace/shared.txt" }));
 }
+
+#[test]
+fn probe_and_view_refuse_files_past_10mb_and_name_size() {
+    let tmp = TempDir::new("size_limit");
+    let run = make_run(&tmp.0, "run-1");
+
+    let over_10mb: u64 = 10 * 1024 * 1024 + 1;
+    let huge_txt = fs::File::create(run.root.join("huge.txt")).unwrap();
+    huge_txt.set_len(over_10mb).unwrap();
+    let err = call_err(&run, "probe", json!({ "path": "huge.txt", "all": true }));
+    assert!(err.contains("10485761"), "expected actual size in error: {err}");
+    assert!(err.contains("10485760"), "expected 10 MB limit in error: {err}");
+
+    let huge_png = fs::File::create(run.root.join("huge.png")).unwrap();
+    huge_png.set_len(over_10mb).unwrap();
+    let v_err = call_err(&run, "view", json!({ "path": "huge.png" }));
+    assert!(v_err.contains("10485761"), "expected actual size in error: {v_err}");
+}
+
+#[test]
+fn probe_cursor_reuses_hash_when_unchanged_and_rehashes_on_change() {
+    let tmp = TempDir::new("cursor_cache");
+    let run = make_run(&tmp.0, "run-1");
+
+    let mut content = String::new();
+    for i in 1..=1_100usize {
+        let _ = writeln!(content, "cache-line-{i:04}-abcdefghijklmnopqrstuvwxyz-0123456789");
+    }
+    fs::write(run.root.join("big.txt"), &content).unwrap();
+
+    let first = call_ok(&run, "probe", json!({ "path": "big.txt", "all": true }));
+    let hash1 = first["hash"].as_str().unwrap().to_string();
+    let cursor = first["cursor"].as_str().expect("expected pagination cursor").to_string();
+
+    let page2 = call_ok(&run, "probe", json!({ "path": "big.txt", "cursor": cursor }));
+    assert_eq!(page2["hash"], hash1);
+    assert_eq!(page2["hash_cached"], true);
+
+    let updated = format!("{content}appended-after-page-1\n");
+    fs::write(run.root.join("big.txt"), &updated).unwrap();
+    let hash2 = sha256_hex(updated.as_bytes());
+    assert_ne!(hash2, hash1);
+
+    let page2_changed = call_ok(&run, "probe", json!({ "path": "big.txt", "cursor": cursor }));
+    assert_eq!(page2_changed["hash"], hash2);
+    assert_eq!(page2_changed["hash_cached"], false);
+
+    let page2_recached = call_ok(&run, "probe", json!({ "path": "big.txt", "cursor": cursor }));
+    assert_eq!(page2_recached["hash"], hash2);
+    assert_eq!(page2_recached["hash_cached"], true);
+}
+
+#[test]
+fn grep_skips_git_dirs_and_files_past_2mb() {
+    let tmp = TempDir::new("grep_skips");
+    let run = make_run(&tmp.0, "run-1");
+    fs::create_dir_all(run.root.join(".git/objects")).unwrap();
+    fs::create_dir_all(run.root.join("nested/.git")).unwrap();
+
+    fs::write(run.root.join(".git/config"), "NEEDLE_IN_GIT\n").unwrap();
+    fs::write(run.root.join(".git/objects/info.txt"), "NEEDLE_IN_GIT\n").unwrap();
+    fs::write(run.root.join("nested/.git/HEAD"), "NEEDLE_IN_GIT\n").unwrap();
+    fs::write(run.root.join("ok.txt"), "NEEDLE_OK\n").unwrap();
+
+    let over_2mb: u64 = 2 * 1024 * 1024 + 1;
+    let big = fs::File::create(run.root.join("oversized.txt")).unwrap();
+    big.set_len(over_2mb).unwrap();
+
+    let res = call_ok(&run, "grep", json!({ "pattern": "NEEDLE" }));
+    assert_eq!(res["total_matches"], 1);
+    assert_eq!(res["text"], "ok.txt:1: NEEDLE_OK");
+    assert_eq!(res["skipped_large_files"], 1);
+    assert_eq!(res["truncated"], false);
+    let notices: Vec<&str> = res["notices"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|v| v.as_str().unwrap())
+        .collect();
+    assert!(
+        notices.iter().any(|n| n.contains("skipped 1 file(s)") && n.contains("2 MB")),
+        "expected skipped large file notice, got {notices:?}"
+    );
+}
+
+#[test]
+fn grep_stops_at_5000_matches_with_truncated_flag_and_line() {
+    let tmp = TempDir::new("grep_5k");
+    let run = make_run(&tmp.0, "run-1");
+
+    let mut content = String::new();
+    for i in 1..=5_500usize {
+        let _ = writeln!(content, "HIT_{i:04}");
+    }
+    fs::write(run.root.join("many.txt"), &content).unwrap();
+
+    let first = call_ok(&run, "grep", json!({ "pattern": "HIT_" }));
+    assert_eq!(first["truncated"], true);
+    assert_eq!(first["total_matches"], 5_000);
+    assert!(first["truncation_reason"].as_str().unwrap().contains("5000"));
+
+    let mut full = first["text"].as_str().unwrap().to_string();
+    let mut next = first["cursor"].as_str().map(String::from);
+    while let Some(cur) = next {
+        let page = call_ok(&run, "grep", json!({ "cursor": cur }));
+        full.push_str(page["text"].as_str().unwrap());
+        next = page["cursor"].as_str().map(String::from);
+    }
+    assert!(
+        full.contains("[grep output truncated: stopped at 5000 matches]"),
+        "expected truncation line at end of output"
+    );
+}
+
+#[test]
+fn grep_stops_at_2mb_output_with_truncated_flag_and_line() {
+    let tmp = TempDir::new("grep_2mb_out");
+    let run = make_run(&tmp.0, "run-1");
+
+    let payload = "x".repeat(1_000);
+    let mut chunk = String::new();
+    for _ in 0..1_000 {
+        let _ = writeln!(chunk, "{payload}");
+    }
+    // Three ~1 MB files (each under the 2 MB file limit, 3,000 total lines < 5,000 match limit)
+    // exceed the 2 MB collected output cap.
+    fs::write(run.root.join("f1.txt"), &chunk).unwrap();
+    fs::write(run.root.join("f2.txt"), &chunk).unwrap();
+    fs::write(run.root.join("f3.txt"), &chunk).unwrap();
+
+    let res = call_ok(&run, "grep", json!({ "pattern": "xxxx" }));
+    assert_eq!(res["truncated"], true);
+    let matches = res["total_matches"].as_u64().unwrap();
+    assert!(matches > 0 && matches < 3_000, "expected cap before 3000 lines, got {matches}");
+    assert!(res["truncation_reason"].as_str().unwrap().contains("2 MB"));
+}
+
+#[test]
+fn grep_caps_binary_names_at_50_and_reports_total() {
+    let tmp = TempDir::new("grep_bins");
+    let run = make_run(&tmp.0, "run-1");
+    fs::create_dir_all(run.root.join("bins")).unwrap();
+
+    for i in 0..60usize {
+        fs::write(run.root.join(format!("bins/b{i:02}.bin")), &[0x00, 0xFF]).unwrap();
+    }
+    fs::write(run.root.join("ok.txt"), "hello\n").unwrap();
+
+    let res = call_ok(&run, "grep", json!({ "pattern": "hello" }));
+    assert_eq!(res["binary_files"].as_array().unwrap().len(), 50);
+    assert_eq!(res["binary_files_total"], 60);
+    assert_eq!(res["binary_files_truncated"], true);
+    let notices: Vec<&str> = res["notices"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|v| v.as_str().unwrap())
+        .collect();
+    assert!(
+        notices.iter().any(|n| n.contains("50") && n.contains("60")),
+        "expected binary cap notice, got {notices:?}"
+    );
+}

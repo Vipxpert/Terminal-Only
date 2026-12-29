@@ -9,14 +9,169 @@ use crate::journal::{paginate_text, read_cursor, sha256_hex};
 use crate::run::Run;
 use globset::{Glob, GlobSetBuilder};
 use regex::RegexBuilder;
+use scoped_edit::hunk::write_atomic;
 use scoped_edit::scope::resolve_scope;
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 use std::fmt::Write as _;
-use std::path::Path;
-use walkdir::WalkDir;
+use std::fs;
+use std::io::Read;
+use std::path::{Path, PathBuf};
+use std::time::UNIX_EPOCH;
+use walkdir::{DirEntry, WalkDir};
 
+const MAX_PROBE_BYTES: usize = 10 * 1024 * 1024;
+const MAX_GREP_FILE_BYTES: usize = 2 * 1024 * 1024;
+const MAX_GREP_MATCHES: usize = 5_000;
+const MAX_GREP_OUTPUT_BYTES: usize = 2 * 1024 * 1024;
+const MAX_BINARY_NAMES: usize = 50;
 const MAX_VIEW_BYTES: usize = 10 * 1024 * 1024;
 const BINARY_SNIFF_LEN: usize = 8192;
+
+enum ReadMaxError {
+    TooLarge { size: u64, limit: usize },
+    Other(String),
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct ProbeCursorMeta {
+    path: String,
+    hash: String,
+    size: u64,
+    mtime_secs: Option<u64>,
+    mtime_nanos: Option<u32>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct FileFingerprint {
+    size: u64,
+    mtime_secs: Option<u64>,
+    mtime_nanos: Option<u32>,
+}
+
+fn fingerprint_from_meta(meta: &fs::Metadata) -> FileFingerprint {
+    let (mtime_secs, mtime_nanos) = match meta
+        .modified()
+        .ok()
+        .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+    {
+        Some(d) => (Some(d.as_secs()), Some(d.subsec_nanos())),
+        None => (None, None),
+    };
+    FileFingerprint {
+        size: meta.len(),
+        mtime_secs,
+        mtime_nanos,
+    }
+}
+
+fn probe_meta_path(run: &Run, token: &str) -> PathBuf {
+    run.state.join("cursors").join(format!("{token}.meta.json"))
+}
+
+fn load_probe_meta(run: &Run, token: &str) -> Option<ProbeCursorMeta> {
+    let raw = fs::read(probe_meta_path(run, token)).ok()?;
+    serde_json::from_slice(&raw).ok()
+}
+
+fn save_probe_meta(run: &Run, token: &str, meta: &ProbeCursorMeta) {
+    if let Ok(encoded) = serde_json::to_vec(meta) {
+        let _ = write_atomic(&probe_meta_path(run, token), &encoded);
+    }
+}
+
+fn stat_fingerprint(run: &Run, rel: &str) -> Result<FileFingerprint, String> {
+    let target = run.resolve(rel)?;
+    let meta =
+        fs::symlink_metadata(&target).map_err(|e| format!("cannot stat '{rel}': {e}"))?;
+    if meta.file_type().is_symlink() {
+        return Err(format!("refusing to follow symlink at '{rel}'"));
+    }
+    if !meta.is_file() {
+        return Err(format!("'{rel}' is not a regular file"));
+    }
+    Ok(fingerprint_from_meta(&meta))
+}
+
+/// Read a workspace file up to `max` bytes, checking size on the opened file before reading
+/// and refusing symlink swaps.
+// Comment (workaround): replace this body with `run.read_file_max(rel, max)` once
+// mcpserver-developer adds Run::read_file_max to run.rs.
+fn read_file_max(run: &Run, rel: &str, max: usize) -> Result<Vec<u8>, ReadMaxError> {
+    let canon_root = fs::canonicalize(&run.root).map_err(|e| {
+        ReadMaxError::Other(format!(
+            "cannot canonicalize run root '{}': {e}",
+            run.root.display()
+        ))
+    })?;
+    let target = run.resolve(rel).map_err(ReadMaxError::Other)?;
+    let lmeta = fs::symlink_metadata(&target)
+        .map_err(|e| ReadMaxError::Other(format!("cannot inspect '{rel}': {e}")))?;
+    if lmeta.file_type().is_symlink() {
+        return Err(ReadMaxError::Other(format!(
+            "refusing to follow symlink at '{rel}'"
+        )));
+    }
+    if !lmeta.is_file() {
+        return Err(ReadMaxError::Other(format!(
+            "'{rel}' is not a regular file"
+        )));
+    }
+    if lmeta.len() > max as u64 {
+        return Err(ReadMaxError::TooLarge {
+            size: lmeta.len(),
+            limit: max,
+        });
+    }
+
+    let file = fs::File::open(&target)
+        .map_err(|e| ReadMaxError::Other(format!("failed to open '{rel}': {e}")))?;
+    let fmeta = file
+        .metadata()
+        .map_err(|e| ReadMaxError::Other(format!("failed to stat opened '{rel}': {e}")))?;
+    if !fmeta.is_file() {
+        return Err(ReadMaxError::Other(format!(
+            "'{rel}' is not a regular file"
+        )));
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        if lmeta.dev() != fmeta.dev() || lmeta.ino() != fmeta.ino() {
+            return Err(ReadMaxError::Other(format!(
+                "file changed while opening '{rel}' (possible symlink swap)"
+            )));
+        }
+    }
+    let canon_after = fs::canonicalize(&target)
+        .map_err(|e| ReadMaxError::Other(format!("cannot verify '{rel}': {e}")))?;
+    if !canon_after.starts_with(&canon_root) {
+        return Err(ReadMaxError::Other(format!(
+            "path escapes run root: {rel}"
+        )));
+    }
+
+    let open_len = fmeta.len();
+    if open_len > max as u64 {
+        return Err(ReadMaxError::TooLarge {
+            size: open_len,
+            limit: max,
+        });
+    }
+
+    let mut buf = Vec::with_capacity(open_len as usize);
+    let mut limited = file.take((max as u64).saturating_add(1));
+    limited
+        .read_to_end(&mut buf)
+        .map_err(|e| ReadMaxError::Other(format!("failed to read '{rel}': {e}")))?;
+    if buf.len() > max {
+        return Err(ReadMaxError::TooLarge {
+            size: buf.len() as u64,
+            limit: max,
+        });
+    }
+    Ok(buf)
+}
 
 /// Tool definitions exposed by the reading module (`probe`, `grep`, `view`).
 pub fn tools() -> Vec<Value> {
@@ -196,15 +351,63 @@ fn call_probe(run: &Run, args: &Value) -> Result<Value, String> {
     let cursor = opt_str(map, "cursor")?;
 
     if let Some(cur) = cursor.filter(|c| !c.is_empty()) {
+        let page = read_cursor(run, cur)?;
+        let token = cur.split_once(':').map(|(t, _)| t).unwrap_or("");
+        let cached = if !token.is_empty() {
+            load_probe_meta(run, token)
+        } else {
+            None
+        };
         let mut resp = Map::new();
-        if let Some(p) = path.filter(|s| !s.is_empty()) {
+        let eff_path = path
+            .filter(|s| !s.is_empty())
+            .or_else(|| cached.as_ref().map(|m| m.path.as_str()));
+        if let Some(p) = eff_path {
             let _ = run.resolve(p)?;
             resp.insert("path".to_string(), json!(p));
-            if let Ok(bytes) = run.read_file(p) {
-                resp.insert("hash".to_string(), json!(sha256_hex(&bytes)));
+            if let Ok(fp) = stat_fingerprint(run, p) {
+                let unchanged = cached.as_ref().is_some_and(|m| {
+                    m.path == p
+                        && m.size == fp.size
+                        && m.mtime_secs.is_some()
+                        && m.mtime_secs == fp.mtime_secs
+                        && m.mtime_nanos == fp.mtime_nanos
+                });
+                if unchanged {
+                    if let Some(m) = &cached {
+                        resp.insert("hash".to_string(), json!(m.hash));
+                        resp.insert("hash_cached".to_string(), json!(true));
+                    }
+                } else {
+                    match read_file_max(run, p, MAX_PROBE_BYTES) {
+                        Ok(bytes) => {
+                            let fresh_hash = sha256_hex(&bytes);
+                            resp.insert("hash".to_string(), json!(fresh_hash));
+                            resp.insert("hash_cached".to_string(), json!(false));
+                            if !token.is_empty() {
+                                save_probe_meta(
+                                    run,
+                                    token,
+                                    &ProbeCursorMeta {
+                                        path: p.to_string(),
+                                        hash: fresh_hash,
+                                        size: fp.size,
+                                        mtime_secs: fp.mtime_secs,
+                                        mtime_nanos: fp.mtime_nanos,
+                                    },
+                                );
+                            }
+                        }
+                        Err(ReadMaxError::TooLarge { size, limit }) => {
+                            return Err(format!(
+                                "'{p}' is {size} bytes, exceeding the probe limit of {limit} bytes (10 MB)"
+                            ));
+                        }
+                        Err(ReadMaxError::Other(_)) => {}
+                    }
+                }
             }
         }
-        let page = read_cursor(run, cur)?;
         resp.insert("text".to_string(), json!(page.text));
         resp.insert("total_chars".to_string(), json!(page.total_chars));
         resp.insert("part".to_string(), json!(page.part));
@@ -225,7 +428,12 @@ fn call_probe(run: &Run, args: &Value) -> Result<Value, String> {
         return Err("probe 'all' cannot be combined with 'symbol' or a line range".to_string());
     }
 
-    let bytes = run.read_file(path)?;
+    let bytes = read_file_max(run, path, MAX_PROBE_BYTES).map_err(|e| match e {
+        ReadMaxError::TooLarge { size, limit } => {
+            format!("'{path}' is {size} bytes, exceeding the probe limit of {limit} bytes (10 MB)")
+        }
+        ReadMaxError::Other(msg) => msg,
+    })?;
     let hash = sha256_hex(&bytes);
 
     if is_binary_bytes(&bytes) {
@@ -286,6 +494,27 @@ fn call_probe(run: &Run, args: &Value) -> Result<Value, String> {
     let formatted = format_numbered_lines(&lines, lo, hi);
     let page = paginate_text(run, &formatted)?;
 
+    if let Some(token) = page
+        .next_cursor
+        .as_deref()
+        .and_then(|c| c.split_once(':'))
+        .map(|(t, _)| t)
+    {
+        if let Ok(fp) = stat_fingerprint(run, path) {
+            save_probe_meta(
+                run,
+                token,
+                &ProbeCursorMeta {
+                    path: path.to_string(),
+                    hash: hash.clone(),
+                    size: fp.size,
+                    mtime_secs: fp.mtime_secs,
+                    mtime_nanos: fp.mtime_nanos,
+                },
+            );
+        }
+    }
+
     Ok(json!({
         "path": path,
         "hash": hash,
@@ -330,6 +559,10 @@ fn rel_path_string(root: &Path, path: &Path) -> Option<String> {
     } else {
         Some(parts.join("/"))
     }
+}
+
+fn is_git_dir(entry: &DirEntry) -> bool {
+    entry.depth() > 0 && entry.file_type().is_dir() && entry.file_name() == ".git"
 }
 
 fn call_grep(run: &Run, args: &Value) -> Result<Value, String> {
@@ -378,14 +611,20 @@ fn call_grep(run: &Run, args: &Value) -> Result<Value, String> {
     let canon_root = run.resolve(".")?;
     let mut match_lines = Vec::new();
     let mut binary_files = Vec::new();
+    let mut binary_files_total = 0usize;
+    let mut skipped_large_files = 0usize;
     let mut files_searched = 0usize;
+    let mut collected_bytes = 0usize;
+    let mut truncated = false;
+    let mut truncation_reason: Option<String> = None;
 
-    // Comment (invariant): follow_links(false) stops WalkDir from entering symlinked directories
-    // outside run.root, and every file is opened via run.read_file(&rel) without following links.
-    for entry in WalkDir::new(&canon_root)
+    // Comment (invariant): follow_links(false) and filter_entry skip symlinked dirs and .git
+    // folders; every file is bounded and opened via read_file_max without following links.
+    'walk: for entry in WalkDir::new(&canon_root)
         .follow_links(false)
         .sort_by_file_name()
         .into_iter()
+        .filter_entry(|e| !is_git_dir(e))
         .flatten()
     {
         if entry.file_type().is_dir() {
@@ -399,33 +638,88 @@ fn call_grep(run: &Run, args: &Value) -> Result<Value, String> {
                 continue;
             }
         }
-        let Ok(bytes) = run.read_file(&rel) else {
-            continue;
+        let bytes = match read_file_max(run, &rel, MAX_GREP_FILE_BYTES) {
+            Ok(b) => b,
+            Err(ReadMaxError::TooLarge { .. }) => {
+                skipped_large_files += 1;
+                continue;
+            }
+            Err(ReadMaxError::Other(_)) => continue,
         };
         if is_binary_bytes(&bytes) {
-            binary_files.push(rel);
+            binary_files_total += 1;
+            if binary_files.len() < MAX_BINARY_NAMES {
+                binary_files.push(rel);
+            }
             continue;
         }
         let Ok(text) = String::from_utf8(bytes) else {
-            binary_files.push(rel);
+            binary_files_total += 1;
+            if binary_files.len() < MAX_BINARY_NAMES {
+                binary_files.push(rel);
+            }
             continue;
         };
         files_searched += 1;
         for (idx, line) in text.lines().enumerate() {
             if re.is_match(line) {
-                match_lines.push(format!("{rel}:{}: {line}", idx + 1));
+                if match_lines.len() >= MAX_GREP_MATCHES {
+                    truncated = true;
+                    truncation_reason = Some(format!(
+                        "grep output truncated: stopped at {MAX_GREP_MATCHES} matches"
+                    ));
+                    break 'walk;
+                }
+                let formatted_line = format!("{rel}:{}: {line}", idx + 1);
+                let added = formatted_line.len() + usize::from(!match_lines.is_empty());
+                if collected_bytes + added > MAX_GREP_OUTPUT_BYTES {
+                    truncated = true;
+                    truncation_reason = Some(format!(
+                        "grep output truncated: stopped at {MAX_GREP_OUTPUT_BYTES} bytes (2 MB) limit"
+                    ));
+                    break 'walk;
+                }
+                collected_bytes += added;
+                match_lines.push(formatted_line);
             }
         }
     }
 
+    let mut notices = Vec::new();
+    if skipped_large_files > 0 {
+        notices.push(format!(
+            "skipped {skipped_large_files} file(s) larger than 2 MB ({MAX_GREP_FILE_BYTES} bytes)"
+        ));
+    }
+    if let Some(reason) = &truncation_reason {
+        notices.push(reason.clone());
+    }
+    if binary_files_total > MAX_BINARY_NAMES {
+        notices.push(format!(
+            "binary_files list capped at {MAX_BINARY_NAMES} of {binary_files_total} binary files"
+        ));
+    }
+
     let total_matches = match_lines.len();
-    let formatted = match_lines.join("\n");
+    let mut formatted = match_lines.join("\n");
+    if let Some(reason) = &truncation_reason {
+        if !formatted.is_empty() {
+            formatted.push('\n');
+        }
+        let _ = write!(formatted, "[{reason}]");
+    }
     let page = paginate_text(run, &formatted)?;
 
     Ok(json!({
         "total_matches": total_matches,
         "files_searched": files_searched,
+        "skipped_large_files": skipped_large_files,
+        "truncated": truncated,
+        "truncation_reason": truncation_reason,
         "binary_files": binary_files,
+        "binary_files_total": binary_files_total,
+        "binary_files_truncated": binary_files_total > MAX_BINARY_NAMES,
+        "notices": notices,
         "text": page.text,
         "total_chars": page.total_chars,
         "part": page.part,
@@ -502,15 +796,14 @@ fn call_view(run: &Run, args: &Value) -> Result<Value, String> {
         .filter(|s| !s.trim().is_empty())
         .ok_or_else(|| "view requires a non-empty 'path'".to_string())?;
 
-    let bytes = run.read_file(path)?;
+    let bytes = read_file_max(run, path, MAX_VIEW_BYTES).map_err(|e| match e {
+        ReadMaxError::TooLarge { size, limit } => {
+            format!("'{path}' is {size} bytes, exceeding maximum image size ({limit} bytes)")
+        }
+        ReadMaxError::Other(msg) => msg,
+    })?;
     if bytes.is_empty() {
         return Err(format!("image file '{path}' is empty"));
-    }
-    if bytes.len() > MAX_VIEW_BYTES {
-        return Err(format!(
-            "'{path}' is {} bytes, exceeding maximum image size ({MAX_VIEW_BYTES} bytes)",
-            bytes.len()
-        ));
     }
 
     let mime = detect_image_mime(&bytes, Path::new(path)).ok_or_else(|| {
