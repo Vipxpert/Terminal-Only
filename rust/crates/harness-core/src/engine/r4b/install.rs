@@ -131,6 +131,28 @@ pub fn install_shipped(src: &str) -> Vec<(String, String)> {
     out
 }
 
+/// The files of the OpenCode plugin that differ between src and OpenCode's settings folder oc; none without OpenCode, or while the plugin is switched off there.
+// Comment (decision): 2026-12-29: a fixed plugin was not installed, since setup said 'up to date' from install_shipped, whose paths all lie in the install folder while run.cmd copies this one to OpenCode's own
+fn opencode_changes(src: &str, oc: &str) -> Vec<String> {
+    let (from, to) = (join(&[src, "adapters", "opencode", "terminal-only"]), join(&[oc, "plugins", "terminal-only"]));
+    let switched_off = isfile(&join(&[&to, "index.ts.disabled"])) && !isfile(&join(&[&to, "index.ts"]));
+    if !isdir(oc) || switched_off {
+        return vec![];
+    }
+    let mut out = vec![];
+    for (d, files) in walk_files(&from) {
+        for f in files {
+            let p = join(&[&d, &f]);
+            let there = join(&[&to, &rel_path(&p, &from)]);
+            if std::fs::read(&p).ok() != std::fs::read(&there).ok() {
+                out.push(rel_path(&p, src));
+            }
+        }
+    }
+    out.sort();
+    out
+}
+
 /// What an install from src would change in target: missing or different files, and knowledge or playbook files src no longer has.
 pub fn install_changes(src: &str, target: &str) -> Vec<String> {
     let same = |a: &str, b: &str| match (std::fs::read(a), std::fs::read(b)) {
@@ -139,6 +161,12 @@ pub fn install_changes(src: &str, target: &str) -> Vec<String> {
     };
     let shipped = install_shipped(src);
     let mut out: Vec<String> = shipped.iter().filter(|(p, rel)| isfile(p) && !same(p, &join(&[target, rel]))).map(|(_, rel)| rel.clone()).collect();
+    if cfg!(windows) {
+        let set = |k: &str| std::env::var(k).ok().filter(|v| !v.is_empty());
+        if let Some(base) = set("XDG_CONFIG_HOME").or_else(|| set("USERPROFILE").map(|h| join(&[&h, ".config"]))) {
+            out.extend(opencode_changes(src, &join(&[&base, "opencode"])));
+        }
+    }
     let have: HashSet<String> = shipped.iter().map(|(_, rel)| normcase(rel)).collect();
     for folder in INSTALL_FOLDERS {
         if isdir(&join(&[src, folder])) {
@@ -795,6 +823,26 @@ mod tests {
             Some(v) => std::env::set_var("LLM_HARNESS_HOME", v),
             None => std::env::remove_var("LLM_HARNESS_HOME"),
         }
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_changed_opencode_plugin_is_installed() {
+        let d = std::env::temp_dir().join(format!("r4b-oc-{}", std::process::id()));
+        let (src, oc) = (d.join("src"), d.join("opencode"));
+        let (from, to) = (src.join("adapters").join("opencode").join("terminal-only"), oc.join("plugins").join("terminal-only"));
+        crate::storage::make_dirs(&from).unwrap();
+        std::fs::write(from.join("index.ts"), "new").unwrap();
+        let (s, o) = (src.to_string_lossy().into_owned(), oc.to_string_lossy().into_owned());
+        assert!(opencode_changes(&s, &o).is_empty(), "without OpenCode there is nothing to install");
+        crate::storage::make_dirs(&to).unwrap();
+        assert_eq!(opencode_changes(&s, &o).len(), 1, "a missing plugin is installed");
+        std::fs::write(to.join("index.ts"), "old").unwrap();
+        assert_eq!(opencode_changes(&s, &o).len(), 1, "an old plugin is replaced");
+        std::fs::write(to.join("index.ts"), "new").unwrap();
+        assert!(opencode_changes(&s, &o).is_empty(), "the same plugin is up to date");
+        std::fs::rename(to.join("index.ts"), to.join("index.ts.disabled")).unwrap();
+        assert!(opencode_changes(&s, &o).is_empty(), "a plugin switched off is no reason to install");
         let _ = std::fs::remove_dir_all(&d);
     }
 

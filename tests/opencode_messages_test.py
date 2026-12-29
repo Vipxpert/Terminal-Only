@@ -15,5 +15,5 @@ for name, refused in [("MESSAGE", False), ("SESSIONS", False), ("SESSION", False
                       ("SCOPE_REQUEST", True), ("RETURN", True), ("BRAKE", True), ("BRAKE_ACK", True), ("UNCLAIM", True), ("SIDE", True)]:
     ok = bool(rx.search("@SESSION a | b\n@%s x | y" % name)) == refused
     failed += not ok
-    print(("ok   " if ok else "FAIL ") + "@" + name + (" is refused by the plugin" if refused else " reaches the harness"))
+    print(("PASS " if ok else "FAIL ") + "@" + name + (" is refused by the plugin" if refused else " reaches the harness"))
 sys.exit(1 if failed else 0)
