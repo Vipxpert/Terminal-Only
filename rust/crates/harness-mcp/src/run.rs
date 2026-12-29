@@ -185,7 +185,17 @@ impl Run {
         let canon_root = fs::canonicalize(&self.root)
             .map_err(|e| format!("cannot canonicalize run root '{}': {e}", self.root.display()))?;
         let target = self.resolve(rel)?;
-        read_resolved_no_follow(&canon_root, &target, rel)
+        read_resolved_no_follow(&canon_root, &target, rel, None)
+    }
+
+    /// Safely read a file inside `self.root` up to `max` bytes without following
+    /// symlinks. Returns an error naming the size if the opened file exceeds `max`,
+    /// and never reads more than `max` bytes into memory. Returns `Ok(None)` if missing.
+    pub fn read_file_max(&self, rel: &str, max: usize) -> Result<Option<Vec<u8>>, String> {
+        let canon_root = fs::canonicalize(&self.root)
+            .map_err(|e| format!("cannot canonicalize run root '{}': {e}", self.root.display()))?;
+        let target = self.resolve(rel)?;
+        read_resolved_no_follow(&canon_root, &target, rel, Some(max))
     }
 
     /// Atomically write a file inside `self.root` via a sibling temp file +
@@ -479,6 +489,39 @@ fn parse_rel_segments(rel: &str) -> Result<Vec<&std::ffi::OsStr>, String> {
     Ok(segments)
 }
 
+fn read_open_file_bounded(
+    file: &mut File,
+    meta: &fs::Metadata,
+    max: Option<usize>,
+    rel_label: &str,
+) -> Result<Vec<u8>, String> {
+    if let Some(limit) = max {
+        let size = meta.len();
+        if size > limit as u64 {
+            return Err(format!(
+                "file '{rel_label}' is {size} bytes, exceeding limit of {limit} bytes"
+            ));
+        }
+        let mut buf = Vec::new();
+        let cap = (limit as u64).saturating_add(1);
+        file.take(cap)
+            .read_to_end(&mut buf)
+            .map_err(|e| format!("cannot read '{rel_label}': {e}"))?;
+        if buf.len() > limit {
+            return Err(format!(
+                "file '{rel_label}' exceeds limit of {limit} bytes (read {}+ bytes)",
+                buf.len()
+            ));
+        }
+        Ok(buf)
+    } else {
+        let mut buf = Vec::new();
+        file.read_to_end(&mut buf)
+            .map_err(|e| format!("cannot read '{rel_label}': {e}"))?;
+        Ok(buf)
+    }
+}
+
 fn split_relative_segments<'a>(
     canon_root: &Path,
     target: &'a Path,
@@ -607,7 +650,12 @@ fn check_leaf_not_link_or_dir_unix(
 }
 
 #[cfg(unix)]
-fn read_resolved_no_follow(canon_root: &Path, target: &Path, rel_label: &str) -> Result<Option<Vec<u8>>, String> {
+fn read_resolved_no_follow(
+    canon_root: &Path,
+    target: &Path,
+    rel_label: &str,
+    max: Option<usize>,
+) -> Result<Option<Vec<u8>>, String> {
     use std::ffi::CString;
     use std::os::unix::ffi::OsStrExt;
     use std::os::unix::io::{AsRawFd, FromRawFd, OwnedFd};
@@ -628,12 +676,12 @@ fn read_resolved_no_follow(canon_root: &Path, target: &Path, rel_label: &str) ->
         return Err(format!("cannot open '{rel_label}' for reading: {err}"));
     }
     let mut file = File::from(unsafe { OwnedFd::from_raw_fd(leaf_raw) });
-    if !file.metadata().map_err(|e| format!("cannot inspect '{rel_label}': {e}"))?.is_file() {
+    let meta = file.metadata().map_err(|e| format!("cannot inspect '{rel_label}': {e}"))?;
+    if !meta.is_file() {
         return Err(format!("path is not a regular file: {rel_label}"));
     }
     verify_fd_in_root_unix(&file, canon_root, rel_label)?;
-    let mut buf = Vec::new();
-    file.read_to_end(&mut buf).map_err(|e| format!("cannot read '{rel_label}': {e}"))?;
+    let buf = read_open_file_bounded(&mut file, &meta, max, rel_label)?;
     Ok(Some(buf))
 }
 
@@ -757,7 +805,12 @@ fn ensure_dirs_no_reparse_windows(
 }
 
 #[cfg(windows)]
-fn read_resolved_no_follow(canon_root: &Path, target: &Path, rel_label: &str) -> Result<Option<Vec<u8>>, String> {
+fn read_resolved_no_follow(
+    canon_root: &Path,
+    target: &Path,
+    rel_label: &str,
+    max: Option<usize>,
+) -> Result<Option<Vec<u8>>, String> {
     use std::os::windows::fs::{MetadataExt, OpenOptionsExt};
     let (parents, leaf) = split_relative_segments(canon_root, target, rel_label)?;
     let Some(parent_dir) = ensure_dirs_no_reparse_windows(canon_root, &parents, false, rel_label)? else {
@@ -779,8 +832,7 @@ fn read_resolved_no_follow(canon_root: &Path, target: &Path, rel_label: &str) ->
     if !fs::canonicalize(&full).map_err(|e| format!("cannot canonicalize '{rel_label}': {e}"))?.starts_with(canon_root) {
         return Err(format!("opened path lies outside run root: {rel_label}"));
     }
-    let mut buf = Vec::new();
-    file.read_to_end(&mut buf).map_err(|e| format!("cannot read '{rel_label}': {e}"))?;
+    let buf = read_open_file_bounded(&mut file, &meta, max, rel_label)?;
     Ok(Some(buf))
 }
 
@@ -1301,7 +1353,7 @@ mod tests {
         fs::remove_file(run.root.join("victim.txt")).unwrap();
         symlink(&secret, run.root.join("victim.txt")).unwrap();
 
-        assert!(read_resolved_no_follow(&canon_root, &target, "victim.txt").is_err());
+        assert!(read_resolved_no_follow(&canon_root, &target, "victim.txt", None).is_err());
         assert!(write_resolved_no_follow(&canon_root, &target, "victim.txt", b"pwned").is_err());
         assert_eq!(fs::read(&secret).unwrap(), b"keep-me");
 
@@ -1312,7 +1364,7 @@ mod tests {
         fs::remove_dir_all(run.root.join("sub")).unwrap();
         symlink(&outside, run.root.join("sub")).unwrap();
 
-        assert!(read_resolved_no_follow(&canon_root, &target2, "sub/item.txt").is_err());
+        assert!(read_resolved_no_follow(&canon_root, &target2, "sub/item.txt", None).is_err());
         assert!(write_resolved_no_follow(&canon_root, &target2, "sub/item.txt", b"pwned").is_err());
         assert!(!outside.join("item.txt").exists());
 
@@ -1321,5 +1373,22 @@ mod tests {
         symlink("real.txt", run.root.join("sym_to_real")).unwrap();
         assert!(run.remove_file("sym_to_real").is_err());
         assert!(run.root.join("real.txt").is_file());
+    }
+
+    #[test]
+    fn read_file_max_enforces_byte_limit_and_reports_size() {
+        let tmp = TempDir::new("read-max");
+        let run = make_run(&tmp.0, "run-max-1");
+
+        assert_eq!(run.read_file_max("missing.txt", 16).unwrap(), None);
+
+        run.write_file("exact.txt", b"12345").unwrap();
+        assert_eq!(
+            run.read_file_max("exact.txt", 5).unwrap().as_deref(),
+            Some(b"12345".as_slice())
+        );
+
+        let err = run.read_file_max("exact.txt", 4).unwrap_err();
+        assert!(err.contains('5') && err.contains('4'), "error should name size and limit: {err}");
     }
 }
