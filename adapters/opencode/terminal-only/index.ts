@@ -124,7 +124,8 @@ function harnessCallProblem(cmd: string): string {
     if (path.resolve(py[2]).toLowerCase() !== path.resolve(HARNESS).toLowerCase()) return "that is not the installed harness";
   }
   // Comment (invariant): mirror harness.py's agent_mode session-op block at the plugin boundary so blocked directives fail fast before spawning Python
-  const blocked = body.match(/^[ \t]*@(?:SESSIONS|SPLIT|BORROW|RECLAIM|UNCLAIM|TAKEOVER|CHAT_LINK|GUIDE|DELEGATE|SCOPE_REQUEST|MESSAGE|RETURN|BRAKE|BRAKE_ACK|SIDE)\b/m);
+  // Comment (decision): owner 2026-12-29: an OpenCode chat could not introduce itself to its leader, since this list refused every @MESSAGE and @SESSIONS; the harness itself decides which messages pass in auto-shell (msgsend.rs autoshell_message_allowed) and @SESSIONS only lists, so neither stands here
+  const blocked = body.match(/^[ \t]*@(?:SPLIT|BORROW|RECLAIM|UNCLAIM|TAKEOVER|CHAT_LINK|GUIDE|DELEGATE|SCOPE_REQUEST|RETURN|BRAKE|BRAKE_ACK|SIDE)\b/m);
   if (blocked) return "session directive " + blocked[0].trim() + " is not allowed in auto-shell mode";
   return "";
 }
