@@ -38,6 +38,26 @@ pub fn duty_def<'a>(job: &str, defs: &'a [DutyDef]) -> Option<&'a DutyDef> {
     defs.iter().find(|d| d.name == slug).or_else(|| defs.iter().find(|d| slug.ends_with(&format!("-{}", d.name))))
 }
 
+/// The definition of a session's whole role, several joined with '+' included ('leader+developer'): each one's text in turn, accepted by the user when any of them is. None when a part is no defined role, or when the parts are privileges only.
+pub fn whole_duty(job: &str, defs: &[DutyDef]) -> Option<DutyDef> {
+    if !job.contains('+') {
+        return duty_def(job, defs).cloned();
+    }
+    let parts: Vec<&DutyDef> = job.split('+').map(|j| defs.iter().find(|d| d.name == j.trim().to_lowercase())).collect::<Option<_>>()?;
+    // Comment (invariant): 'leader+advisor' and the like are privilege sets that @ROLE narrows a session to, so a joined role needs one part that is a role and nothing else
+    if parts.iter().all(|d| matches!(d.name.as_str(), "leader" | "worker" | "advisor")) {
+        return None;
+    }
+    let mut names: Vec<&str> = vec![];
+    for d in &parts {
+        if !names.contains(&d.name.as_str()) {
+            names.push(&d.name);
+        }
+    }
+    let text = names.iter().filter_map(|n| parts.iter().find(|d| d.name == *n)).map(|d| format!("as {}: {}", d.name, d.text)).collect::<Vec<_>>().join(" | ");
+    Some(DutyDef { name: names.join("+"), accepted: parts.iter().any(|d| d.accepted), text })
+}
+
 pub fn duty_state(rec: &Value) -> String {
     let s = vtext(vget(vget(rec, "duty"), "state"));
     if s.is_empty() { "working".into() } else { s }
@@ -121,7 +141,7 @@ fn report_problem(me: &str, rec: &Value, r: &Report, defs: &[DutyDef], pending: 
     }
     // Comment (invariant): the chat only reports the acceptance; the user's own words stay on the record, so the page and the next role see what it rests on
     let had = vtext(vget(vget(rec, "duty"), "accepted"));
-    if r.accepted.is_empty() && had.is_empty() && duty_def(&job, defs).map_or(true, |d| d.accepted) {
+    if r.accepted.is_empty() && had.is_empty() && whole_duty(&job, defs).map_or(true, |d| d.accepted) {
         return Some(format!("a {job}'s result counts once the user accepted it: end the line with '| accepted: <the user's words>', or report '@DUTY waiting | <what they should look at>' until they did"));
     }
     None
@@ -203,7 +223,7 @@ pub fn duty_rule(rec: &Value, defs: &[DutyDef]) -> String {
     }
     let owes = vtext(vget(vget(rec, "duty"), "owes"));
     let own = vtext(vget(rec, "job_text"));
-    let what = duty_def(&job, defs).map(|d| d.text.clone()).or_else(|| Some(own).filter(|t| !t.is_empty())).unwrap_or_else(|| "delivers what the user asked of it; ends when the user accepted that".into());
+    let what = whole_duty(&job, defs).map(|d| d.text).or_else(|| Some(own).filter(|t| !t.is_empty())).unwrap_or_else(|| "delivers what the user asked of it; ends when the user accepted that".into());
     format!(" || YOUR ROLE is [{job}], and the privileges above only say what you may do on the way: {what}{} | write whatever serves that, a prototype included, and nothing that is the next role's work | going on ([L1-Pace]) covers this role only: once it is finished, '@DUTY handed <session> | <result>' (with '| accepted: <the user's words>' when the user accepts it) gives it to whoever does the next part, and you stop; nobody has that part -> ask the user who should | waiting for the user -> '@DUTY waiting | <what for>'; blocked, no longer needed or really another job -> '@DUTY ended | <why>'", if owes.is_empty() { "; say what that is here with '@DUTY owes <line>'".to_string() } else { format!("; here that is: {owes}") })
 }
 
@@ -421,6 +441,13 @@ mod tests {
         assert!(duty_def("UI advisor", &d).unwrap().accepted);
         assert_eq!(duty_def("UI developer", &d).unwrap().name, "developer");
         assert!(duty_def("gardener", &d).is_none());
+        let def = |n: &str, accepted: bool| DutyDef { name: n.into(), accepted, text: format!("delivers {n} work") };
+        let d = [def("leader", false), def("developer", false), def("ba", true)];
+        let both = whole_duty("Leader+Developer", &d).unwrap();
+        assert_eq!((both.name.as_str(), both.accepted, both.text.as_str()), ("leader+developer", false, "as leader: delivers leader work | as developer: delivers developer work"));
+        assert!(whole_duty("ba+developer", &d).unwrap().accepted, "one part the user accepts is enough");
+        assert_eq!(whole_duty("developer", &d).unwrap().text, "delivers developer work");
+        assert!(whole_duty("leader+gardener", &d).is_none() && whole_duty("leader+leader", &d).is_none() && whole_duty("leader+", &d).is_none());
     }
 
     #[test]

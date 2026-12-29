@@ -60,6 +60,8 @@ pub struct UiSession {
     pub last_active_ms: u64,
     pub machine: String,
     pub host: String,
+    /// The session that set this one up, when the owner talks to it directly, so it stands under them and not under that session.
+    pub set_up_by: Option<String>,
     pub chat_link: String,
     /// How its chat runs: "auto-shell" (a host runs it, it has a host session id), "manual" (only a chat address), or "" when unknown.
     pub kind: String,
@@ -1305,6 +1307,7 @@ fn layout_with_team_preview(sessions: &mut Vec<UiSession>, tp: &TeamProposal) ->
             last_active_ms: 0,
             machine: String::new(),
             host: m.host.clone(),
+            set_up_by: None,
             chat_link: String::new(), kind: String::new(), tags: Vec::new(), job: String::new(), skills: Vec::new(), job_hint: String::new(), duty: None, jobs: Vec::new(), area: String::new(), aliases: Vec::new(), rename: None,
             checkout: String::new(),
             contract_ids: Vec::new(),
@@ -1777,6 +1780,7 @@ fn load_merged_sessions(
                 last_active_ms: 0,
                 machine: String::new(),
                 host: String::new(),
+                set_up_by: None,
                 chat_link: String::new(), kind: String::new(), tags: Vec::new(), job: String::new(), skills: Vec::new(), job_hint: String::new(), duty: None, jobs: Vec::new(), area: String::new(), aliases: Vec::new(), rename: None,
                 checkout: String::new(),
                 contract_ids: Vec::new(),
@@ -1977,6 +1981,7 @@ fn load_merged_sessions(
                             last_active_ms,
                             machine,
                             host,
+                            set_up_by: None,
                             chat_link, kind: String::new(), tags: Vec::new(), job: String::new(), skills: Vec::new(), job_hint: String::new(), duty: None, jobs: Vec::new(), area: String::new(), aliases: Vec::new(), rename: None,
                             checkout: String::new(),
                             contract_ids: Vec::new(),
@@ -1987,7 +1992,17 @@ fn load_merged_sessions(
                         },
                     );
                 }
+                // Comment (decision): owner 2026-12-29 (N100): a chat they talk to stands directly under them, whoever set it up; the engine's tree decides it by the same rule
+                let front = {
+                    use harness_core::engine::r2::sessiontree::{own_chat, set_up_by};
+                    let rec = serde_json::json!(obj);
+                    set_up_by(&session_key, &rec).filter(|_| own_chat(&rec))
+                };
                 if let Some(s) = map.get_mut(&session_key) {
+                    if front.is_some() && s.parent == front {
+                        s.parent = None;
+                    }
+                    s.set_up_by = front;
                     s.kind = kind;
                     s.tags = tags;
                     s.job = job;
@@ -2068,7 +2083,7 @@ fn load_merged_sessions(
                 if ex.chat_link.is_empty() && !chat_link.is_empty() {
                     ex.chat_link = chat_link;
                 }
-                if ex.parent.is_none() {
+                if ex.parent.is_none() && ex.set_up_by.is_none() {
                     ex.parent = parent;
                 }
                 ex.unclaimed |= unclaimed;
@@ -2092,6 +2107,7 @@ fn load_merged_sessions(
                         last_active_ms: updated_ms,
                         machine,
                         host: String::new(),
+                        set_up_by: None,
                         chat_link, kind: String::new(), tags: Vec::new(), job: String::new(), skills: Vec::new(), job_hint: String::new(), duty: None, jobs: Vec::new(), area: String::new(), aliases: Vec::new(), rename: None,
                         checkout: String::new(),
                         contract_ids: Vec::new(),
@@ -6668,12 +6684,14 @@ mod tests {
         fs::write(gone.join("gitdir"), format!("{}\n", root.join("removed/.git").display())).unwrap();
         fs::write(gone.join("terminal-only/sessions.json"), r#"{"ghost":{"aim":"x","last_active":9000.0}}"#).unwrap();
         fs::write(main.join(".git/terminal-only/sessions.json"), r#"{"lead":{"aim":"old","last_active":1000.0,"last_script":"S-1"},"other":{"aim":"stays","last_active":5000.0}}"#).unwrap();
-        fs::write(git.join("terminal-only/sessions.json"), r#"{"lead":{"aim":"new","roles":["leader","worker"],"last_active":2000.0,"last_script":"S-9"},"helper":{"aim":"help","created_by":"lead","last_active":2000.0},"other":{"aim":"older copy","last_active":10.0}}"#).unwrap();
+        fs::write(git.join("terminal-only/sessions.json"), r#"{"lead":{"aim":"new","roles":["leader","worker"],"last_active":2000.0,"last_script":"S-9"},"helper":{"aim":"help","created_by":"lead","last_active":2000.0},"front":{"aim":"review","created_by":"lead","host_session_id":"h2","last_active":2000.0},"bg":{"aim":"build","created_by":"lead","swarm":{"host":"antigravity"},"host_session_id":"h3","last_active":2000.0},"other":{"aim":"older copy","last_active":10.0}}"#).unwrap();
 
         let st = build_ui_state(&main);
         let of = |n: &str| st.sessions.iter().find(|s| s.name == n).unwrap_or_else(|| panic!("{n} is missing"));
         assert_eq!((of("lead").last_script.as_str(), of("lead").aim.as_str(), of("lead").roles.contains(&"leader".to_string())), ("S-9", "new", true), "the newer record wins");
         assert_eq!(of("helper").parent.as_deref(), Some("lead"));
+        assert_eq!((of("front").parent.as_deref(), of("front").set_up_by.as_deref()), (None, Some("lead")), "a chat the owner talks to stands under them");
+        assert_eq!((of("bg").parent.as_deref(), of("bg").set_up_by.as_deref()), (Some("lead"), None), "a background worker stands under its leader");
         assert!(of("helper").pos_h.y > of("lead").pos_h.y, "a worker stands under its leader");
         assert!(of("helper").checkout.ends_with("app.lead") && of("other").checkout.is_empty() && of("other").aim == "stays");
         assert!(st.sessions.iter().all(|s| s.name != "ghost"), "a worktree whose folder is gone shows nothing");

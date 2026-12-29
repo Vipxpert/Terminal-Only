@@ -760,6 +760,10 @@ pub fn team_directive(p: &Value) -> Result<(), String> {
                 prop["candidates"] = json!(candidates);
                 println!("{}", format_team_preview(&prop));
             }
+            // Comment (decision): owner 2026-12-29 (N100): work is handed out from the chat they talk to, so a background worker proposes no team of its own either
+            TeamCmd::Propose { .. } if super::carry::is_worker() => {
+                println!("  [TEAM REFUSED] a background worker proposes no team and opens no workers: tell your leader with @MESSAGE what the work needs, and it asks the user. Nothing was saved.");
+            }
             TeamCmd::Propose { id, request, paths } => {
                 let members = match block.iter().map(|l| parse_member_line(l)).collect::<Result<Vec<Value>, String>>() {
                     Ok(m) => m,

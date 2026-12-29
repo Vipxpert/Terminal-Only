@@ -153,6 +153,10 @@ pub fn role_directive(p: &Value) -> Result<(), String> {
             let d = duty_def("leader", &defs).cloned().unwrap_or(DutyDef { name: "leader".into(), accepted: false, text: "delivers the user's whole request, landed where they expect it; ends when every part is landed or owned by another session".into() });
             return pick_job(&me, "leader", &d, false);
         }
+        // Comment (decision): owner 2026-12-23 (docs/specs/team-and-roles.md 1): a session can have several roles at once; until 2026-12-29 '@ROLE leader+developer' was refused, so a chat that leads and builds stood in the registry as something else
+        if let (true, None, Some(d)) = (head.contains('+'), rest.as_ref(), whole_duty(&head, &defs)) {
+            return pick_job(&me, &d.name.clone(), &d, false);
+        }
         if !head.eq_ignore_ascii_case("leader") || !has_job {
             if let (Some(d), None) = (duty_def(&head, &defs).cloned(), rest.as_ref()) {
                 return pick_job(&me, &head, &d, false);
@@ -400,7 +404,8 @@ pub fn session_role_cli() -> Result<(), String> {
     let raw_want = if rest.len() == 2 { rest[1].to_lowercase() } else { String::new() };
     let (want, role_set, worker_limit, lens) = parse_role_spec(&raw_want, Some(&roles));
     let (watch_only, adv_domain) = role_spec_flags(&raw_want);
-    let own = if want.is_none() && err.is_empty() && rest.len() == 2 { own_wording(&rest[1]) } else { None };
+    let joined = if raw_want.contains('+') { whole_duty(&raw_want, &l1_duties(None)).map(|d| d.name) } else { None };
+    let own = if want.is_none() && err.is_empty() && rest.len() == 2 { joined.clone().or_else(|| own_wording(&rest[1])) } else { None };
     if let Some(job) = own {
         let name = &rest[0];
         let _lock = state_lock("session_role_cli")?;
@@ -415,7 +420,7 @@ pub fn session_role_cli() -> Result<(), String> {
         set_job_only(&mut reg[name.as_str()], &job);
         let _ = save_json(Path::new(&sessions_path()), &reg);
         let defined: Vec<String> = l1_lenses(None).into_iter().map(|l| l.0).collect();
-        println!("SESSION ROLE: {name} is now '{job}', a role in your own words; its privileges stay [{keeps}] (roles the harness defines: {})", defined.join(", "));
+        println!("SESSION ROLE: {name} is now '{job}', {}; its privileges stay [{keeps}] (roles the harness defines: {})", if joined.is_some() { "several roles at once" } else { "a role in your own words" }, defined.join(", "));
         return Ok(());
     }
     let Some(want) = want.filter(|_| err.is_empty()) else {

@@ -152,6 +152,17 @@ Done when three manual chats work in one project, a fourth takes the duty with o
 - `job_hint` is the harness's suggestion for a session without a `job`. It is never treated as the role.
 - After `handed` or `ended`, a new claim of files by that session is refused, naming the way on: the owner gives it a role again. Before that, claiming files never depends on the role.
 
+## 1f. The chats the owner talks to are the first layer
+
+State: built 2026-12-29, not yet seen by the owner on the page.
+
+Owner, 2026-12-29: "So the chat that has a chat interface would always be the one that connect direct to me in the tree node right? So probably a work offload must always be started from that layer because that layer is what mainly handle the request before passing down any further". To the reading below: "Yes, use that as the rule. Quite sensible."
+
+- A chat the owner talks to stands directly under them in the session tree, whoever set it up; the tree still says who did.
+- A background worker stands under the chat that opened it. A session no chat has taken up yet stays under the one that set it up.
+- Work is handed out from the first layer. A background worker opens no workers and proposes no team: it tells its leader with @MESSAGE.
+- Chats of the first layer may ask each other for help. The one that got the owner's request stays responsible for it.
+
 ## 2. Reuse comes before new
 
 - Before a proposal, the harness lists every session that could take each part: the ordinary sessions of the main folder and of every worktree, and closed workers from the swarm list. Today's check reads only its own checkout: from a worktree on 2026-12-22 it offered 1 session, while the main folder held 13 and two closed workers were on the swarm list.

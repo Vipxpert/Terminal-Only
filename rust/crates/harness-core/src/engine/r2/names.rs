@@ -218,6 +218,10 @@ pub fn rename_in_registry(reg: &mut Value, old: &str, new: &str) -> Result<Strin
     }
     let o = reg.as_object_mut().ok_or("the session registry is not an object")?;
     for orec in o.values_mut() {
+        // Comment (invariant): the session tree hangs a session under its 'created_by', so a leader's rename must follow there too, or its running worker shows as split off by a session that has ended
+        if orec.get("created_by").and_then(Value::as_str) == Some(old) {
+            orec["created_by"] = Value::String(new.clone());
+        }
         for (list, field) in [("inherited", "from"), ("delegated", "to"), ("waiting", "owner")] {
             if let Some(a) = orec.get_mut(list).and_then(|v| v.as_array_mut()) {
                 for item in a.iter_mut().filter(|i| i[field] == old) {
@@ -413,8 +417,14 @@ pub fn carry_events(log: &mut Value, old: &str, new: &str) -> usize {
 
 /// A run's @SESSION naming an older name of a renamed session: None when the name is no one's alias; Ok(new name) when the run comes from that session's own chat (`hid`, its host session id; two manual-chat runs, which have none, count as the same chat), which goes on under the new name; Err(why) for any other chat, which is refused the name.
 pub fn alias_claim(reg: &Value, asked: &str, hid: &str) -> Option<Result<String, String>> {
-    if asked.is_empty() || reg.get(asked).is_some() {
+    if asked.is_empty() {
         return None;
+    }
+    if let Some(left) = reg.get(asked) {
+        // Comment (workaround): a run that was going when the owner answered y at the desk saves its session under the old name again (2026-12-29); that leftover has no trust and no role, so the same chat's next script would open a second session under it: it goes on under its new name instead
+        let chat = |r: &Value| r.get("host_session_id").and_then(Value::as_str).unwrap_or_default() == hid;
+        let renamed = reg.as_object()?.iter().find(|(k, r)| k.as_str() != asked && chat(r) && texts(r.get("aliases").unwrap_or(&Value::Null)).iter().any(|a| a == asked));
+        return renamed.filter(|_| !hid.is_empty() && chat(left)).map(|(k, _)| Ok(k.clone()));
     }
     let holder = name_holder(reg, asked).filter(|h| h != asked)?;
     let theirs = reg[&holder].get("host_session_id").and_then(Value::as_str).unwrap_or_default();
@@ -540,6 +550,17 @@ mod tests {
         assert!(name_check_line("msg-redirect", &today, false, true).unwrap().contains("'msg+redirect-developer'"));
         assert_eq!(record_roles(&serde_json::json!({"job": "qa+docs"})), vec!["qa", "docs"]);
         assert_eq!(record_roles(&serde_json::json!({"jobs": ["qa", {"role": "worker"}]})), vec!["qa", "developer"]);
+    }
+
+    #[test]
+    fn a_rename_takes_its_workers_along_and_a_leftover_of_the_old_name_is_not_opened_again() {
+        let mut reg = serde_json::json!({"lead": {"host_session_id": "h1"}, "w": {"created_by": "lead"}, "x": {"created_by": "other"}});
+        rename_in_registry(&mut reg, "lead", "cli-leader").unwrap();
+        assert_eq!((reg["w"]["created_by"].as_str(), reg["x"]["created_by"].as_str()), (Some("cli-leader"), Some("other")));
+        reg["lead"] = serde_json::json!({"host_session_id": "h1"});
+        assert_eq!(alias_claim(&reg, "lead", "h1"), Some(Ok("cli-leader".into())), "the leftover belongs to the renamed chat");
+        assert_eq!(alias_claim(&reg, "lead", "h2"), None, "another chat is judged as before");
+        assert_eq!(alias_claim(&reg, "w", "h1"), None);
     }
 
     #[test]
