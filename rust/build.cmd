@@ -28,12 +28,10 @@ if not errorlevel 1 (
         exit /b %errorlevel%
     )
     if not defined ENGINE_ONLY (
-        call :cli_aside
-        copy /Y "%ROOT%\rust\target\release\llm_harness.exe" "%DEST%\llm_harness.exe" >nul
+        call :swap_exe "%ROOT%\rust\target\release\llm_harness.exe" llm_harness
     )
     if errorlevel 1 goto :done
-    call :engine_aside
-    copy /Y "%ROOT%\rust\target\release\llm_harness_engine.exe" "%DEST%\llm_harness_engine.exe" >nul
+    call :swap_exe "%ROOT%\rust\target\release\llm_harness_engine.exe" llm_harness_engine
     goto :done
 )
 
@@ -90,12 +88,10 @@ if errorlevel 1 (
     exit /b 1
 )
 if not defined ENGINE_ONLY (
-    call :cli_aside
-    copy /Y "%ROOT%\rust\dist\windows-x86_64\llm_harness.exe" "%DEST%\llm_harness.exe" >nul
+    call :swap_exe "%ROOT%\rust\dist\windows-x86_64\llm_harness.exe" llm_harness
 )
 if errorlevel 1 goto :done
-call :engine_aside
-copy /Y "%ROOT%\rust\dist\windows-x86_64\llm_harness_engine.exe" "%DEST%\llm_harness_engine.exe" >nul
+call :swap_exe "%ROOT%\rust\dist\windows-x86_64\llm_harness_engine.exe" llm_harness_engine
 
 :done
 if errorlevel 1 (
@@ -111,13 +107,18 @@ echo Launch Web UI with: "%DEST%\llm_harness.exe" --ui
 if not defined NO_PAUSE pause
 exit /b 0
 
-:: Comment (workaround): Windows refuses to overwrite a running .exe but lets it be renamed, and the harness script that asked for this build is itself running the engine; so the old engine moves aside, and copies left from earlier builds are removed once nothing runs them
-:cli_aside
-del /q "%DEST%\llm_harness.*.old.exe" >nul 2>&1
-if exist "%DEST%\llm_harness.exe" move /Y "%DEST%\llm_harness.exe" "%DEST%\llm_harness.%RANDOM%.old.exe" >nul
-exit /b 0
-
-:engine_aside
-del /q "%DEST%\llm_harness_engine.*.old.exe" >nul 2>&1
-if exist "%DEST%\llm_harness_engine.exe" move /Y "%DEST%\llm_harness_engine.exe" "%DEST%\llm_harness_engine.%RANDOM%.old.exe" >nul
-exit /b 0
+:: Comment (workaround): Windows refuses to overwrite a running .exe but lets it be renamed, and direct hooks start llm_harness.exe on every prompt and tool call; copy the new exe beside the old one first, then move the old one aside and rename the staged copy into place so the gap without an exe is a single rename instead of a file copy
+:swap_exe
+set "STAGE=%DEST%\%~2.%RANDOM%.new.exe"
+set "ASIDE=%DEST%\%~2.%RANDOM%.old.exe"
+del /q "%DEST%\%~2.*.new.exe" "%DEST%\%~2.*.old.exe" >nul 2>&1
+copy /Y "%~1" "%STAGE%" >nul || goto :swap_failed
+if not exist "%DEST%\%~2.exe" goto :swap_in
+move /Y "%DEST%\%~2.exe" "%ASIDE%" >nul || goto :swap_failed
+:swap_in
+move /Y "%STAGE%" "%DEST%\%~2.exe" >nul && exit /b 0
+:: Comment (invariant): the hooks block every prompt and tool call while this program is missing, so a failed swap puts the old one back
+:swap_failed
+if not exist "%DEST%\%~2.exe" if exist "%ASIDE%" move /Y "%ASIDE%" "%DEST%\%~2.exe" >nul
+del /q "%STAGE%" >nul 2>&1
+exit /b 1

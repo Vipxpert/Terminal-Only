@@ -29,19 +29,26 @@ fn same(a: &Path, b: &Path) -> bool {
     n(a) == n(b)
 }
 
-/// Whether a folder's git repository holds the harness's machine state: .git/llm_harness, or in a worktree the worktree's git folder or the main one (harness_project.py git_state).
+// Comment (invariant): both names of the state folder inside .git, new first, matching harness_project.py STATE_DIRS
+const STATE_DIRS: [&str; 2] = ["terminal-only", "llm_harness"];
+
+fn has_state(git_dir: &Path) -> bool {
+    STATE_DIRS.iter().any(|n| git_dir.join(n).is_dir())
+}
+
+/// Whether a folder's git repository holds the harness's machine state: .git/terminal-only or .git/llm_harness, or in a worktree the worktree's git folder or the main one (harness_project.py git_state).
 fn git_state(cur: &Path) -> bool {
     let g = cur.join(".git");
     if g.is_dir() {
-        return g.join("llm_harness").is_dir();
+        return has_state(&g);
     }
     let Ok(line) = std::fs::read_to_string(&g) else { return false };
     let Some(rest) = line.trim().strip_prefix("gitdir:") else { return false };
     let gd = cur.join(rest.trim());
-    if gd.join("llm_harness").is_dir() {
+    if has_state(&gd) {
         return true;
     }
-    std::fs::read_to_string(gd.join("commondir")).map(|c| gd.join(c.trim()).join("llm_harness").is_dir()).unwrap_or(false)
+    std::fs::read_to_string(gd.join("commondir")).map(|c| has_state(&gd.join(c.trim()))).unwrap_or(false)
 }
 
 /// The Terminal-Only project a folder belongs to: the nearest folder at or above it with a memory folder under either name (not an install) or the harness's machine state, never the home folder itself (harness_project.py harness_root).
@@ -54,6 +61,43 @@ pub fn project_root(start: &Path, home: &Path) -> Option<PathBuf> {
         // Comment (invariant): ~/.llm_harness is the install and sits in the home folder, so without the home check every folder under home was one project rooted at home
         if (memory || git_state(cur)) && !same(cur, home) {
             return Some(cur.to_path_buf());
+        }
+    }
+    None
+}
+
+fn drive_root(p: &Path) -> Option<PathBuf> {
+    if let Some(std::path::Component::Prefix(pre)) = p.components().next() {
+        let mut root = PathBuf::from(pre.as_os_str());
+        root.push(std::path::MAIN_SEPARATOR.to_string());
+        return Some(root);
+    }
+    // Also recognise Windows drive-letter paths (e.g. X:\proj) when tested on non-Windows hosts
+    let s = p.to_string_lossy();
+    let b = s.as_bytes();
+    if b.len() >= 2 && b[0].is_ascii_alphabetic() && b[1] == b':' {
+        return Some(PathBuf::from(format!("{}\\", &s[..2])));
+    }
+    None
+}
+
+fn norm_match(p: &Path) -> String {
+    clean(p).to_string_lossy().replace('\\', "/").trim_end_matches('/').to_lowercase()
+}
+
+/// The listed project cwd lies in when its drive cannot be reached now, or None (pretooluse_hook.py unreachable_project / auto_shell_hook.ps1 Find-ListedRoot). Reads projects.json only when the drive root is missing so ordinary calls stay fast.
+pub fn unreachable_project(cwd: &Path, harness_home: &Path) -> Option<PathBuf> {
+    let root = drive_root(cwd)?;
+    if root.is_dir() {
+        return None;
+    }
+    let raw = std::fs::read_to_string(harness_home.join("projects.json")).ok()?;
+    let v: Value = serde_json::from_str(&raw).ok()?;
+    let full = norm_match(cwd);
+    for p in v.get("projects").and_then(Value::as_object)?.keys() {
+        let one = norm_match(Path::new(p));
+        if !one.is_empty() && (full == one || full.starts_with(&format!("{one}/"))) {
+            return Some(PathBuf::from(p));
         }
     }
     None
@@ -181,5 +225,34 @@ mod tests {
         std::fs::create_dir_all(&wt).unwrap();
         std::fs::write(wt.join(".git"), format!("gitdir: {}", st.join(".git/worktrees/wt").display())).unwrap();
         assert_eq!(project_root(&wt, &home), Some(wt.clone()), "a worktree whose main repository holds the state");
+
+        // .git/terminal-only in plain checkout, worktree's own gitdir, and commondir
+        let st2 = base.join("state-to");
+        std::fs::create_dir_all(st2.join(".git/terminal-only")).unwrap();
+        assert_eq!(project_root(&st2.join("src/a.rs"), &home), Some(st2.clone()), "plain checkout with .git/terminal-only");
+        let wt_own = base.join("wt-own");
+        let st3 = base.join("state-empty");
+        std::fs::create_dir_all(st3.join(".git/worktrees/wt-own/terminal-only")).unwrap();
+        std::fs::write(st3.join(".git/worktrees/wt-own/commondir"), "../..").unwrap();
+        std::fs::create_dir_all(&wt_own).unwrap();
+        std::fs::write(wt_own.join(".git"), format!("gitdir: {}", st3.join(".git/worktrees/wt-own").display())).unwrap();
+        assert_eq!(project_root(&wt_own, &home), Some(wt_own.clone()), "worktree with .git/terminal-only in its own gitdir");
+        let wt_common = base.join("wt-common");
+        std::fs::create_dir_all(st2.join(".git/worktrees/wt-common")).unwrap();
+        std::fs::write(st2.join(".git/worktrees/wt-common/commondir"), "../..").unwrap();
+        std::fs::create_dir_all(&wt_common).unwrap();
+        std::fs::write(wt_common.join(".git"), format!("gitdir: {}", st2.join(".git/worktrees/wt-common").display())).unwrap();
+        assert_eq!(project_root(&wt_common, &home), Some(wt_common.clone()), "worktree with .git/terminal-only in commondir");
+    }
+
+    #[test]
+    fn a_listed_project_on_an_unreachable_drive_is_found_only_when_drive_is_missing() {
+        let base = temp("unreach");
+        let hh = base.join("hh");
+        std::fs::create_dir_all(&hh).unwrap();
+        std::fs::write(hh.join("projects.json"), json!({"projects": {r"Q:\missing\app": {"last_used": 1}}}).to_string()).unwrap();
+        assert_eq!(unreachable_project(Path::new(r"Q:\missing\app\src"), &hh), Some(PathBuf::from(r"Q:\missing\app")));
+        assert_eq!(unreachable_project(Path::new(r"Q:\other\app"), &hh), None);
+        assert_eq!(unreachable_project(&base, &hh), None, "existing drive or non-drive path never hits projects.json");
     }
 }

@@ -409,9 +409,10 @@ pub fn install_host_hooks(
             home_or_root.join(".claude").join("settings.json"),
             json!({
                 "hooks": {
-                    "PreToolUse": [{"matcher": "*", "hooks": [claude_hook(bin, "--hook-pretool", agent)]}],
-                    "UserPromptSubmit": [{"hooks": [claude_hook(bin, "--hook-turn", agent)]}],
-                    "Stop": [{"hooks": [claude_hook(bin, "--hook-stop", agent)]}]
+                    "PreToolUse": [{"matcher": "*", "hooks": [claude_hook(bin, "--hook-pretool", agent, 15, true)]}],
+                    "UserPromptSubmit": [{"hooks": [claude_hook(bin, "--hook-turn", agent, 30, true)]}],
+                    "SessionStart": [{"matcher": "compact", "hooks": [claude_hook(bin, "--hook-compact", agent, 30, false)]}],
+                    "Stop": [{"hooks": [claude_hook(bin, "--hook-stop", agent, 15, false)]}]
                 }
             }),
         ),
@@ -435,7 +436,8 @@ pub fn install_host_hooks(
     let is_claude = matches!(agent.trim().to_ascii_lowercase().as_str(), "claude-code" | "claude");
     if is_claude {
         merge_dedup_claude_hooks(&mut existing, bin, agent);
-        start_local_hooks_directly(&target.with_file_name("settings.local.json"))?;
+        // Comment (decision): Claude Code runs hooks from both settings.json and settings.local.json; strip duplicate harness hooks from the sibling local file while keeping all non-harness settings and hooks untouched
+        strip_local_harness_hooks(&target.with_file_name("settings.local.json"))?;
     } else if let (Some(dst_obj), Some(src_obj)) = (existing.as_object_mut(), patch.as_object()) {
         for (k, v) in src_obj {
             dst_obj.insert(k.clone(), v.clone());
@@ -447,13 +449,17 @@ pub fn install_host_hooks(
     Ok(target)
 }
 
-/// One Claude Code hook that starts the harness itself, with no shell between.
+/// One Claude Code hook that starts the harness itself, with no shell between, matching install_hooks.py's timeout and fail-closed settings.
 // Comment (constraint): a hook given as one command line runs through a shell, which on Windows is Git's bash.exe; on 2026-12-29 every new bash hung (a stuck msys process kept bad shared state alive), so each message waited 30 s and commands never started. `args` makes Claude Code start the program itself
-fn claude_hook(bin: &str, flag: &str, agent: &str) -> Value {
-    json!({"type": "command", "command": bin, "args": [flag, agent]})
+fn claude_hook(bin: &str, flag: &str, agent: &str, timeout: u64, block: bool) -> Value {
+    let mut h = json!({"type": "command", "command": bin, "args": [flag, agent], "timeout": timeout});
+    if block {
+        h["onFailure"] = json!("block");
+    }
+    h
 }
 
-/// Turn harness hooks written as one command line (`"<bin>" --hook-<which> <agent>`) into the direct form; other hooks stay as they are.
+/// Count or convert harness hooks written as one command line (`"<bin>" --hook-<which> <agent>`); used to flag outdated shell-wrapped hooks.
 fn start_hooks_directly(settings: &mut Value) -> usize {
     let mut changed = 0;
     let Some(events) = settings.get_mut("hooks").and_then(Value::as_object_mut) else {
@@ -481,29 +487,80 @@ fn start_hooks_directly(settings: &mut Value) -> usize {
     changed
 }
 
-/// The same for a project's own settings file, which is left untouched when nothing in it needs the change.
-fn start_local_hooks_directly(file: &Path) -> Result<usize, String> {
+/// Strip only llm_harness hooks from a Claude settings JSON object, preserving every other setting and hook; returns the number of removed hook items.
+fn strip_claude_harness_hooks(settings: &mut Value) -> usize {
+    let mut removed = 0;
+    let Some(root) = settings.as_object_mut() else {
+        return 0;
+    };
+    let mut drop_hooks = false;
+    if let Some(hooks_obj) = root.get_mut("hooks").and_then(Value::as_object_mut) {
+        let mut empty_events: Vec<String> = Vec::new();
+        for (event, entries) in hooks_obj.iter_mut() {
+            let Some(arr) = entries.as_array_mut() else {
+                continue;
+            };
+            let mut kept: Vec<Value> = Vec::with_capacity(arr.len());
+            for mut el in arr.drain(..) {
+                if let Some(inner) = el.get_mut("hooks").and_then(Value::as_array_mut) {
+                    let before = inner.len();
+                    inner.retain(|h| !hook_item_is_llm_harness(h));
+                    removed += before - inner.len();
+                    if !inner.is_empty() {
+                        kept.push(el);
+                    }
+                } else if hook_item_is_llm_harness(&el) {
+                    removed += 1;
+                } else {
+                    kept.push(el);
+                }
+            }
+            if kept.is_empty() {
+                empty_events.push(event.clone());
+            } else {
+                *arr = kept;
+            }
+        }
+        for ev in empty_events {
+            hooks_obj.remove(&ev);
+        }
+        drop_hooks = hooks_obj.is_empty();
+    }
+    if drop_hooks {
+        root.remove("hooks");
+    }
+    removed
+}
+
+/// Remove duplicate llm_harness hooks from a sibling `settings.local.json`, leaving it untouched when absent, unreadable, or free of harness hooks.
+fn strip_local_harness_hooks(file: &Path) -> Result<usize, String> {
     let Some(mut settings) = fs::read_to_string(file).ok().and_then(|s| serde_json::from_str::<Value>(&s).ok()) else {
         return Ok(0);
     };
-    let changed = start_hooks_directly(&mut settings);
-    if changed > 0 {
+    let removed = strip_claude_harness_hooks(&mut settings);
+    if removed > 0 {
         let _ = fs::copy(file, file.with_extension("json.llm_harness-backup"));
         let body = serde_json::to_string_pretty(&settings).map_err(|e| format!("serialize hooks JSON failed: {e}"))?;
         write_atomic(file, body.as_bytes())?;
     }
-    Ok(changed)
+    Ok(removed)
 }
 
 fn is_llm_harness_hook_command(cmd: &str) -> bool {
     let low = cmd.replace('\\', "/").to_ascii_lowercase();
     low.contains("auto_shell_hook.cmd")
+        || low.contains("auto_shell_hook.ps1")
         || low.contains("auto_shell_hook.sh")
+        || low.contains("new_turn_hook.py")
         || low.contains("pretooluse_hook.py")
+        || low.contains("compact_hook.py")
+        || low.contains("turn_end_hook.py")
         || low.contains("sessionstart_hook.py")
         || low.contains("userpromptsubmit_hook.py")
         || low.contains("--hook-pretool")
         || low.contains("--hook-turn")
+        || low.contains("--hook-compact")
+        || low.contains("--hook-stop")
         || low.contains("harness.py")
         || low.contains("llm_harness")
 }
@@ -525,62 +582,51 @@ fn hook_item_is_llm_harness(h: &Value) -> bool {
     false
 }
 
-fn is_llm_harness_hook_entry(entry: &Value) -> bool {
-    if hook_item_is_llm_harness(entry) {
-        return true;
-    }
-    if let Some(arr) = entry.get("hooks").and_then(|v| v.as_array()) {
-        if arr.iter().any(hook_item_is_llm_harness) {
-            return true;
-        }
-    }
-    false
-}
-
 /// Replace any existing Python or Rust llm_harness hook entries in Claude Code `settings.json`
-/// with a single native Rust PreToolUse + UserPromptSubmit pair, preserving non-harness hooks.
+/// with the four direct native Rust hooks (PreToolUse, UserPromptSubmit, SessionStart compact, Stop)
+/// and the PowerShell-tool env switch, preserving non-harness hooks and settings.
 fn merge_dedup_claude_hooks(existing: &mut Value, bin: &str, agent: &str) {
     if !existing.is_object() {
         *existing = json!({});
     }
+    strip_claude_harness_hooks(existing);
     let root = existing.as_object_mut().unwrap();
     let hooks_val = root.entry("hooks").or_insert_with(|| json!({}));
     if !hooks_val.is_object() {
         *hooks_val = json!({});
     }
     let hooks_obj = hooks_val.as_object_mut().unwrap();
-    let mut empty_events: Vec<String> = Vec::new();
-    for (event, entries) in hooks_obj.iter_mut() {
-        if let Some(arr) = entries.as_array_mut() {
-            arr.retain(|el| !is_llm_harness_hook_entry(el));
-            if arr.is_empty() {
-                empty_events.push(event.clone());
-            }
-        }
-    }
-    for ev in empty_events {
-        hooks_obj.remove(&ev);
-    }
     let pre = hooks_obj
         .entry("PreToolUse")
         .or_insert_with(|| json!([]))
         .as_array_mut();
     if let Some(arr) = pre {
-        arr.push(json!({"matcher": "*", "hooks": [claude_hook(bin, "--hook-pretool", agent)]}));
+        arr.push(json!({"matcher": "*", "hooks": [claude_hook(bin, "--hook-pretool", agent, 15, true)]}));
     }
     let turn = hooks_obj
         .entry("UserPromptSubmit")
         .or_insert_with(|| json!([]))
         .as_array_mut();
     if let Some(arr) = turn {
-        arr.push(json!({"hooks": [claude_hook(bin, "--hook-turn", agent)]}));
+        arr.push(json!({"hooks": [claude_hook(bin, "--hook-turn", agent, 30, true)]}));
+    }
+    let compact = hooks_obj
+        .entry("SessionStart")
+        .or_insert_with(|| json!([]))
+        .as_array_mut();
+    if let Some(arr) = compact {
+        arr.push(json!({"matcher": "compact", "hooks": [claude_hook(bin, "--hook-compact", agent, 30, false)]}));
     }
     let stop = hooks_obj
         .entry("Stop")
         .or_insert_with(|| json!([]))
         .as_array_mut();
     if let Some(arr) = stop {
-        arr.push(json!({"hooks": [claude_hook(bin, "--hook-stop", agent)]}));
+        arr.push(json!({"hooks": [claude_hook(bin, "--hook-stop", agent, 15, false)]}));
+    }
+    let env_val = root.entry("env").or_insert_with(|| json!({}));
+    if let Some(env_obj) = env_val.as_object_mut() {
+        env_obj.entry("CLAUDE_CODE_USE_POWERSHELL_TOOL").or_insert_with(|| json!("1"));
     }
 }
 
@@ -652,12 +698,20 @@ pub fn host_hook_status(home_or_root: &Path, agent: &str) -> (String, String) {
             let h = &v["hooks"];
             let has_pre = h["PreToolUse"].to_string().contains("--hook-pretool");
             let has_turn = h["UserPromptSubmit"].to_string().contains("--hook-turn");
+            let has_compact = h["SessionStart"].to_string().contains("--hook-compact");
             let has_stop = h["Stop"].to_string().contains("--hook-stop");
+            let local_dups = fs::read_to_string(path.with_file_name("settings.local.json"))
+                .ok()
+                .and_then(|s| serde_json::from_str::<Value>(&s).ok())
+                .map(|mut lv| strip_claude_harness_hooks(&mut lv) > 0)
+                .unwrap_or(false);
             if start_hooks_directly(&mut v.clone()) > 0 {
                 ("outdated".into(), format!("Hooks in {} run through a shell, which can hang. Press Enter to start them directly.", path.display()))
-            } else if has_pre && has_turn && has_stop {
-                ("installed".into(), format!("Active in {} (PreToolUse, UserPromptSubmit, Stop). Press Enter to reinstall.", path.display()))
-            } else if has_pre || has_turn || has_stop || raw.contains("auto_shell_hook") || raw.contains("harness.py") {
+            } else if local_dups {
+                ("outdated".into(), format!("Duplicate harness hooks also sit in {}. Press Enter to deduplicate.", path.with_file_name("settings.local.json").display()))
+            } else if has_pre && has_turn && has_compact && has_stop {
+                ("installed".into(), format!("Active in {} (PreToolUse, UserPromptSubmit, SessionStart compact, Stop). Press Enter to reinstall.", path.display()))
+            } else if has_pre || has_turn || has_compact || has_stop || raw.contains("auto_shell_hook") || raw.contains("harness.py") {
                 ("outdated".into(), format!("Older or partial hooks in {}. Press Enter to update and deduplicate.", path.display()))
             } else {
                 ("not installed".into(), format!("No llm-harness hooks in {}. Press Enter to install.", path.display()))
@@ -805,9 +859,15 @@ mod tests {
         let p = install_host_hooks(&dir, "claude-code", "/usr/local/bin/llm_harness").unwrap();
         let raw = fs::read_to_string(&p).unwrap();
         let saved: Value = serde_json::from_str(&raw).unwrap();
-        for (event, flag) in [("PreToolUse", "--hook-pretool"), ("UserPromptSubmit", "--hook-turn"), ("Stop", "--hook-stop")] {
-            assert_eq!(saved["hooks"][event][0]["hooks"][0], claude_hook("/usr/local/bin/llm_harness", flag, "claude-code"), "{event}");
+        for (event, flag, timeout, block) in [
+            ("PreToolUse", "--hook-pretool", 15, true),
+            ("UserPromptSubmit", "--hook-turn", 30, true),
+            ("SessionStart", "--hook-compact", 30, false),
+            ("Stop", "--hook-stop", 15, false),
+        ] {
+            assert_eq!(saved["hooks"][event][0]["hooks"][0], claude_hook("/usr/local/bin/llm_harness", flag, "claude-code", timeout, block), "{event}");
         }
+        assert_eq!(saved["env"]["CLAUDE_CODE_USE_POWERSHELL_TOOL"], json!("1"));
         assert!(raw.contains("permissions"));
         assert!(dir.join(".claude").join("settings.json.llm_harness-backup").is_file());
 
@@ -956,7 +1016,9 @@ mod tests {
         let _ = install_host_hooks(&dir, "claude-code", "C:/Users/Admin/.llm_harness/bin/llm_harness.exe").unwrap();
         let saved: Value = serde_json::from_str(&fs::read_to_string(&p).unwrap()).unwrap();
         let hooks = saved["hooks"].as_object().unwrap();
-        assert!(!hooks.contains_key("SessionStart"), "stale SessionStart hook should be removed");
+        let compact = hooks["SessionStart"].as_array().unwrap();
+        assert_eq!(compact.len(), 1, "expected stale SessionStart replaced by 1 native compact hook, got {compact:?}");
+        assert!(compact[0].to_string().contains("--hook-compact") && !compact[0].to_string().contains("auto_shell_hook.cmd"));
         let stop = hooks["Stop"].as_array().unwrap();
         assert_eq!(stop.len(), 1, "expected stale Stop auto_shell_hook.cmd replaced by 1 native Stop hook, got {stop:?}");
         assert!(stop[0].to_string().contains("--hook-stop") && !stop[0].to_string().contains("auto_shell_hook.cmd"));
@@ -970,7 +1032,7 @@ mod tests {
     }
 
     #[test]
-    fn harness_hooks_never_run_through_a_shell() {
+    fn harness_hooks_never_run_through_a_shell_and_local_duplicates_are_stripped() {
         let dir = std::env::temp_dir().join(format!("lh_hooks_direct_{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         harness_core::storage::make_dirs(dir.join(".claude")).unwrap();
@@ -988,10 +1050,11 @@ mod tests {
         install_host_hooks(&dir, "claude-code", bin).unwrap();
         assert_eq!(host_hook_status(&dir, "claude-code").0, "installed");
         let read = |f: &Path| serde_json::from_str::<Value>(&fs::read_to_string(f).unwrap()).unwrap();
-        assert_eq!(read(&shared)["hooks"]["PreToolUse"][0]["hooks"][0], claude_hook(bin, "--hook-pretool", "claude-code"));
-        let mut want = old.clone();
-        want["hooks"]["PreToolUse"][0]["hooks"][0] = json!({"type": "command", "command": bin, "args": ["--hook-pretool", "claude-code"], "timeout": 30});
-        assert_eq!(read(&local), want, "only the harness line of the project's own settings changes");
+        assert_eq!(read(&shared)["hooks"]["PreToolUse"][0]["hooks"][0], claude_hook(bin, "--hook-pretool", "claude-code", 15, true));
+        let want = json!({"permissions": {"deny": ["Read"]}, "hooks": {
+            "Notification": [{"hooks": [{"type": "command", "command": "\"my tool\" --hook-me now"}]}]
+        }});
+        assert_eq!(read(&local), want, "duplicate harness hook stripped from settings.local.json while keeping permissions and other hooks");
         let _ = fs::remove_dir_all(&dir);
     }
 }

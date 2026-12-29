@@ -2,7 +2,7 @@
 //! G5 of tests/hook_parity_test.py: the Claude Code and Codex PreToolUse check, decided and worded as adapters/claude-code/pretooluse_hook.py does it, so a refused call tells the chat which file or what in the command is wrong and the exact call to send.
 
 use super::hookturn::{call_form, harness_path, program_path, HookOut};
-use super::hookreach::{project_root, reached_project};
+use super::hookreach::{project_root, reached_project, unreachable_project};
 use regex::Regex;
 use serde_json::{json, Value};
 use std::path::{Component, Path, PathBuf};
@@ -43,7 +43,7 @@ pub fn allowed_command(cmd: &str, harness: &str) -> String {
     let (body, runner) = (m.get(1).map_or("", |x| x.as_str()), m.get(2).map_or("", |x| x.as_str()));
     // Comment (invariant): a line starting with '@ ends a PowerShell here-string early, and whatever follows would run as a second command
     if body.split('\n').any(|l| l.trim_start_matches('\r').starts_with("'@")) {
-        return "a line inside the script starts with '@, which would end the here-string early (for a here-string the script writes or runs, write '@ at that line's start: the harness turns it back into '@)".into();
+        return "a line inside the script starts with '@, which would end the here-string early (for a here-string the script writes or runs, write \x40\x40HSEND\x40\x40 at that line's start: the harness turns it back into '@)".into();
     }
     // Comment (decision): owner 2026-12-22: exactly two forms follow the pipe: the installed Rust program with --engine as its one argument, and python with the installed harness.py
     if let Some(rs) = Regex::new(r"^&[ \t]+'([^'\r\n]+)'[ \t]+--engine$").unwrap().captures(runner) {
@@ -92,13 +92,15 @@ pub fn pretool_hook(agent: &str, data: &Value, cwd_now: &Path) -> HookOut {
     let s = |k: &str| data.get(k).and_then(Value::as_str).unwrap_or("").to_string();
     let h = home();
     let cwd = Some(s("cwd")).filter(|c| !c.is_empty()).map(PathBuf::from).unwrap_or_else(|| cwd_now.to_path_buf());
-    let root = project_root(&cwd, &h).or_else(|| project_root(cwd_now, &h));
+    let hh = std::env::var_os("LLM_HARNESS_HOME").filter(|v| !v.is_empty()).map(PathBuf::from).unwrap_or_else(|| h.join(".llm_harness"));
+    let root = project_root(&cwd, &h)
+        .or_else(|| project_root(cwd_now, &h))
+        .or_else(|| unreachable_project(&cwd, &hh));
     let (tool, sid) = (s("tool_name"), s("session_id"));
     let tin = data.get("tool_input").cloned().unwrap_or(Value::Null);
     let harness = harness_path();
     let call = call_form(&harness.replace('\\', "/"));
     let Some(root) = root else {
-        let hh = std::env::var_os("LLM_HARNESS_HOME").filter(|v| !v.is_empty()).map(PathBuf::from).unwrap_or_else(|| h.join(".llm_harness"));
         return match reached_project(&cwd, &tin, &hh, &h) {
             Some(hit) => decide(agent, &tool, &sid, "deny", &super::hookreach::outside_deny_reason(&cwd, &hit, &tool)),
             None => HookOut::default(),
@@ -134,7 +136,8 @@ mod tests {
         assert_eq!(ok(&format!("@'\r\n@PING\r\n'@ | python '{harness}'\r\n")), "", "the python form, CRLF");
         assert_eq!(ok(&format!("@'\n@PING\n'@ | python3 '{harness}'")), "");
         assert_eq!(ok("Get-ChildItem"), "the command is not one here-string piped into the harness");
-        assert!(ok(&format!("@'\n'@ ; rm x\n@PING\n'@ | python '{harness}'")).contains("starts with '@"), "a line that ends the here-string early");
+        let early = ok(&format!("@'\n'@ ; rm x\n@PING\n'@ | python '{harness}'"));
+        assert!(early.contains("starts with '@") && early.contains("write \x40\x40HSEND\x40\x40"), "a line that ends the here-string early: {early}");
         assert_eq!(ok(&format!("@'\n@PING\n'@ | & '{exe}'")), "the Rust program takes a script only as  & '<its installed path>' --engine  (a pipe into it without --engine reaches a separate runner that keeps its own state)");
         assert_eq!(ok("@'\n@PING\n'@ | & '/x/llm_harness' --engine"), "that is not the installed harness program");
         assert_eq!(ok("@'\n@PING\n'@ | /usr/bin/python '/x/harness.py'"), "Python must be named python (found on the PATH), not given by path");
@@ -148,5 +151,24 @@ mod tests {
         assert!(!task_output(&t.join("other/tasks/b1.output").to_string_lossy()), "no claude folder");
         assert!(!task_output(&t.join("claude/tasks/b1.txt").to_string_lossy()), "not .output");
         assert!(!task_output("/etc/claude/tasks/b1.output") || t.starts_with("/etc"), "outside temp");
+    }
+
+    #[test]
+    fn pretool_refuses_tools_for_listed_project_on_missing_drive() {
+        let base = std::env::temp_dir().join(format!("lh-pretool-unreach-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(&base).unwrap();
+        std::fs::write(base.join("projects.json"), json!({"projects": {r"Q:\gone\proj": {"last_used": 1}}}).to_string()).unwrap();
+        let prev = std::env::var_os("LLM_HARNESS_HOME");
+        std::env::set_var("LLM_HARNESS_HOME", &base);
+        let data = json!({"cwd": r"Q:\gone\proj\src", "tool_name": "Read", "tool_input": {"file_path": r"Q:\gone\proj\a.txt"}, "session_id": "s1"});
+        let out = pretool_hook("claude-code", &data, &base);
+        match prev {
+            Some(v) => std::env::set_var("LLM_HARNESS_HOME", v),
+            None => std::env::remove_var("LLM_HARNESS_HOME"),
+        }
+        let _ = std::fs::remove_dir_all(&base);
+        assert_eq!(out.code, 0);
+        assert!(out.stdout.contains("\"permissionDecision\":\"deny\""), "missing-drive project must stay guarded: {}", out.stdout);
     }
 }

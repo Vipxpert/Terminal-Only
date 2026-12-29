@@ -5,8 +5,9 @@ import json, os, re, shutil, subprocess, sys, tempfile
 HARNESS = sys.argv[1] if len(sys.argv) > 1 else os.path.join(os.path.expanduser("~"), ".llm_harness", "harness.py")
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 HOOKS = os.path.join(ROOT, "adapters", "claude-code")
-BIN = os.environ.get("LLM_HARNESS_BIN") or os.path.join(ROOT, "rust", "target", "debug", "llm_harness")
-ENGINE = os.environ.get("LLM_RUST_BIN") or os.path.join(ROOT, "rust", "target", "debug", "llm_harness_engine")
+EXE = ".exe" if os.name == "nt" else ""
+BIN = os.environ.get("LLM_HARNESS_BIN") or os.path.join(ROOT, "rust", "target", "debug", "llm_harness" + EXE)
+ENGINE = os.environ.get("LLM_RUST_BIN") or os.path.join(ROOT, "rust", "target", "debug", "llm_harness_engine" + EXE)
 SID = "11111111-2222-3333-4444-555555555555"
 REPORT = "--report" in sys.argv
 RESULTS = []
@@ -23,16 +24,44 @@ def git(cwd, *a):
     subprocess.run(["git", "-C", cwd] + list(a), stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
 
 
+def temp_root():
+    # Comment (constraint): on Windows %TEMP% sits under %USERPROFILE%; overriding USERPROFILE in test subprocesses stops real_home from being skipped when walking ancestors
+    sys.path.insert(0, HOOKS)
+    from harness_project import harness_root
+    real_home = os.path.normcase(os.path.abspath(os.path.expanduser("~")))
+    candidates = [tempfile.gettempdir()]
+    for env_k in ("PUBLIC", "PROGRAMDATA"):
+        v = os.environ.get(env_k)
+        if v:
+            candidates.append(v)
+    candidates.append(os.path.dirname(ROOT))
+    for d in candidates:
+        if not d or not os.path.isdir(d):
+            continue
+        nd = os.path.normcase(os.path.abspath(d))
+        if os.name == "nt" and (nd == real_home or nd.startswith(real_home + os.sep)):
+            continue
+        if harness_root(d) is not None:
+            continue
+        try:
+            probe = tempfile.mkdtemp(prefix="harness-hookpar-probe-", dir=d)
+            os.rmdir(probe)
+            return d
+        except OSError:
+            continue
+    return tempfile.gettempdir()
+
+
 def world(tag):
-    base = tempfile.mkdtemp(prefix="harness-hookpar-%s-" % tag)
+    base = tempfile.mkdtemp(prefix="harness-hookpar-%s-" % tag, dir=temp_root())
     home = os.path.join(base, "home")
     inst = os.path.join(home, ".llm_harness")
     os.makedirs(os.path.join(inst, "bin"))
     # the installed harness.py: a launcher that runs the suite's harness, so the Python hooks reach the same engine
     with open(os.path.join(inst, "harness.py"), "w", encoding="utf-8") as f:
         f.write("import runpy, sys\nsys.argv[0] = %r\nrunpy.run_path(%r, run_name='__main__')\n" % (HARNESS, HARNESS))
-    shutil.copy(ENGINE, os.path.join(inst, "bin", "llm_harness_engine"))
-    shutil.copy(BIN, os.path.join(inst, "bin", "llm_harness"))
+    shutil.copy(ENGINE, os.path.join(inst, "bin", "llm_harness_engine" + EXE))
+    shutil.copy(BIN, os.path.join(inst, "bin", "llm_harness" + EXE))
     proj = os.path.join(base, "proj")
     os.makedirs(os.path.join(proj, ".terminal-only"))
     with open(os.path.join(proj, ".terminal-only", "goal.md"), "w", encoding="utf-8") as f:
@@ -93,7 +122,7 @@ def run_py(w, hook, payload, cwd):
 def run_rs(w, flag, payload, cwd):
     if flag is None:
         return None
-    p = subprocess.run([os.path.join(w["inst"], "bin", "llm_harness"), flag, "claude-code"], input=json.dumps(payload).encode(), cwd=cwd, env=env_for(w), stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=120)
+    p = subprocess.run([os.path.join(w["inst"], "bin", "llm_harness" + EXE), flag, "claude-code"], input=json.dumps(payload).encode(), cwd=cwd, env=env_for(w), stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=120)
     return p.returncode, p.stdout.decode("utf-8", "replace"), p.stderr.decode("utf-8", "replace")
 
 
@@ -208,6 +237,28 @@ def main():
             check("%s still seen: %s" % (label, why[:90]), hit, "closed or changed: remove or update this entry")
     same = [k for k in py if py[k][:3] == rs[k][:3] and py[k][3] == rs[k][3]]
     check("the rest agrees (%d of %d folder and step pairs)" % (len(same), len(py)), len(same) > 0)
+
+    # Home and temp folders: silent on non-project events and unrelated tools, deny tools reaching into a project
+    w = world("hometemp")
+    temp_dir = os.path.join(w["base"], "temp")
+    os.makedirs(temp_dir)
+    ht_diffs = []
+    for label, folder in (("home", w["home"]), ("temp", temp_dir)):
+        for sname, hook, flag, payload in (
+            ("prompt", "new_turn_hook.py", "--hook-turn", {"hook_event_name": "UserPromptSubmit", "session_id": SID, "cwd": folder, "prompt": "hi", "prompt_id": "ht1"}),
+            ("compact", "compact_hook.py", "--hook-compact", {"hook_event_name": "SessionStart", "source": "compact", "session_id": SID, "cwd": folder}),
+            ("stop", "turn_end_hook.py", "--hook-stop", {"hook_event_name": "Stop", "session_id": SID, "cwd": folder}),
+            ("unrelated Read", "pretooluse_hook.py", "--hook-pretool", {"hook_event_name": "PreToolUse", "session_id": SID, "cwd": folder, "tool_name": "Read", "tool_input": {"file_path": os.path.join(folder, "x.txt")}}),
+            ("reaching into project", "pretooluse_hook.py", "--hook-pretool", {"hook_event_name": "PreToolUse", "session_id": SID, "cwd": folder, "tool_name": "Read", "tool_input": {"file_path": os.path.join(w["proj"], "a.txt")}}),
+        ):
+            rp = run_py(w, hook, payload, folder)
+            rr = run_rs(w, flag, payload, folder)
+            ap = (rp[0], norm(answer(rp[1], lambda s: norm(s, w)), w))
+            ar = (rr[0], norm(answer(rr[1], lambda s: norm(s, w)), w))
+            if ap != ar:
+                ht_diffs.append("%s/%s: py=%s rs=%s" % (label, sname, ap, ar))
+    shutil.rmtree(w["base"], ignore_errors=True)
+    check("home and temp folders match Python parity (silent outside, deny calls reaching into a project)", not ht_diffs, "\n".join(ht_diffs))
     sys.exit(0 if all(RESULTS) else 1)
 
 
