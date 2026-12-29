@@ -46,11 +46,11 @@ def main():
         f.write("#!%s\nimport subprocess, sys, time\nt = time.time()\ntime.sleep(0.15)\nr = subprocess.run([%r] + sys.argv[1:])\nopen(%r, 'a').write('%%f %%f %%s\\n' %% (t, time.time(), ' '.join(sys.argv[1:])))\nsys.exit(r.returncode)\n" % (sys.executable, shutil.which("git"), log))
     os.chmod(os.path.join(slow, "git"), 0o755)
 
-    def calls(*lines):
+    def calls(*lines, **more):
         if os.path.exists(log):
             os.remove(log)
         text = "@SESSION s0 | aim number 0\n@WORKSPACE %s\n%s\n" % (ws, "\n".join(lines))
-        out = subprocess.run([HARNESS, "--engine"], input=text, env=dict(env, PATH=slow + os.pathsep + env["PATH"]), cwd=ws, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=90).stdout
+        out = subprocess.run([HARNESS, "--engine"], input=text, env=dict(env, PATH=slow + os.pathsep + env["PATH"], **more), cwd=ws, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=90).stdout
         with open(log) as f:
             return out, [(float(a), float(b), c) for a, b, c in (line.rstrip("\n").split(" ", 2) for line in f)]
 
@@ -79,6 +79,16 @@ def main():
     subprocess.run(["git", "-C", ws, "commit", "-q", "--allow-empty", "-m", "next"], check=True)
     out, got = calls("@LIST_DIR / | 3", "@LIST_DIR /.")
     check("after a commit it is", of_branches(got), got)
+
+    began, stray = os.path.join(base, "began"), os.path.join(ws, "stray.txt")
+    out, got = calls("@RUN date +%%s.%%N > %s; echo x > %s" % (began, stray), LLM_HARNESS_DESK_SESSION="s0")
+    with open(began) as f:
+        at = float(f.read())
+    before = [c for a, b, c in got if b <= at]
+    check("a command answered in the desk tab waits only for git to find the project and the user's name", before == ["rev-parse --git-dir --git-common-dir", "config user.email"], before)
+    check("a file it leaves behind is still named", "[LEFT BEHIND]" in out and "stray.txt" in out, out)
+    with open(os.path.join(ws, ".git", "terminal-only", "session_tree_data.js")) as f:
+        check("and the page has that run", "S-%s" % re.findall(r"S-(\d+)", out)[0] in f.read(), out)
     shutil.rmtree(base, ignore_errors=True)
     print("run reads: %d/%d checks passed" % (sum(RESULTS), len(RESULTS)))
     return 0 if all(RESULTS) else 1

@@ -460,7 +460,8 @@ fn script_run(mut p: Value, mut raw_txt: String, shell: String) -> Result<i32, S
     }
     println!("  Workspace: {} | {}", abspath("."), mode_label());
     *RUN_WORKSPACE.lock().unwrap() = abspath(".");
-    if g(&MODE) == "git" {
+    // Comment (decision): owner 2026-12-29, "why does sending prompt password script needs any of those git actions anyways": a script the user answers in the desk tab was checked against GitHub when its chat sent it, and asking again held the password prompt back
+    if g(&MODE) == "git" && !crate::engine::r2::treepage::from_desk() {
         if let Some(st) = crate::engine::r1::footer_git::upstream_early() {
             println!("{}", crate::engine::r1::footer_git::new_commits_line(&st));
         }
@@ -1017,8 +1018,10 @@ fn script_body(mut p: Value, raw_txt: String, shell: String, mut state: Value, t
     let mut runs_ok = true;
     // Comment (decision): a run that wrote its output into the project (suite_result.txt) left an untracked file that later stood in the way of the user's review; files a script's runs create and leave untracked are named right away, so the chat removes them or writes such output outside the project
     let has_runs = t(&p, "runs");
-    let untracked = || -> std::collections::BTreeSet<String> { if is_git && has_runs { run_git(&["ls-files", "--others", "--exclude-standard"]).1.lines().map(|s| s.to_string()).collect() } else { Default::default() } };
-    let loose_before = untracked();
+    let untracked = move || -> std::collections::BTreeSet<String> { if is_git && has_runs { run_git(&["ls-files", "--others", "--exclude-standard"]).1.lines().map(|s| s.to_string()).collect() } else { Default::default() } };
+    // Comment (constraint): listed beside the command, never before it: on an SSHFS drive the list held an ssh password prompt back by a second. A file the command makes before the list is done stands in it, and is told apart by the time it was created
+    let runs_began = std::time::SystemTime::now() - std::time::Duration::from_millis(50);
+    let listing = std::thread::spawn(untracked);
     for r in arr(&p, "runs") {
         let cmd = py_str(vget(&r, "cmd"));
         if prior_failed && !t(&r, "always") {
@@ -1031,7 +1034,9 @@ fn script_body(mut p: Value, raw_txt: String, shell: String, mut state: Value, t
         runs_ok = matches!(run_command(&cmd, vget(&r, "timeout").as_f64().map(|t| t as u64), &run_shell, explicit), Some(crate::engine::r1::run::RunCode::Exit(0))) && runs_ok;
     }
     let touched: Vec<String> = arr(&p, "ops").iter().flat_map(|op| [vget(op, "file"), vget(op, "to")].into_iter().filter_map(|n| n.as_str().filter(|s| !s.is_empty()).map(|s| s.trim_start_matches('/').to_string()))).collect();
-    let left: Vec<String> = untracked().into_iter().filter(|x| !loose_before.contains(x) && !touched.contains(x)).collect();
+    let loose_before = listing.join().unwrap_or_default();
+    let made_by_runs = |x: &String| std::fs::metadata(x).and_then(|m| m.created()).is_ok_and(|t| t >= runs_began);
+    let left: Vec<String> = untracked().into_iter().filter(|x| (!loose_before.contains(x) || made_by_runs(x)) && !touched.contains(x)).collect();
     if !left.is_empty() {
         let named: Vec<String> = left.iter().take(8).map(|x| format!("/{x}")).collect();
         println!("\n  [LEFT BEHIND] this script's @RUN lines left new untracked files in the project: {}{} -> if they are only run output, remove them with @DELETE_FILE (or write such output under /tmp next time); if they belong to the work, commit them", named.join(", "), if left.len() > 8 { format!(" and {} more", left.len() - 8) } else { String::new() });
@@ -1240,6 +1245,8 @@ fn script_reads(p: Value, raw_txt: String, shell: String, state: Value, t_start:
             mark("footer_profile", json!(if slow { footer_profile_text(&[], None) } else { String::new() }));
         }
         r?;
+    } else {
+        crate::engine::r2::treepage::finish_session_tree();
     }
     mark("footer_done", json!(now()));
     Ok(0)

@@ -337,7 +337,8 @@ fn move_locked(root: &Path, git: bool) -> (bool, Vec<String>) {
 /// A move made but not committed: the new folder is here while git still tracks paths of the old one.
 fn move_uncommitted(root: &Path) -> bool {
     use crate::storage::{NEW_DIR, OLD_DIR};
-    !root.join(OLD_DIR).is_dir() && root.join(NEW_DIR).is_dir() && old_in_head(root)
+    // Comment (constraint): not in a run the user started in the desk tab: its chat's own run looked already, and the command they wait to answer must not wait for git
+    !root.join(OLD_DIR).is_dir() && root.join(NEW_DIR).is_dir() && !crate::engine::r2::treepage::from_desk() && old_in_head(root)
 }
 
 /// Whether the last commit still holds files of the old folder.

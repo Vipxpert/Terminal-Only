@@ -104,10 +104,15 @@ static TREE_WRITER: Mutex<()> = Mutex::new(());
 
 /// From here until finish_session_tree, changes of the registry reach the page from a thread beside the run, several at once.
 pub fn session_tree_beside() {
-    // Comment (constraint): a run saves the registry about 8 times and wrote the page after each, while its chat waited: over half a second each on an SSHFS drive (2026-12-29). A run started by the desk prints no footer, which is where the last write is made, so it keeps writing at once
-    if !cfg!(test) && std::env::var("LLM_HARNESS_DESK_SESSION").map_or(true, |s| s.is_empty()) {
+    // Comment (constraint): a run saves the registry about 8 times and wrote the page after each, while its chat waited: over half a second each on an SSHFS drive (2026-12-29)
+    if !cfg!(test) {
         TREE_BESIDE.store(true, Ordering::SeqCst);
     }
+}
+
+/// Whether the desk tab started this run, after the user's key.
+pub fn from_desk() -> bool {
+    std::env::var("LLM_HARNESS_DESK_SESSION").is_ok_and(|s| !s.is_empty())
 }
 
 fn write_pending_tree() {
