@@ -642,7 +642,15 @@ pub fn sandbox_args(sb: &Value, cmd: &str, timeout: Option<f64>) -> (Option<Vec<
             }
         }
         if !running {
-            let (code, o) = docker_run(&["start", &container], 120.0);
+            let (mut code, mut o) = docker_run(&["start", &container], 120.0);
+            // Comment (workaround): Docker Desktop answers before the Windows drives are there for its containers, so the first start after it came up failed with 'trying to mount a directory onto a file' and the same start worked seconds later (2026-12-29)
+            for _ in 0..4 {
+                if code == Some(0) {
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_secs(4));
+                (code, o) = docker_run(&["start", &container], 120.0);
+            }
             if code != Some(0) {
                 return (None, format!("its container is not running and could not start ({})", tail200(&o)));
             }

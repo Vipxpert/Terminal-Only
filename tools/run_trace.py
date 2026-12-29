@@ -1,7 +1,7 @@
 # /llm_harness/tools/run_trace.py
 """Times one real harness run in a project folder: when each output line came and what every git command cost. The run lists the folder and echoes a word; it leaves only its own record under the session speed_probe.
 
-python tools/run_trace.py <project folder> [harness program]
+python tools/run_trace.py <project folder> [harness program] [--twice]
 """
 import datetime, functools, json, os, subprocess, sys, tempfile, threading, time
 
@@ -18,6 +18,8 @@ def stop(p):
 
 def main():
     ws = sys.argv[1]
+    if not os.path.isdir(ws):
+        sys.exit("%s cannot be reached: its drive is not connected, or the computer behind it is off. Nothing was measured." % ws)
     prog = sys.argv[2] if len(sys.argv) > 2 else os.path.join(os.path.expanduser("~"), ".llm_harness", "bin", "llm_harness" + (".exe" if os.name == "nt" else ""))
     trace = os.path.join(tempfile.mkdtemp(prefix="run-trace-"), "git.json")
     env = {k: v for k, v in os.environ.items() if not k.startswith(("LLM_", "CLAUDE", "CODEX", "GIT_")) or k in ("LLM_HARNESS_HOME",)}
@@ -80,4 +82,10 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    # Comment: the first run after an install builds the index of unchanged files, so only the second shows the usual speed
+    runs = 2 if "--twice" in sys.argv else 1
+    sys.argv = [a for a in sys.argv if a != "--twice"]
+    for n in range(runs):
+        if runs > 1:
+            print("\n##### RUN %d of %d #####" % (n + 1, runs))
+        main()

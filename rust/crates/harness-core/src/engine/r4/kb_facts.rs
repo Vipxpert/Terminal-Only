@@ -45,6 +45,7 @@ pub fn kb_project_facts(root: &str) -> KbFacts {
     let mut facts: KbFacts = (BTreeSet::new(), BTreeSet::new(), Vec::new(), Vec::new());
     let (mut seen, mut code) = (0usize, 0usize);
     // Comment (constraint): up to 300 source files were opened on every run for their import lines, 7 s on an SSHFS drive (2026-12-28); what a file said is kept until its size or time changes
+    let _place = crate::engine::r1::footer_more::hang_place("reading the project's files to see which technologies it uses");
     let mut cache = FileCache::open("facts", &os_path_realpath(root));
     let mut stack: Vec<String> = vec![root.to_string()];
     'walk: while let Some(dirpath) = stack.pop() {

@@ -234,6 +234,7 @@ pub fn unfinished_report(current: Option<&str>) -> String {
 
 /// The footer's last block: printed after the rules, so it is the last thing above the copy and PASTE IT INTO.
 pub fn print_unfinished_report() {
+    let _place = crate::engine::r1::footer_more::hang_place("looking for unfinished work");
     // Comment (decision): owner 2026-12-09: the report sat in the session lines above the whole rules print, about 30 KB above where the user looks, and a clean project printed nothing, so its absence looked like a missing feature; it now ends the footer and says none in one line
     let cur = CURRENT_SESSION.lock().unwrap().clone();
     let tp = session_tree_pending_line(cur.as_deref());

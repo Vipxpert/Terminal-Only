@@ -238,6 +238,7 @@ pub fn journal() -> Vec<Journaled> {
     if crate::engine::r1::_FOOTER_GIT.lock().unwrap().as_ref().is_some_and(|c| c.contains_key(&key)) {
         return kept.clone();
     }
+    let _place = crate::engine::r1::footer_more::hang_place("reading the records of earlier scripts");
     let full = if Path::new(&dir).is_absolute() { dir.clone() } else { join(&[&std::env::current_dir().map(|d| d.to_string_lossy().into_owned()).unwrap_or_default(), &dir]) };
     let mut cache = super::filecache::FileCache::open("journal", &full);
     let mut out = vec![];
