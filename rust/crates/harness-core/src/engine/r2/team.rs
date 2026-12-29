@@ -442,11 +442,102 @@ pub fn member_facts(member: &Value, rec: &mut Value) {
     }
 }
 
-/// Sessions that hold files now, over every checkout of the project: (session, its scope entries).
+/// Sessions that hold files now, over every checkout of the project, whose claim counts: (session, its scope entries).
 pub fn file_holders() -> Vec<(String, Vec<String>)> {
-    let mut regs = vec![load_json(Path::new(&super::sessions::sessions_path()), json!({}))];
-    regs.extend(crate::engine::r3::messages::sibling_checkouts().into_iter().map(|(_, state)| load_json(Path::new(&join(&[&state, "sessions.json"])), json!({}))));
-    regs.iter().filter_map(Value::as_object).flatten().map(|(n, r)| (n.clone(), strs(vget(vget(r, "scope"), "paths")))).filter(|(_, p)| !p.is_empty()).collect()
+    claims().counting
+}
+
+/// The file claims of every checkout of the project: those that count, those passed over (session, entries, why), and the folder whose registry records each holder.
+pub struct Claims {
+    pub counting: Vec<(String, Vec<String>)>,
+    pub passed: Vec<(String, Vec<String>, String)>,
+    pub folders: std::collections::BTreeMap<String, String>,
+}
+
+/// Why a claim no longer counts, or None when it counts. Only a swarm worker on the roster passes over: its own worktree folder is gone (so nothing uncommitted is left), it is neither paused nor running with a live process, it waits on nothing, is not braked, and its branch holds nothing the leader's checkout lacks.
+// Comment (invariant): owner 2026-12-29: age alone never frees a file, and only the user releases a session; a fact that could not be read (None) keeps the claim counting, and the claim stays on record either way
+pub fn claim_passed_over(rec: &Value, roster_entry: Option<&Value>, worktree_exists: Option<bool>, pid_alive: Option<bool>, unmerged: Option<u64>) -> Option<String> {
+    let w = roster_entry.filter(|w| w.is_object())?;
+    let (wt, br, state) = (vtext(vget(w, "worktree")), vtext(vget(w, "branch")), vtext(vget(w, "state")));
+    if wt.is_empty() || br.is_empty() || state == "paused" {
+        return None;
+    }
+    let pid = vget(w, "pid").as_i64().unwrap_or(0);
+    if (pid > 0 && pid_alive != Some(false)) || (pid <= 0 && state == "running") {
+        return None;
+    }
+    if ["waiting", "wait", "brake", "borrowed"].iter().any(|k| truthy(vget(rec, k))) {
+        return None;
+    }
+    if worktree_exists != Some(false) || unmerged != Some(0) {
+        return None;
+    }
+    Some(format!("its worktree {wt} is gone and its branch {br} holds nothing unmerged"))
+}
+
+/// Commits on `branch` that the checkout in `folder` lacks, or None when git could not tell (no such branch or folder).
+fn unmerged_count(folder: &str, branch: &str) -> Option<u64> {
+    if folder.is_empty() || !Path::new(folder).is_dir() {
+        return None;
+    }
+    let out = std::process::Command::new("git").args(["-C", folder, "rev-list", "--count", &format!("HEAD..refs/heads/{branch}")]).stdin(std::process::Stdio::null()).stderr(std::process::Stdio::null()).output().ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    String::from_utf8_lossy(&out.stdout).trim().parse().ok()
+}
+
+/// Why the claim of `name`, recorded in `folder`, passes over, with the facts read from the shared swarm roster and git; the cheap facts are read first, so git runs only for a worker whose folder is gone.
+fn claim_passed_over_here(name: &str, rec: &Value, folder: &str, roster: &Value) -> Option<String> {
+    let w = roster.get(name).filter(|w| w.is_object())?;
+    let wt = vtext(vget(w, "worktree"));
+    let exists = if wt.is_empty() { None } else { Some(Path::new(&wt).is_dir()) };
+    if exists != Some(false) {
+        return None;
+    }
+    let pid = vget(w, "pid").as_i64().unwrap_or(0);
+    let alive = if pid > 0 { Some(super::state::pid_alive(pid)) } else { None };
+    let lead = vtext(vget(w, "leader_ws"));
+    let base = if !lead.is_empty() && Path::new(&lead).is_dir() { lead } else { folder.to_string() };
+    let unmerged = unmerged_count(&base, &vtext(vget(w, "branch")));
+    claim_passed_over(rec, Some(w), exists, alive, unmerged)
+}
+
+/// Every file claim of the project's checkouts, sorted into those that count and those of gone workers passed over.
+pub fn claims() -> Claims {
+    let here = std::env::current_dir().map(|d| d.to_string_lossy().into_owned()).unwrap_or_default();
+    let mut regs = vec![(here, load_json(Path::new(&super::sessions::sessions_path()), json!({})))];
+    regs.extend(crate::engine::r3::messages::sibling_checkouts().into_iter().map(|(f, state)| (f, load_json(Path::new(&join(&[&state, "sessions.json"])), json!({})))));
+    let roster = load_json(Path::new(&super::swarm::swarm_path()), json!({}));
+    let mut out = Claims { counting: Vec::new(), passed: Vec::new(), folders: Default::default() };
+    for (folder, reg) in &regs {
+        for (n, r) in reg.as_object().into_iter().flatten() {
+            let paths = strs(vget(vget(r, "scope"), "paths"));
+            if paths.is_empty() {
+                continue;
+            }
+            out.folders.entry(n.clone()).or_insert_with(|| folder.clone());
+            match claim_passed_over_here(n, r, folder, &roster) {
+                Some(why) => out.passed.push((n.clone(), paths, why)),
+                None => out.counting.push((n.clone(), paths)),
+            }
+        }
+    }
+    out
+}
+
+/// The line that releases `holder`, which the user runs: the desk's in auto-shell, the in-script directive in a manual chat.
+pub fn release_line(holder: &str) -> String {
+    format!("'@DESK --release {holder}' in auto-shell, '@RELEASE {holder}' in a manual chat")
+}
+
+/// One line per passed-over claim that overlaps a member's files: which claim, why, and where it stays on record.
+pub fn passed_over_lines(leader: &str, members: &[Value], cl: &Claims) -> Vec<String> {
+    cl.passed.iter().flat_map(|(s, paths, why)| {
+        held_conflicts(leader, members, &[(s.clone(), paths.clone())]).into_iter().map(move |l| {
+            format!("  [OLD CLAIM PASSED OVER] {l}, which no longer counts: {why}; it stays on record in {} until the user releases it ({})", cl.folders.get(s).cloned().unwrap_or_default(), release_line(s))
+        })
+    }).collect()
 }
 
 /// File claims held by sessions other than the leader and the member itself that overlap proposed member scopes.
@@ -799,7 +890,13 @@ pub fn team_directive(p: &Value) -> Result<(), String> {
                     missed.iter().for_each(|l| println!("    - {l}"));
                     continue;
                 }
-                let conflicts = held_conflicts(&me, &members, &file_holders());
+                let cl = claims();
+                passed_over_lines(&me, &members, &cl).iter().for_each(|l| println!("{l}"));
+                // Comment (decision): owner 2026-12-29: the refusal said "Release or reclaim those claims first" while the holder's record sat in another folder, so each line names that folder and the exact line that releases it
+                let conflicts: Vec<String> = cl.counting.iter().flat_map(|(s, p)| {
+                    let at = cl.folders.get(s).cloned().unwrap_or_default();
+                    held_conflicts(&me, &members, &[(s.clone(), p.clone())]).into_iter().map(move |l| format!("{l}, recorded in {at}; the user releases it with {}", release_line(s)))
+                }).collect();
                 if !conflicts.is_empty() {
                     println!("  [TEAM REFUSED] another session already holds files proposed for a member (approval would refuse this as outdated). Release or reclaim those claims first, or narrow the member's files. Nothing was saved.");
                     conflicts.iter().for_each(|l| println!("    - {l}"));
@@ -899,7 +996,10 @@ pub fn team_directive(p: &Value) -> Result<(), String> {
                     println!("  [TEAM REFUSED] proposal '{id}' is {status}, so there is nothing to approve");
                     continue;
                 }
-                if let Some(why) = proposal_outdated(prop, &super::reuse::reuse_candidates(&vtext(vget(prop, "leader"))), &file_holders()) {
+                let cl = claims();
+                let lead = vtext(vget(prop, "leader"));
+                passed_over_lines(&lead, vget(prop, "members").as_array().map(Vec::as_slice).unwrap_or(&[]), &cl).iter().for_each(|l| println!("{l}"));
+                if let Some(why) = proposal_outdated(prop, &super::reuse::reuse_candidates(&lead), &cl.counting) {
                     println!("  [TEAM REFUSED] proposal '{id}' is outdated: {why}. Nothing was approved: its leader proposes it again with '@TEAM propose {id} | <request>'");
                     continue;
                 }
@@ -1182,6 +1282,41 @@ mod tests {
         assert_eq!(proposal_outdated(&unknown, &[], &[]), None, "a chat that was not known when it was proposed is not gone");
         let mine = vec![("w1".to_string(), vec!["src/x.rs".to_string()])];
         assert_eq!(proposal_outdated(&prop, &same, &mine), None, "a member's own open session holds its own files");
+    }
+
+    #[test]
+    fn an_old_claim_passes_over_only_when_its_worker_is_gone_and_left_nothing() {
+        let w = |state: &str, pid: Value| json!({"leader": "lead", "state": state, "pid": pid, "worktree": "/w/port-r1", "branch": "swarm/lead/port-r1"});
+        let idle = json!({"scope": {"paths": ["r1/run.rs"]}});
+        let gone = w("running", json!(4242));
+        let why = claim_passed_over(&idle, Some(&gone), Some(false), Some(false), Some(0)).expect("a gone worker with nothing left passes over");
+        assert!(why.contains("/w/port-r1 is gone") && why.contains("swarm/lead/port-r1 holds nothing unmerged"), "{why}");
+        assert!(claim_passed_over(&idle, Some(&w("closed", Value::Null)), Some(false), None, Some(0)).is_some(), "a closed worker with no process");
+        assert_eq!(claim_passed_over(&idle, Some(&gone), Some(true), Some(false), Some(0)), None, "its worktree folder is still there");
+        assert_eq!(claim_passed_over(&idle, Some(&gone), Some(false), Some(true), Some(0)), None, "its process still runs: a living session");
+        assert_eq!(claim_passed_over(&idle, Some(&w("paused", Value::Null)), Some(false), None, Some(0)), None, "a paused worker");
+        assert_eq!(claim_passed_over(&idle, Some(&gone), Some(false), Some(false), Some(2)), None, "its branch holds unmerged commits");
+        for (k, v) in [("waiting", json!([{"path": "a"}])), ("wait", json!({"id": "M-1"})), ("brake", json!({"from": "x"}))] {
+            let mut rec = idle.clone();
+            rec[k] = v;
+            assert_eq!(claim_passed_over(&rec, Some(&gone), Some(false), Some(false), Some(0)), None, "a session with {k}");
+        }
+        assert_eq!(claim_passed_over(&idle, Some(&gone), None, Some(false), Some(0)), None, "its folder could not be checked");
+        assert_eq!(claim_passed_over(&idle, Some(&gone), Some(false), None, Some(0)), None, "its process could not be checked");
+        assert_eq!(claim_passed_over(&idle, Some(&gone), Some(false), Some(false), None), None, "its branch could not be read");
+        assert_eq!(claim_passed_over(&idle, Some(&w("running", Value::Null)), Some(false), None, Some(0)), None, "running with no process on record");
+        assert_eq!(claim_passed_over(&idle, None, Some(false), Some(false), Some(0)), None, "not a worker on the roster");
+        assert_eq!(claim_passed_over(&idle, Some(&json!({"state": "closed"})), Some(false), None, Some(0)), None, "no worktree or branch on record");
+    }
+
+    #[test]
+    fn a_passed_over_claim_is_named_with_its_folder_and_the_line_that_releases_it() {
+        let members = vec![json!({"name": "runs-developer", "mode": "new", "paths": ["r1/run.rs"]})];
+        let cl = Claims { counting: vec![], passed: vec![("port-r1".into(), vec!["r1/".into()], "its worktree /w is gone".into())], folders: [("port-r1".to_string(), "/proj.readme".to_string())].into_iter().collect() };
+        let lines = passed_over_lines("lead", &members, &cl);
+        assert_eq!(lines.len(), 1);
+        assert!(lines[0].contains("r1/run.rs of runs-developer is held by port-r1") && lines[0].contains("its worktree /w is gone") && lines[0].contains("/proj.readme") && lines[0].contains("'@DESK --release port-r1'"), "{}", lines[0]);
+        assert!(passed_over_lines("lead", &[json!({"name": "x", "mode": "new", "paths": ["docs/a.md"]})], &cl).is_empty(), "a claim on other files is not mentioned");
     }
 
     #[test]
