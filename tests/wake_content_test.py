@@ -433,6 +433,90 @@ def program():
         hook_ren,
     )
 
+    # Rule (7), seen live 2026-12-30: the hook runs in the main checkout, which still holds a leftover record of the chat's
+    # old name; the renamed session, with the old name among its aliases, lives in another worktree, and so do its messages.
+    common_state = state_dir
+
+    def add_worktree(name):
+        wt = os.path.join(tempfile.mkdtemp(prefix="wake-content-wt-"), name)
+        subprocess.run(["git", "-C", ws, "worktree", "add", "-q", "-b", "br-" + name, wt], check=True)
+        return wt
+
+    def bind_in(folder, s, hid):
+        return subprocess.run(
+            [sys.executable, HARNESS],
+            input=("@WORKSPACE %s\n@SESSION %s | wake\n@LIST_DIR /\n" % (folder, s)).encode("utf-8"),
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            env=chat(s, hid=hid),
+            cwd=folder,
+            timeout=120,
+        ).stdout.decode("utf-8", "replace")
+
+    def rename_there(folder, old, new, hid):
+        bind_in(folder, new, hid)
+        state = os.path.dirname(find_file(os.path.join(ws, ".git", "worktrees", os.path.basename(folder)), "sessions.json"))
+        wreg = load_json(os.path.join(state, "sessions.json"), {})
+        wreg[new]["aliases"] = [old]
+        wreg[new]["host_session_id"] = hid
+        save_json(os.path.join(state, "sessions.json"), wreg)
+        return state
+
+    def queue(state, mid, to, text_):
+        doc = load_json(os.path.join(state, "messages.json"), {"seq": 0, "msgs": []})
+        doc["seq"] = doc.get("seq", 0) + 1
+        doc.setdefault("msgs", []).append(
+            {"id": mid, "from": "worker-b", "kind": "message", "text": text_, "time": time.time(), "receipts": {to: {"state": "queued"}}}
+        )
+        save_json(os.path.join(state, "messages.json"), doc)
+
+    hid_wt = "host-wt-leader"
+    wt_a = add_worktree("lead-wt")
+    wt_state = rename_there(wt_a, "wt-old", "wt-new", hid_wt)
+    reg = load_json(sessions_file, {})
+    reg["wt-old"] = {"aim": "old name left behind", "host_session_id": hid_wt}
+    save_json(sessions_file, reg)
+    at_doc = load_json(turn_file, {"hosts": {}})
+    at_doc.setdefault("hosts", {}).setdefault(hid_wt, {})["session"] = "wt-old"
+    save_json(turn_file, at_doc)
+    queue(wt_state, "M-930", "wt-new", "hello from the worktree")
+    woke_wt = os.path.join(common_state, "inbox_woke_wt-new.txt")
+    with open(woke_wt, "w", encoding="utf-8") as f:
+        f.write("12:10:00 1 message(s) for wt-new from worker-b")
+    hook_wt = new_turn(chat("wt-old", hid=hid_wt), "ev-wt-1")
+    state_wt = [m for m in load_json(os.path.join(wt_state, "messages.json"), {}).get("msgs", []) if m["id"] == "M-930"]
+    check(
+        "rule 7: hook in the main checkout finds the renamed session in another worktree, names it and delivers its wake content there",
+        "harness session: wt-new" in hook_wt
+        and "harness session: wt-old" not in hook_wt
+        and "M-930" in hook_wt
+        and "hello from the worktree" in hook_wt
+        and not os.path.exists(woke_wt)
+        and state_wt and state_wt[0]["receipts"]["wt-new"]["state"] == "delivered",
+        hook_wt + "\nstate=" + json.dumps(state_wt),
+    )
+    hook_wt2 = new_turn(chat("wt-old", hid=hid_wt), "ev-wt-2")
+    check(
+        "rule 7: the next hook names the renamed session again and repeats nothing",
+        "harness session: wt-new" in hook_wt2 and "hello from the worktree" not in hook_wt2 and "WOKE:" not in hook_wt2,
+        hook_wt2,
+    )
+    # Two other worktrees both holding a renamed record of this chat: never mix, so nothing is taken or shown.
+    wt_b = add_worktree("twin-wt")
+    twin_state = rename_there(wt_b, "wt-old", "wt-new", hid_wt)
+    queue(twin_state, "M-931", "wt-new", "twin payload")
+    with open(woke_wt, "w", encoding="utf-8") as f:
+        f.write("12:11:00 1 message(s) for wt-new from worker-b")
+    at_doc = load_json(turn_file, {"hosts": {}})
+    at_doc["hosts"][hid_wt]["session"] = "wt-old"
+    save_json(turn_file, at_doc)
+    hook_twin = new_turn(chat("wt-old", hid=hid_wt), "ev-wt-3")
+    check(
+        "rule 7: with the renamed session in two worktrees the hook mixes nothing: no content shown, the woke record stays",
+        "twin payload" not in hook_twin and "M-931" not in hook_twin and os.path.exists(woke_wt),
+        hook_twin,
+    )
+
 
 def main():
     program()

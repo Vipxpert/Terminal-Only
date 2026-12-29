@@ -414,6 +414,36 @@ pub fn resolve_session_for_host(stored: Option<&str>, hid: &str) -> Option<Strin
     resolve_session_for_host_in(&reg, stored, hid)
 }
 
+/// The session of host chat `hid` that lives in another checkout of this repository under a newer name: a record there with this host id that lists one of `names` among its aliases, or one named so that this checkout does not hold for this chat. -> (its folder, its name), or None when no other checkout has one, or when two folders do.
+// Comment (decision): seen live 2026-12-30: a Claude Code chat whose hook runs in the main checkout kept a leftover record of its old name there, while the renamed session and its messages lived in a worktree; the hook asked for the old name's wake-up and showed nothing. Two folders with such a record are never mixed, so nothing is taken then
+pub fn session_elsewhere_for_host(names: &[&str], hid: &str) -> Option<(String, String)> {
+    let names: Vec<&str> = names.iter().map(|s| s.trim()).filter(|s| !s.is_empty()).collect();
+    if hid.is_empty() || names.is_empty() {
+        return None;
+    }
+    let here = load_json(Path::new(&sessions_path()), json!({}));
+    let chat = |r: &Value| vtext(vget(r, "host_session_id")) == hid;
+    let mut found: Vec<(String, String, f64)> = vec![];
+    for (folder, state) in crate::engine::r3::messages::sibling_checkouts() {
+        let reg = load_json(&Path::new(&state).join("sessions.json"), json!({}));
+        let Some(o) = reg.as_object() else { continue };
+        for (k, r) in o.iter().filter(|(_, r)| chat(r)) {
+            let renamed_from = val_strs(vget(r, "aliases")).iter().any(|a| a != k && names.contains(&a.as_str()));
+            let only_there = names.contains(&k.as_str()) && !here.get(k).is_some_and(|h| chat(h));
+            if renamed_from || only_there {
+                found.push((folder.clone(), k.clone(), vget(r, "last_active").as_f64().unwrap_or(0.0)));
+            }
+        }
+    }
+    let mut folders: Vec<&String> = found.iter().map(|f| &f.0).collect();
+    folders.sort();
+    folders.dedup();
+    if folders.len() != 1 {
+        return None;
+    }
+    found.into_iter().max_by(|a, b| a.2.partial_cmp(&b.2).unwrap_or(std::cmp::Ordering::Equal)).map(|(f, k, _)| (f, k))
+}
+
 fn users_own_web_message(me: &str, m: &Value, um_doc: &Value, tk: &str) -> bool {
     if vget(m, "from").as_str() != Some("you") {
         return false;

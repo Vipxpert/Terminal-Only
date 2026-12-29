@@ -396,7 +396,7 @@ pub fn new_turn_cli() {
     crate::engine::r3::said::note_from_env();
     let _ = crate::storage::make_dirs(gv(&HARNESS_DIR));
     let mut continued = false;
-    let t = {
+    let (t, there) = {
         let _lock = state_lock("new_turn_cli");
         let mut data = load_json(&agent_turn_path(), json!({}));
         if !truthy(&data) {
@@ -406,6 +406,9 @@ pub fn new_turn_cli() {
         // Comment (decision): N094 rule 4: follow @SESSION_NAME renames via sessions.json aliases and host_session_id so agent_turn.json never keeps printing a stale session name
         let stored = t.get("session").filter(|s| truthy(s)).map(pct_s);
         let resolved = crate::engine::r2::advisors::resolve_session_for_host(stored.as_deref(), &hid);
+        // Comment (decision): this checkout's registry may hold only a leftover of the chat's old name while the renamed session lives in another worktree (seen live 2026-12-30); that session is named, and its wake-up is read in its own folder below
+        let elsewhere = crate::engine::r2::advisors::session_elsewhere_for_host(&[stored.as_deref().unwrap_or(""), resolved.as_deref().unwrap_or("")], &hid);
+        let resolved = elsewhere.as_ref().map(|(_, n)| n.clone()).or(resolved);
         let renamed = resolved.is_some() && resolved != stored;
         if let Some(ref name) = resolved {
             if renamed {
@@ -432,7 +435,7 @@ pub fn new_turn_cli() {
             data["hosts"][hid.as_str()] = t.clone();
             save_json(&agent_turn_path(), &data);
         }
-        t
+        (t, elsewhere.map(|(folder, _)| folder))
     };
     let turn = t.get("turn").and_then(Value::as_i64).unwrap_or(0);
     let tsess = t.get("session").filter(|s| truthy(s)).map(pct_s);
@@ -477,7 +480,9 @@ pub fn new_turn_cli() {
     if let Some(s) = tsess {
         *CURRENT_SESSION.lock().unwrap() = Some(s.clone());
         // Comment (decision): N094: when a background @WAIT_MSG inbox ended since the last run, carry what woke it in this prompt hook (marking delivered only what fit); otherwise stay silent and fall through to the unchanged user_runs_line preview
-        let woke = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| crate::engine::r2::advisors::wake_content(&s, &hid))).unwrap_or_default();
+        // Comment (order): the woke record sits in the shared state, but the messages, receipts and desk runs are the session's own folder's, so the hook stays in that folder for the rest of its run: a held output marks what it showed delivered only after it went out (messages::settle_deliveries), which reads the messages of the folder the run is in by then
+        let entered = there.as_deref().is_some_and(|f| enter_workspace(Some(f)).is_empty());
+        let woke = if there.is_some() && !entered { String::new() } else { std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| crate::engine::r2::advisors::wake_content(&s, &hid))).unwrap_or_default() };
         if !woke.is_empty() {
             print(&woke);
         } else {
