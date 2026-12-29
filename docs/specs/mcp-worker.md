@@ -80,7 +80,16 @@ Checks are set per file type when the server starts. A run can not choose the co
 
 - `layer_triggers` lists only the conditions; `layer_open <id> <why>` gives the text; `layer_close <id>` puts it back. What is open is kept with the run.
 - The folder is read-only for the server and stays the property of its project. All items are checked at the start with `check_rule`, and a broken one is named and left out.
-- A Markdown skill such as `HALA_PLA_SKILL.md` has no layers of its own: its description is the condition and its body the text. [optimal: one sample of each file is needed before this is built]
+- The samples came with PM-558 (2026-12-29). None of the three kinds is written as a layered item, so the server turns each into one when it starts and never changes the file:
+
+| File | What it holds | Condition shown | Text given on `layer_open` |
+|---|---|---|---|
+| `HALA_PLA_SKILL.md`, 38 lines of Markdown | four sections: the 6-method contract, the offline and runtime rules, assets and brand, the output format | set in the server's layer list, since the sample shows no description line | the whole file |
+| `store/knowledge/<stack>.json`, `stack-knowledge/1` | `stackId`, `updatedAt`, `pitfalls[]`, `guidanceRules[]`, `appliedRevisionIds[]` | the run uses that `stackId` | `pitfalls` and `guidanceRules` |
+| a stack pack, same shape as in `builtin_catalog.json` | `id`, `label`, `description`, `status`, `qaProfile`, `pitfalls`, `guidanceNoRepo`, `guidanceWithRepo` | the run uses that `id`; `label` and `description` | `pitfalls`, and the one guidance text that fits a run with or without a repository |
+
+- The built-in packs are in `builtin_catalog.json`, and `store/stacks/` is still empty, so the server reads both places. A pack and a knowledge file of the same stack open together. [optimal]
+- The first two sections of the skill hold for every run, so the skill is open from the start and `brief` gives it back. [optimal]
 
 ### 3.5 After a compaction
 
@@ -96,6 +105,22 @@ Checks are set per file type when the server starts. A run can not choose the co
 - **The token picks the folder.** No tool takes a run id or an absolute path, so a caller can not name another run. A path is resolved with its links, and what leads outside is refused.
 - **Files are held in by path checks, commands by a container.** `chroot` alone does not hold a build script, and does not exist on Windows. A build or test runs in a container that sees only this run's folder, with no network unless the job is listed as needing it, and with limits on memory, processor and time.
 - `job_start <name>` starts a job from a list set on the server and returns an id at once. `job_status <id>` gives its state and the output since a cursor. `job_stop <id>` ends it. The same `request_id` never starts a second one. No tool takes a free command line.
+- The first list of jobs, as PM-558 names them (times are that chat's, not measured here; a limit it did not give is marked as proposed):
+
+| Job | What it does, how long | Takes | Limit | Network |
+|---|---|---|---|---|
+| `fingerprint` | the fingerprint of a reference page, 2-5 s | a reference page | 20 s | none |
+| `analyze_reference` | screenshots of a reference page in headless Chromium, 3-15 s | a reference page, a folder for the pictures | 60 s | none |
+| `repo_build` | `npm run build` in the game's repository, 5-45 s, up to 3 minutes cold | nothing | 5 minutes (proposed) | none |
+| `repo_install` | `npm ci`, only when packages are missing | nothing | 10 minutes (proposed) | yes, the only one |
+| `qa_browser` | the page's test in headless Chromium, 8-30 s; a request to the outside fails it | the finished page | 60 s (proposed) | none |
+| `package_networks` | the package-networks script, 1-3 s | nothing | 30 s (proposed) | none |
+
+- Installing is a job of its own here, though PM-558 has it inside `repo_build`: so the build itself never has the network.
+- What a job takes is a path inside the run's folder, checked like any other path, never a piece of a command.
+- The scripts behind these jobs belong to the `halagames-tools` project and not to a run. The container gets them read-only, and its image holds Node, Python and Chromium.
+- `qaProfile` has other frame-rate limits with a graphics card than without. A container may have none, so `qa_browser` says which of the two it used. [CHECK: whether the container on that machine reaches the card]
+- `worker_self_test` is left out: it builds and tests the worker program itself, not a run. [optimal; to be confirmed by `hala:pla-worker-developer`]
 - `propose_sop` saves a proposal beside the run. It changes no rule: a person takes it over or not.
 - `pause_for_human <question>` marks the run as waiting and calls the address set at the start, which is Hatchet's part. The brain ends its turn; the answer is in `brief` when it goes on. [optimal]
 
@@ -142,4 +167,4 @@ HTTP and MCP are written on the standard library, as the web page's server is, o
 
 1. **Where does the server run?** Recommended: on the machine where the Hatchet worker and the runs already are. Other places mean moving the runs' files.
 2. **How does the Mac reach it?** Recommended: a private network such as Tailscale or WireGuard, so nothing is open to the internet. A public address needs a domain and more care.
-3. **May a worker's build use the network?** Recommended: no, except jobs you list, such as an install.
+3. **May a worker's build use the network?** Recommended: no, except jobs you list. By PM-558 that is one job, `repo_install`.

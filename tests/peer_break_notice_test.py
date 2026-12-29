@@ -18,6 +18,7 @@ def main():
         text = "@SCRIPT [P: peer break %d]\n@WORKSPACE %s\n@SESSION %s | %s work\n%s\n" % (COUNT[0], ws, session, session, body)
         return subprocess.run([sys.executable, HARNESS], input=text.encode("utf-8"), stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=120, env=dict(env, **(extra or {}))).stdout.decode("utf-8", "replace")
 
+    run(wb, "beta", "@LIST_DIR /")
     run(wa, "alpha", "@MESSAGE b:beta | please review")
     broke = run(wa, "alpha", "@LIST_DIR /", {"LLM_HARNESS_WAIT_BREAK_CMD": "BREAK"})
     seen = run(wb, "beta", "@LIST_DIR /")

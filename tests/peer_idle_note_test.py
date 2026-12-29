@@ -1,5 +1,5 @@
 # /llm_harness/tests/peer_idle_note_test.py
-"""Peer-idle test: a wait for a session in another project folder that has no session record there says so in the wait line. Two temp folders and a temp peer list, against the given harness."""
+"""Peer-idle test: a message to a session in another project folder that has no session record there holds no wait, and names the sessions that folder has. Two temp folders and a temp peer list, against the given harness."""
 import json, os, subprocess, sys, tempfile
 
 HARNESS = sys.argv[1] if len(sys.argv) > 1 else os.path.join(os.path.expanduser("~"), ".llm_harness", "harness.py")
@@ -18,12 +18,13 @@ def main():
         text = "@SCRIPT [P: peer idle %d]\n@WORKSPACE %s\n@SESSION %s | %s work\n%s\n" % (COUNT[0], ws, session, session, body)
         return subprocess.run([sys.executable, HARNESS], input=text.encode("utf-8"), stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=120, env=env).stdout.decode("utf-8", "replace")
 
-    run(wa, "alpha", "@MESSAGE b:beta | are you there")
+    run(wb, "gamma", "@LIST_DIR /")
+    sent = run(wa, "alpha", "@MESSAGE b:beta | are you there")
     out = run(wa, "alpha", "@LIST_DIR /")
-    ok = "[WAIT_LOCKED]" in out and "beta is not a known session in that folder" in out
-    print("%s a cross-folder wait names a session with no record there" % ("PASS" if ok else "FAIL"))
+    ok = "[SENT]" in sent and "no chat works as beta there" in sent and "Sessions in that project: gamma" in sent and "[WAIT_LOCKED]" not in out
+    print("%s a message to a session with no record there holds no wait and names the sessions that folder has" % ("PASS" if ok else "FAIL"))
     if not ok:
-        print("    ..." + out[-1200:].replace("\n", "\n    "))
+        print("    ..." + (sent + out)[-1600:].replace("\n", "\n    "))
     sys.exit(0 if ok else 1)
 
 

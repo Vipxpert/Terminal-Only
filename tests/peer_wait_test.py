@@ -18,6 +18,7 @@ def main():
         text = "@SCRIPT [P: peer wait %d]\n@WORKSPACE %s\n@SESSION %s | %s work\n%s\n" % (COUNT[0], ws, session, session, body)
         return subprocess.run([sys.executable, HARNESS], input=text.encode("utf-8"), stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=120, env=env).stdout.decode("utf-8", "replace")
 
+    run(wb, "beta", "@LIST_DIR /")
     sent = run(wa, "alpha", "@MESSAGE b:beta | is the schema ready")
     m = re.search(r"PM-\d+", sent)
     ok1 = bool(m) and "timed out" in sent
