@@ -54,6 +54,15 @@ pub fn tools() -> Vec<Value> {
 }
 
 pub fn call(run: &Run, tool: &str, args: &Value) -> Option<Result<Value, String>> {
+    if !matches!(tool, "layer_triggers" | "layer_open" | "layer_close" | "brief") {
+        return None;
+    }
+    // Comment (invariant): every layer call holds the run's layers lock from its first read to its last write, so two
+    // calls at once can neither drop a layer the other opened nor both build the run's first snapshot.
+    let _lock = match run.lock("layers") {
+        Ok(l) => l,
+        Err(e) => return Some(Err(e)),
+    };
     let out = match tool {
         "layer_triggers" => triggers(run),
         "layer_open" => open(run, args),
@@ -77,37 +86,37 @@ struct Settings {
     with_repo: bool,
 }
 
-// Comment (decision): RunConfig (run.rs, mcpserver-developer) is not committed yet, so run.json is read here by the
-// names below; once it lands, only this function changes. "repo" says the run has a game repository, which picks
-// guidanceWithRepo over guidanceNoRepo (the spec does not say how a run is known to have one); a relative
-// "layers_dir" is taken from run.state.
+// Comment (decision): goal, edit_scope, adjustment_prompt and layers_dir come from RunConfig; "stack" and "repo" are
+// not in RunConfig yet (asked of mcpserver-developer), so they are read from the same run.json until they are.
+// "repo" says the run has a game repository, which picks guidanceWithRepo over guidanceNoRepo (the spec does not
+// say how a run is known to have one); a relative layers_dir is taken from run.state.
 fn load_settings(run: &Run) -> Result<Settings, String> {
-    let path = run.state.join(SETTINGS_FILE);
-    let text = fs::read_to_string(&path)
-        .map_err(|e| format!("this run has no readable settings ({SETTINGS_FILE}): {e}"))?;
-    let v: Value = serde_json::from_str(&text)
-        .map_err(|e| format!("this run's {SETTINGS_FILE} is not valid JSON: {e}"))?;
-    let text_of = |k: &str| {
-        v.get(k)
+    let cfg = run.load_config()?;
+    let extra: Value = match fs::read_to_string(run.state.join(SETTINGS_FILE)) {
+        Ok(text) => serde_json::from_str(&text)
+            .map_err(|e| format!("this run's {SETTINGS_FILE} is not valid JSON: {e}"))?,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Value::Null,
+        Err(e) => return Err(format!("cannot read this run's {SETTINGS_FILE}: {e}")),
+    };
+    let opt = |s: Option<String>| {
+        s.filter(|t| !t.trim().is_empty())
+            .map(Value::String)
+            .unwrap_or(Value::Null)
+    };
+    Ok(Settings {
+        goal: opt(cfg.goal),
+        edit_scope: opt(cfg.edit_scope),
+        adjustment_prompt: opt(cfg.adjustment_prompt),
+        layers_dir: cfg
+            .layers_dir
+            .filter(|p| !p.as_os_str().is_empty())
+            .map(|p| if p.is_absolute() { p } else { run.state.join(p) }),
+        stack: extra
+            .get("stack")
             .and_then(Value::as_str)
             .filter(|s| !s.trim().is_empty())
-            .map(str::to_string)
-    };
-    let opt = |k: &str| text_of(k).map(Value::String).unwrap_or(Value::Null);
-    Ok(Settings {
-        goal: opt("goal"),
-        edit_scope: opt("edit_scope"),
-        adjustment_prompt: opt("adjustment_prompt"),
-        layers_dir: text_of("layers_dir").map(|p| {
-            let p = PathBuf::from(p);
-            if p.is_absolute() {
-                p
-            } else {
-                run.state.join(p)
-            }
-        }),
-        stack: text_of("stack"),
-        with_repo: v.get("repo").map(truthy).unwrap_or(false),
+            .map(str::to_string),
+        with_repo: extra.get("repo").map(truthy).unwrap_or(false),
     })
 }
 
@@ -124,43 +133,50 @@ fn snapshot(run: &Run, s: &Settings) -> Result<Value, String> {
         Err(e) if e.kind() == io::ErrorKind::NotFound => {}
         Err(e) => return Err(format!("cannot read this run's saved layers: {e}")),
     }
-    let (items, broken) = match &s.layers_dir {
+    let (items, broken, left_out) = match &s.layers_dir {
         Some(dir) => read_folder(dir, s),
-        None => (Vec::new(), Vec::new()),
+        None => (Vec::new(), Vec::new(), Vec::new()),
     };
     let open: Vec<String> = items
         .iter()
         .filter(|i| i["kind"] == "skill")
         .filter_map(|i| i["id"].as_str().map(str::to_string))
         .collect();
-    let snap = json!({"items": items, "broken": broken});
+    let snap = json!({"items": items, "broken": broken, "left_out": left_out});
     write_atomic(&run.state.join(OPEN_FILE), &json!(open))?;
     write_atomic(&path, &snap)?;
     Ok(snap)
 }
 
-fn read_folder(dir: &Path, s: &Settings) -> (Vec<Value>, Vec<String>) {
+fn read_folder(dir: &Path, s: &Settings) -> (Vec<Value>, Vec<String>, Vec<String>) {
     let mut items = Vec::new();
     let mut broken = Vec::new();
+    let mut left_out = Vec::new();
     if !dir.is_dir() {
         broken.push(format!("the rules folder {} is not there", dir.display()));
-        return (items, broken);
+        return (items, broken, left_out);
     }
     match read_skill(dir) {
         Ok(Some(item)) => items.push(item),
         Ok(None) => {}
-        Err(e) => broken.push(e),
+        Err(e) => {
+            broken.push(e);
+            left_out.push(SKILL_ID.to_string());
+        }
     }
     let mut packs: BTreeMap<String, Pack> = BTreeMap::new();
     let mut knowledge: BTreeMap<String, Pack> = BTreeMap::new();
-    read_catalog(&dir.join(CATALOG_FILE), &mut packs, &mut broken);
+    read_catalog(&dir.join(CATALOG_FILE), &mut packs, &mut broken, &mut left_out);
     // Comment (decision): a pack in store/stacks is a newer approval than the built-in one, so it takes its place.
     for f in json_files(&dir.join("store").join("stacks"), dir, &mut broken) {
         match read_json(&f).and_then(|v| check_pack(&v)) {
             Ok((id, m)) => {
                 packs.insert(id, m);
             }
-            Err(e) => broken.push(format!("{}: {e}", rel(dir, &f))),
+            Err(e) => {
+                broken.push(format!("{}: {e}", rel(dir, &f)));
+                left_out.push(format!("stack:{}", id_of(&f, "id")));
+            }
         }
     }
     for f in json_files(&dir.join("store").join("knowledge"), dir, &mut broken) {
@@ -172,7 +188,10 @@ fn read_folder(dir: &Path, s: &Settings) -> (Vec<Value>, Vec<String>) {
                     knowledge.insert(id, m);
                 }
             }
-            Err(e) => broken.push(format!("{}: {e}", rel(dir, &f))),
+            Err(e) => {
+                broken.push(format!("{}: {e}", rel(dir, &f)));
+                left_out.push(format!("stack:{}", id_of(&f, "stackId")));
+            }
         }
     }
     let ids: BTreeSet<String> = packs.keys().chain(knowledge.keys()).cloned().collect();
@@ -187,10 +206,19 @@ fn read_folder(dir: &Path, s: &Settings) -> (Vec<Value>, Vec<String>) {
             true
         } else {
             broken.push(problems.join("; "));
+            left_out.push(id.to_string());
             false
         }
     });
-    (items, broken)
+    (items, broken, left_out)
+}
+
+// Comment (decision): a file that names no id is known by its file name, as store/stacks/<id>.json suggests.
+fn id_of(f: &Path, key: &str) -> String {
+    read_json(f)
+        .ok()
+        .and_then(|v| v.get(key).and_then(Value::as_str).map(str::to_string))
+        .unwrap_or_else(|| f.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default())
 }
 
 fn item(id: &str, kind: &str, when: &str, applies: bool, text: &str) -> Value {
@@ -229,7 +257,7 @@ fn read_skill(dir: &Path) -> Result<Option<Value>, String> {
 
 // Comment (decision): the spec does not give builtin_catalog.json's outer shape, so a list of packs, an object whose
 // "stacks" or "packs" list holds them, and an object of packs by id are all taken.
-fn read_catalog(path: &Path, packs: &mut BTreeMap<String, Pack>, broken: &mut Vec<String>) {
+fn read_catalog(path: &Path, packs: &mut BTreeMap<String, Pack>, broken: &mut Vec<String>, left_out: &mut Vec<String>) {
     let v = match fs::read_to_string(path) {
         Ok(text) => match serde_json::from_str::<Value>(&text) {
             Ok(v) => v,
@@ -265,7 +293,12 @@ fn read_catalog(path: &Path, packs: &mut BTreeMap<String, Pack>, broken: &mut Ve
                     packs.insert(id, m);
                 }
             }
-            Err(e) => broken.push(format!("{CATALOG_FILE}, pack {}: {e}", n + 1)),
+            Err(e) => {
+                broken.push(format!("{CATALOG_FILE}, pack {}: {e}", n + 1));
+                if let Some(id) = p.get("id").and_then(Value::as_str) {
+                    left_out.push(format!("stack:{id}"));
+                }
+            }
         }
     }
 }
@@ -470,10 +503,10 @@ fn arg(args: &Value, tool: &str, k: &str) -> Result<String, String> {
 }
 
 fn missing(snap: &Value, id: &str) -> String {
-    let named = snap["broken"]
+    let left_out = snap["left_out"]
         .as_array()
-        .is_some_and(|b| b.iter().any(|x| x.as_str().is_some_and(|t| t.contains(id.trim_start_matches("stack:")))));
-    if named {
+        .is_some_and(|l| l.iter().any(|x| x.as_str() == Some(id)));
+    if left_out {
         format!("there is no layer '{id}': its file is broken and was left out, as layer_triggers says")
     } else {
         format!("there is no layer '{id}'; layer_triggers lists them")

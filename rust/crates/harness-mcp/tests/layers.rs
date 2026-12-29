@@ -196,6 +196,36 @@ fn a_broken_file_is_named_and_left_out() {
     assert!(broken.iter().any(|b| b.starts_with("store/stacks/three.json: 'pitfalls' must be a list")));
     assert!(broken.iter().any(|b| b.starts_with("store/knowledge/old.json: its schema")));
     assert!(err(&run, "layer_open", json!({"id": "stack:three", "why": "x"})).contains("broken"));
+    assert!(err(&run, "layer_open", json!({"id": "stack:godot", "why": "x"})).contains("broken"));
+    let near = err(&run, "layer_open", json!({"id": "stack:o", "why": "x"}));
+    assert!(near.contains("no layer") && !near.contains("broken"), "{near}");
+}
+
+#[test]
+fn layers_opened_at_once_are_all_kept() {
+    let tmp = Tmp::new("parallel");
+    let rules = rules_folder(&tmp.0);
+    let names: Vec<String> = (0..8).map(|n| format!("s{n}")).collect();
+    for n in &names {
+        write(&rules.join(format!("store/stacks/{n}.json")), &json!({"id": n}).to_string());
+    }
+    let run = make_run(&tmp.0, "r", &rules, settings(false));
+    let start = std::sync::Barrier::new(names.len());
+    std::thread::scope(|s| {
+        for n in &names {
+            let (run, start) = (&run, &start);
+            s.spawn(move || {
+                start.wait();
+                ok(run, "layer_open", json!({"id": format!("stack:{n}"), "why": "x"}));
+            });
+        }
+    });
+    let mut open = ids(&ok(&run, "brief", json!({})));
+    open.sort();
+    let mut want: Vec<String> = names.iter().map(|n| format!("stack:{n}")).collect();
+    want.push("skill".to_string());
+    want.sort();
+    assert_eq!(open, want);
 }
 
 #[test]
