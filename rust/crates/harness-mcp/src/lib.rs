@@ -8,6 +8,7 @@
 //   pub fn call(run: &Run, tool: &str, args: &serde_json::Value) -> Option<Result<serde_json::Value, String>>
 // None: not a tool of this module. Err: a refusal in plain words for the caller. Ok: a JSON object; one with an "image"
 // key ({"data": base64, "mimeType"}) is sent as a picture. No tool takes a run id or an absolute path, and nothing is kept in a static.
+pub mod admin;
 pub mod edits;
 pub mod jobs;
 pub mod journal;

@@ -79,6 +79,7 @@ fn main() -> ExitCode {
         println!("  --merge-tokens <base> <ours> <theirs>  3-way merge tokens.json to stdout");
         println!("  --release-asset                    Print GitHub Release binary filename for this OS/arch");
         println!("  --update [--repo O/R] [--dest P] [--dry-run] [--release-json F]  Self-update binary");
+        println!("  --mcp-run <create|withdraw|end>    Manage isolated MCP worker runs and tokens (local CLI only)");
         println!("  --version                          Print harness version");
         println!("  --engine [options]                 Run the harness engine: a script on stdin, or one of its options");
         println!("A script piped in without options (or with --workspace <dir>) runs on that same engine.");
@@ -1045,6 +1046,19 @@ fn main() -> ExitCode {
             other => {
                 eprintln!("llm_harness: unknown --team subcommand '{other}' (expected show|review|approve|launch|reject)");
                 return ExitCode::from(2);
+            }
+        }
+    }
+
+    if args.iter().any(|a| a == "--mcp-run") {
+        match harness_mcp::admin::run_cli(&args) {
+            Ok(out) => {
+                print!("{out}");
+                return ExitCode::SUCCESS;
+            }
+            Err(e) => {
+                eprintln!("llm_harness: --mcp-run failed: {e}");
+                return ExitCode::from(1);
             }
         }
     }
