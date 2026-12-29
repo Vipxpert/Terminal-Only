@@ -1,0 +1,41 @@
+{
+ "name": "hooks-developer",
+ "owner": "vipxpert3721@gmail.com",
+ "machine": "Admin-PC",
+ "status": "unclaimed",
+ "aim": "the start checks of Claude Code run as one fast program, so a busy machine no longer blocks a chat",
+ "brief": "Owner, 2026-12-29: \"Well offload more resposibilities to the manual chat if possible. If none can be share, I can let it handle a side task of the other workers.\" You are a manual chat: the owner copies each script and each output by hand, so use as FEW turns as possible; your first run prints the code you need. PROBLEM (note N093): with six workers running, Claude Code's hooks are cut off and block: PreToolUse \"timed out; blocking because onFailure is block\" (its limit is 15 s), and two workers died at their first prompt because --new-turn took over 25 s. MEASURED on this machine, three times: auto_shell_hook.cmd pretool, which starts cmd, PowerShell and Python, took 2.5, 2.2 and 7.4 s; llm_harness.exe --hook-pretool claude-code took 0.0, 0.1 and 0.6 s; starting PowerShell alone took 0.9, 6.5 and 4.0 s. DO: (1) install_hooks.py registers the installed program directly (command = its full path, args = --hook-pretool, --hook-turn, --hook-compact or --hook-stop, then claude-code) for all four events when bin\\llm_harness.exe is in the hooks folder, and the present cmd form only when it is not; strip() must also recognise and replace the new form, and other people's hooks stay untouched. (2) Before that, check in the code that the program does everything the old way did: silent outside a project, a project on a drive that is not there, the home and temp folders, failing closed inside a project, and what happens while an install replaces the exe. List each difference; close one in hooks.rs, or tell harness-leader when it lies in a file you do not hold. (3) A project whose own settings also hold these hooks must not run each check twice, if that can be done safely. (4) Say from the code what --new-turn spends its time on; no change there. Tests for 1 to 3 in the two test files. Leave the installed harness alone: harness-leader installs it after a review. Codex and Antigravity have installers of their own and stay as they are. DELIVER: your edits with the test runs, then @MESSAGE harness-leader | <what changed, test results, the differences found> | wait none",
+ "created_by": "harness-leader",
+ "role": "worker",
+ "roles": [
+  "worker"
+ ],
+ "lens": "developer",
+ "link": "",
+ "head": "c842b249016f6385e45b92e77102d66a45d5a939",
+ "branch": "trust/harness-leader-20261229-150721",
+ "dirty_files": 0,
+ "updated_at": 1798533979.2905054,
+ "job": "developer",
+ "files": {
+  "aim": "delegated by harness-leader: the start checks of Claude Code run as one fast program, so ",
+  "paths": [
+   "adapters/claude-code/install_hooks.py",
+   "tests/install_hooks_test.py",
+   "tests/hook_parity_test.py",
+   "rust/crates/harness-desk/src/hooks.rs"
+  ]
+ },
+ "prefetch": [
+  "@PROBE /adapters/claude-code/install_hooks.py | Lines | all",
+  "@PROBE /tests/install_hooks_test.py | Lines | all",
+  "@PROBE /adapters/claude-code/auto_shell_hook.cmd | Lines | all",
+  "@PROBE /adapters/claude-code/auto_shell_hook.ps1 | Lines | all",
+  "@PROBE /adapters/claude-code/new_turn_hook.py | Lines | all",
+  "@PROBE /rust/crates/harness-core/src/engine/r2/hookpretool.rs | Lines | all",
+  "@PROBE /rust/crates/harness-core/src/engine/r2/hookturn.rs | Lines | all",
+  "@PROBE /rust/crates/harness-cli/src/main.rs | Lines | 510-700",
+  "@PROBE /rust/crates/harness-desk/src/hooks.rs | Lines | 380-600",
+  "@PROBE /run.cmd | Lines | 285-345"
+ ]
+}
