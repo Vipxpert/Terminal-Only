@@ -5479,7 +5479,7 @@
                         └── bridge_line_edits_and_text_replace_and_diff() (L222-L247)
                 └── main.rs (CLI entry point for one-shot and --stream JSONL stdio bridge.)
                     └── main() (L10-L45)
-        └── /layered-content (Standalone, stateless layered-content engine (layered rules, cases, skills, notes, knowledge + hybrid boolean exits) + JSON stdio bridge.)
+        ├── /layered-content (Standalone, stateless layered-content engine (layered rules, cases, skills, notes, knowledge + hybrid boolean exits) + JSON stdio bridge.)
             ├── Cargo.toml
             ├── README.md
             └── /src
@@ -5554,6 +5554,31 @@
                         └── bridge_parse_when_and_eval_expr_roundtrip() (L137-L156)
                 └── main.rs
                     └── main() (L4-L30)
+        └── /harness-mcp
+            └── /tests
+                └── trial.rs
+                    ├── -> Server (L20-L25)
+                    ├── Drop() (L27-L32)
+                        └── drop() (L28-L31)
+                    ├── Server() (L34-L79)
+                        ├── start() (L35-L53)
+                        ├── admin() (L57-L71)
+                        └── create_run() (L73-L78)
+                    ├── -> Reply (L81-L84)
+                    ├── find() (L86-L88)
+                    ├── dechunk() (L90-L104)
+                    ├── post() (L106-L134)
+                    ├── post_method() (L136-L143)
+                    ├── rpc() (L145-L147)
+                    ├── rpc_answer() (L150-L161)
+                    ├── -> Chat (L163-L167)
+                    ├── new() (L170-L179)
+                    ├── raw() (L181-L184)
+                    ├── tool_names() (L186-L195)
+                    ├── call() (L198-L218)
+                    ├── page_line() (L232-L234)
+                    ├── trial_a_over_http() (L237-L324)
+                    └── concurrent_edits_and_windows_names() (L331-L401)
 └── /docs
     ├── plan-rust.md (Living decision record and milestone plan for migrating llm_harness from Python to Rust (Option A Strangler Fig).)
     ├── rust-migration-log.md (Living log of skipped conversions, behavioral nuances, and verification gaps during the Rust migration.)
