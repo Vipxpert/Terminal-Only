@@ -8261,6 +8261,12 @@
     ├── ps_inline_program_test.py
         └── check() (L16-L20)
     ├── rust_menu_keys_test.py (The Rust menu in a pseudo-terminal: arrow keys, Enter, Esc and q.)
+    ├── review_once_test.py (the desk tab opens no empty or repeated review, a commit made while the owner answers gets its own, and a y or n recommendation reaches the request beside it or the chat hears it fit none; runs the engine named by LLM_RUST_BIN)
+    ├── dead_claim_test.py (an old claim of a gone swarm worker no longer blocks @TEAM propose, while a living, paused or unmerged one still does and its refusal names the folder and the release line; --release and @RELEASE find a session in the project's other folders)
+    ├── page_long_lines_test.py (cut-off lines on the web page scroll by themselves: reads ui.html and, with Node or WEB_PAGE_JS, runs its marquee block on a stand-in DOM; no real browser)
+    ├── rename_carry_test.py (an approved rename applies at once with uncommitted files, carrying scope, journal and the git duty; NAME CHECK takes '-' or '+' roles and proposes names without '+'; @SESSION_NAME and @GIT_HOLDER always say what they did; a renamed chat's empty leftover record goes)
+    ├── run_limit_test.py (a @RUN stopped at its time limit fails the script with 124 and ends with a [CUT OFF] line, in a manual chat and in auto-shell; a run that ends in time or fails by itself keeps its code)
+    ├── wake_content_test.py (when a background @WAIT_MSG inbox ends, --new-turn and the listener output carry what woke it once, cut near 6000 characters at a line, and follow a rename's alias; nothing is added without an ended listener)
     └── shared_behind_test.py (a trusted chat's edits to shared files the upstream changed too: committed before the review, kept back when they would conflict)
     ├── web_actions_test.py (the page's lookups, allowlist and switches, asked of a live server)
     └── web_console_test.py (a chat's desk on the page: shown, answered, stopped and told, asked of a live server)
