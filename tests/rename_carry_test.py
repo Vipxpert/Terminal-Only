@@ -333,7 +333,9 @@ def test_manual_tty_immediate_rename():
             "manual-chat terminal y renames immediately with uncommitted files and updates session footer",
             typed == 1
             and "[RENAMED] session tty-dev is now tty-developer" in out
-            and "THIS SESSION: tty-developer" in out,
+            and "tty-developer (this chat)" in out
+            and "tty-dev (this chat)" not in out
+            and "THIS SESSION: tty-dev" not in out,
             out,
         )
     finally:
