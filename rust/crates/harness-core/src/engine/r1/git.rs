@@ -11,9 +11,10 @@ use super::stubs::{merge_tokens_text, print, set_mode};
 use crate::engine::common::now;
 use regex::Regex;
 use serde_json::{json, Value};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::Path;
-use std::sync::{LazyLock, Mutex};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Condvar, LazyLock, Mutex};
 
 pub const GIT_READS: &[&str] = &["rev-parse", "rev-list", "status", "for-each-ref", "remote", "config", "symbolic-ref", "worktree", "log", "diff", "ls-files", "check-ignore", "merge-base", "merge-tree", "show-ref"];
 
@@ -31,23 +32,193 @@ fn pystr(v: &Value) -> String {
     }
 }
 
+static ASKED: Mutex<Vec<String>> = Mutex::new(Vec::new());
+static ON_THE_WAY: Mutex<Option<HashSet<String>>> = Mutex::new(None);
+static ARRIVED: Condvar = Condvar::new();
+static GIT_WRITES: AtomicU64 = AtomicU64::new(0);
+static SET_OUT: AtomicU64 = AtomicU64::new(0);
+/// Every branch with its commit and upstream, as this footer found them, and the reads asked after that.
+static BRANCHES: Mutex<Option<(String, HashSet<String>)>> = Mutex::new(None);
+
+fn asked_path() -> std::path::PathBuf {
+    let what = if super::footer_more::footer_lean() { "footer-git-worker" } else { "footer-git" };
+    crate::engine::r2::filecache::cache_path(what, &std::env::current_dir().map(|d| d.to_string_lossy().into_owned()).unwrap_or_default())
+}
+
+/// Whether a read's answer changes only when a branch, a tag or an upstream does: nothing about the files on disk, the settings or the time of day.
+fn only_branches(key: &str) -> bool {
+    let words: Vec<&str> = key.split('\u{0}').skip(1).collect();
+    let kind = match words.first().copied().unwrap_or("") {
+        "for-each-ref" | "rev-list" | "log" | "describe" | "merge-base" => true,
+        "rev-parse" => !key.contains("--git-path"),
+        "diff" => words.iter().any(|w| w.contains("...")),
+        _ => false,
+    };
+    kind && !key.contains("%ar") && !key.contains("%cr")
+}
+
+/// Asks where every branch stands; None on a detached HEAD, whose commit the listing does not name.
+fn branches_now() -> Option<String> {
+    let (rc, out, _) = run_tool(&["git", "for-each-ref", "--format=%(HEAD)%(refname) %(objectname) %(upstream)"], None);
+    (rc == Some(0) && out.lines().any(|l| l.starts_with('*'))).then_some(out)
+}
+
+/// Whether the next footer may ask this at its start: not what names a commit (it is over by then), nor the state of the harness's own files, which the footer itself still writes.
+fn asked_ahead(key: &str) -> bool {
+    static SHA: LazyLock<Regex> = LazyLock::new(|| Regex::new("[0-9a-f]{40}").unwrap());
+    key.starts_with("git\u{0}") && !SHA.is_match(key) && !key.contains("--since=") && !key.contains(".llm_harness") && !key.contains(".terminal-only")
+}
+
+/// Turns the footer's git reads on, and asks at once, side by side, what the last footer of this folder asked.
+// Comment (constraint): the footer's 15 to 20 reads took 0.2 to 2.6 s each on an SSHFS drive, one after the other, though they only wait for the network (2026-12-29). A git command that writes counts GIT_WRITES up, and an answer that set out before it is dropped, so the footer never prints a state from before its own commit
+pub fn footer_reads_on() {
+    *_FOOTER_GIT.lock().unwrap() = Some(HashMap::new());
+    ASKED.lock().unwrap().clear();
+    if cfg!(test) {
+        return;
+    }
+    let set_out = GIT_WRITES.fetch_add(1, Ordering::SeqCst) + 1;
+    SET_OUT.store(set_out, Ordering::SeqCst);
+    *BRANCHES.lock().unwrap() = None;
+    let last = crate::engine::common::load_json(&asked_path(), json!({}));
+    let keys: Vec<String> = last["asked"].as_array().into_iter().flatten().filter_map(|k| k.as_str()).filter(|k| asked_ahead(k)).map(String::from).collect();
+    *ON_THE_WAY.lock().unwrap() = Some(keys.iter().cloned().collect());
+    let (of_branches, others): (Vec<String>, Vec<String>) = keys.into_iter().partition(|k| only_branches(k));
+    ask_beside(others.into(), 4, set_out);
+    // Comment (decision): owner 2026-12-29, "the microcontroller project is solo dev and single machine and it still do all that?": a dozen questions about branches, GitHub's copy and who committed have the same answer until a branch moves, so one question (where does every branch stand) replaces them, in solo and in collaboration alike
+    std::thread::spawn(move || {
+        let now = branches_now();
+        let mut left = VecDeque::new();
+        for key in of_branches {
+            let kept = &last["answers"][&key];
+            if let (true, Some(out)) = (now.is_some() && last["branches"].as_str() == now.as_deref(), kept.as_str()) {
+                arrive(&key, Some((0, out.to_string(), String::new())), set_out);
+            } else {
+                left.push_back(key);
+            }
+        }
+        if let Some(n) = now {
+            *BRANCHES.lock().unwrap() = Some((n, HashSet::new()));
+        }
+        ask_beside(left, 8, set_out);
+    });
+}
+
+/// Puts one answer where the footer looks for it, unless a git command wrote since the reads set out, and says it is here.
+fn arrive(key: &str, answer: Option<(i32, String, String)>, set_out: u64) {
+    {
+        let mut cache = _FOOTER_GIT.lock().unwrap();
+        if let (Some(a), Some(c), true) = (answer, cache.as_mut(), GIT_WRITES.load(Ordering::SeqCst) == set_out) {
+            c.entry(key.to_string()).or_insert(a);
+        }
+    }
+    if let Some(w) = ON_THE_WAY.lock().unwrap().as_mut() {
+        w.remove(key);
+    }
+    ARRIVED.notify_all();
+}
+
+/// Asks git these reads from up to `most` threads.
+fn ask_beside(keys: VecDeque<String>, most: usize, set_out: u64) {
+    let workers = keys.len().min(most);
+    let queue = std::sync::Arc::new(Mutex::new(keys));
+    for _ in 0..workers {
+        let queue = queue.clone();
+        std::thread::spawn(move || loop {
+            let next = queue.lock().unwrap().pop_front();
+            let Some(key) = next else { return };
+            let mut answer = None;
+            if GIT_WRITES.load(Ordering::SeqCst) == set_out {
+                note_after_branches(&key);
+                // Comment (constraint): 'git status' may lock the index to refresh it, which would make a commit beside it fail
+                let mut argv = vec!["git", "--no-optional-locks"];
+                argv.extend(key.split('\u{0}').skip(1));
+                let (rc, out, err) = run_tool(&argv, None);
+                answer = rc.map(|rc| (rc, out.trim_matches('\n').to_string(), err.trim().to_string()));
+            }
+            arrive(&key, answer, set_out);
+        });
+    }
+}
+
+/// Notes that this read sets out after the branches were looked at.
+// Comment (invariant): only such an answer is kept beside them: one that set out before could be older than the branches it is kept with, and would then be believed until a branch moves again
+fn note_after_branches(key: &str) {
+    if let Some((_, after)) = BRANCHES.lock().unwrap().as_mut().filter(|_| only_branches(key)) {
+        after.insert(key.to_string());
+    }
+}
+
+/// Turns the footer's git reads off; what was asked, and each answer that holds until a branch moves, is kept for the next one.
+pub fn footer_reads_off() {
+    let cache = _FOOTER_GIT.lock().unwrap().take().unwrap_or_default();
+    let unwritten = GIT_WRITES.fetch_add(1, Ordering::SeqCst) == SET_OUT.load(Ordering::SeqCst);
+    let asked = std::mem::take(&mut *ASKED.lock().unwrap());
+    if cfg!(test) {
+        return;
+    }
+    let last = crate::engine::common::load_json(&asked_path(), json!({}));
+    let mut next = json!({"asked": asked, "branches": Value::Null, "answers": {}});
+    if let Some((now, after)) = BRANCHES.lock().unwrap().take().filter(|_| unwritten) {
+        let same = last["branches"].as_str() == Some(now.as_str());
+        for k in &asked {
+            if let Some((0, out, _)) = cache.get(k).filter(|a| a.1.len() < 200_000 && (after.contains(k) || same && last["answers"][k].as_str() == Some(a.1.as_str()))) {
+                next["answers"][k] = json!(out);
+            }
+        }
+        next["branches"] = json!(now);
+    }
+    if last != next {
+        let _ = crate::engine::common::save_json_raw(&asked_path(), &next);
+    }
+}
+
+/// The answer to a read that is on its way, once it is here; None when it was not asked ahead or its answer was dropped.
+fn asked_already(key: &str) -> Option<(i32, String, String)> {
+    let mut way = ON_THE_WAY.lock().unwrap();
+    if !way.as_ref().is_some_and(|w| w.contains(key)) {
+        return None;
+    }
+    let _place = crate::engine::r1::footer_more::hang_place(key.replace('\u{0}', " "));
+    while way.as_ref().is_some_and(|w| w.contains(key)) {
+        way = ARRIVED.wait(way).unwrap();
+    }
+    drop(way);
+    _FOOTER_GIT.lock().unwrap().as_ref().and_then(|c| c.get(key).cloned())
+}
+
 pub fn run_git(args: &[&str]) -> (i32, String, String) {
     // Comment (workaround): swarm_smoke_w14 (2026-12-14): a worker's footer on an SSHFS drive asked git 29 times, about 0.65 s each, the same question up to 4 times; while the footer prints, a read is answered once and any other git command (a commit, a fetch) drops what was kept
     let mut key = Some(format!("git\u{0}{}", args.join("\u{0}")));
+    let mut ahead = false;
     {
         let mut cache = _FOOTER_GIT.lock().unwrap();
         if let Some(c) = cache.as_mut() {
             let a0 = args.first().copied();
-            let read = a0.map_or(false, |a| GIT_READS.contains(&a)) && !(a0 == Some("config") && !args.contains(&"--get")) && !(a0 == Some("remote") && !args.contains(&"get-url")) && !(a0 == Some("worktree") && !args.contains(&"list"));
+            // Comment (decision): GIT_READS is held equal to harness.py's by a test, which lacks these four; the footer's 'describe' counted as a write and dropped every answer kept so far (2026-12-29)
+            let read = a0.map_or(false, |a| GIT_READS.contains(&a) || ["describe", "show", "ls-tree", "cat-file"].contains(&a)) && !(a0 == Some("config") && !args.contains(&"--get")) && !(a0 == Some("remote") && !args.contains(&"get-url")) && !(a0 == Some("worktree") && !args.contains(&"list"));
             if read {
+                ahead = true;
+                let mut asked = ASKED.lock().unwrap();
+                if !asked.contains(key.as_ref().unwrap()) {
+                    asked.push(key.clone().unwrap());
+                }
+                drop(asked);
                 if let Some(r) = c.get(key.as_deref().unwrap()) {
                     return r.clone();
                 }
             } else {
                 c.clear();
+                GIT_WRITES.fetch_add(1, Ordering::SeqCst);
                 key = None;
             }
         }
+    }
+    if let Some(r) = key.as_deref().filter(|_| ahead).and_then(asked_already) {
+        return r;
+    }
+    if let Some(k) = key.as_deref().filter(|_| ahead) {
+        note_after_branches(k);
     }
     let t0 = now();
     let mut argv = vec!["git"];

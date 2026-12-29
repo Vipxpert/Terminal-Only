@@ -38,6 +38,47 @@ def main():
         out = subprocess.run([HARNESS, "--engine"], input=text, env=env, cwd=ws, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=60).stdout
         with open(os.path.join(ws, ".git", "terminal-only", "session_tree_data.js")) as f:
             check("the page names session s%d as soon as its run ends" % n, "aim number %d" % n in f.read(), out)
+
+    # Comment: a git in front of the real one that takes 0.15 s longer, as on a network drive, and notes when each call began and ended
+    slow, log = os.path.join(base, "bin"), os.path.join(base, "calls")
+    os.makedirs(slow)
+    with open(os.path.join(slow, "git"), "w") as f:
+        f.write("#!%s\nimport subprocess, sys, time\nt = time.time()\ntime.sleep(0.15)\nr = subprocess.run([%r] + sys.argv[1:])\nopen(%r, 'a').write('%%f %%f %%s\\n' %% (t, time.time(), ' '.join(sys.argv[1:])))\nsys.exit(r.returncode)\n" % (sys.executable, shutil.which("git"), log))
+    os.chmod(os.path.join(slow, "git"), 0o755)
+
+    def calls(*lines):
+        if os.path.exists(log):
+            os.remove(log)
+        text = "@SESSION s0 | aim number 0\n@WORKSPACE %s\n%s\n" % (ws, "\n".join(lines))
+        out = subprocess.run([HARNESS, "--engine"], input=text, env=dict(env, PATH=slow + os.pathsep + env["PATH"]), cwd=ws, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=90).stdout
+        with open(log) as f:
+            return out, [(float(a), float(b), c) for a, b, c in (line.rstrip("\n").split(" ", 2) for line in f)]
+
+    for a in (["config", "user.name", "t"], ["config", "user.email", "t@example.com"], ["commit", "-q", "--allow-empty", "-m", "start"]):
+        subprocess.run(["git", "-C", ws] + a, check=True)
+    calls("@WORK_MODE solo")
+    calls("@LIST_DIR / | 1")
+    out, got = calls("@LIST_DIR / | 2")
+    ahead = [c for c in got if c[2].startswith("--no-optional-locks ")]
+    most = max([sum(1 for o in ahead if o[0] <= c[0] < o[1]) for c in ahead] or [0])
+    check("the end of a run asks git several things side by side", most >= 3, got)
+    asked = [c[2].replace("--no-optional-locks ", "") for c in ahead]
+    began = min([c[0] for c in ahead] or [0])
+    check("and none of them twice", len(set(asked)) == len(asked) and not [c for c in got if c[2] in asked and c[0] > began], "\n".join("%.2f %.2f %s" % (a - began, b - began, c) for a, b, c in sorted(got)))
+    subprocess.run(["git", "-C", ws, "switch", "-qc", "other"], check=True)
+    out, _ = calls("@LIST_DIR / | 3")
+    check("what it prints is the state now, not the last run's", "on branch other" in out, out)
+
+    def of_branches(got):
+        return [c for a, b, c in got if a >= min([x[0] for x in got if "%(HEAD)" in x[2]] or [0]) and "%(HEAD)" not in c and c.replace("--no-optional-locks ", "").split(" ")[0] in ("log", "for-each-ref", "rev-list", "describe") and "%ar" not in c and "describe" not in c and "@{u}" not in c]
+
+    calls("@LIST_DIR / | 1", "@LIST_DIR /.")
+    out, got = calls("@LIST_DIR / | 2", "@LIST_DIR /.")
+    # Comment: 'describe' fails in a project without a tag and '@{u}' in one without a remote, and a failed answer is never kept
+    check("while no branch moves, git is not asked about branches again", [c for a, b, c in got if "%(HEAD)" in c] and not of_branches(got), of_branches(got))
+    subprocess.run(["git", "-C", ws, "commit", "-q", "--allow-empty", "-m", "next"], check=True)
+    out, got = calls("@LIST_DIR / | 3", "@LIST_DIR /.")
+    check("after a commit it is", of_branches(got), got)
     shutil.rmtree(base, ignore_errors=True)
     print("run reads: %d/%d checks passed" % (sum(RESULTS), len(RESULTS)))
     return 0 if all(RESULTS) else 1
