@@ -10,6 +10,7 @@
 // key ({"data": base64, "mimeType"}) is sent as a picture. No tool takes a run id or an absolute path, and nothing is kept in a static.
 pub mod admin;
 pub mod edits;
+pub mod http;
 pub mod jobs;
 pub mod journal;
 pub mod layers;
