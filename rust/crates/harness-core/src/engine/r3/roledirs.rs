@@ -275,8 +275,9 @@ pub fn keep_rename_question(me: &str, to: &str, why: &str) -> String {
     q
 }
 
-fn rename_busy(me: &str) -> bool {
-    !crate::engine::r2::events::own_uncommitted(me).is_empty()
+// Comment (decision): 2026-12-29: uncommitted files no longer hold back an approved rename, since the registry record, scope, undo journal (uncommitted-file ownership), trust, notes, contracts, messages and git holder all move with it; waiting on own_uncommitted deadlocked a session whose commit was refused under its old name
+fn rename_busy(_me: &str) -> bool {
+    false
 }
 
 /// @SESSION_NAME <new> | <why>: the chat asks the owner to rename its session (docs/specs/team-and-roles.md 1c); manual chat asks at the terminal, auto-shell in the desk tab, where y runs '--session-name <me> yes' and n keeps the name.
@@ -298,7 +299,12 @@ pub fn session_name_directive(p: &Value) -> Result<(), String> {
         let ans = ask_console(&rename_console_prompt(&question, &me), true);
         match ans {
             Some(a) => match crate::engine::r2::names::apply_name_answer(&me, yes(&a), busy) {
-                Ok(s) => println!("  {s}"),
+                Ok(s) => {
+                    if s.starts_with("[RENAMED]") {
+                        *CURRENT_SESSION.lock().unwrap() = Some(to.clone());
+                    }
+                    println!("  {s}");
+                }
                 Err(e) => println!("  [REFUSED] @SESSION_NAME {to}: {e}. Nothing changed."),
             },
             None => println!("  [RENAME ASKED] renaming {me} to {to} waits for the owner's y or n at a terminal ('--session-name {me} yes' or 'no'); the footer says so until then"),
@@ -328,7 +334,15 @@ pub fn session_name_directive(p: &Value) -> Result<(), String> {
     // Comment (decision): a desk item runs one command and its n only cancels, so the n is recorded here; an n given after this wait leaves the question open, and the footer's NAME CHECK line keeps asking
     match desk_wait(&item, wait, Some(&ws)) {
         None => println!("  -> the owner has not answered yet; never send @SESSION_NAME again for it, the footer says when it is answered"),
-        Some(r) if vget(&r, "state").as_str() == Some("ran") => println!("  [DESK] the owner answered y: send @SESSION {to} from now on, unless the rename waits for unmerged work"),
+        Some(r) if vget(&r, "state").as_str() == Some("ran") => {
+            let reg = load_json(Path::new(&sessions_path()), json!({}));
+            if reg.get(&to).is_some() {
+                *CURRENT_SESSION.lock().unwrap() = Some(to.clone());
+                println!("  [DESK] the owner answered y: session {me} is now {to}; send @SESSION {to} from now on");
+            } else {
+                println!("  [DESK] the owner answered y, and the desk command finished, but session {me} did not move to {to} yet; check the desk tab output");
+            }
+        }
         Some(_) => match crate::engine::r2::names::apply_name_answer(&me, false, busy) {
             Ok(s) => println!("  {s}"),
             Err(e) => println!("  [REFUSED] {e}"),
@@ -686,5 +700,20 @@ mod tests {
         release_directive(&json!({"release": "no-such-session-xyz", "session": "me"})).unwrap();
         let r3 = pop_capture();
         assert!(r3.contains("[RELEASE REFUSED] expected @RELEASE <another session>"));
+    }
+
+    #[test]
+    fn session_name_directive_always_prints_what_it_did_or_why_not() {
+        assert!(!rename_busy("any-session"), "uncommitted files move with the rename and never hold it back");
+        for payload in [
+            json!({"session": "", "session_name": "new-name | fits"}),
+            json!({"session": "me", "session_name": "new-name"}),
+            json!({"session": "me", "session_name": " | fits"}),
+        ] {
+            push_capture();
+            session_name_directive(&payload).unwrap();
+            let out = pop_capture();
+            assert!(out.contains("[REFUSED] @SESSION_NAME"), "expected refusal line for {payload}, got: {out}");
+        }
     }
 }
