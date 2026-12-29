@@ -568,3 +568,17 @@ fn grep_caps_binary_names_at_50_and_reports_total() {
         "expected binary cap notice, got {notices:?}"
     );
 }
+
+#[test]
+fn missing_file_is_refused_naming_path() {
+    let tmp = TempDir::new("missing");
+    let run = make_run(&tmp.0, "run-1");
+
+    let p_err = call_err(&run, "probe", json!({ "path": "no/such/file.rs", "all": true }));
+    assert!(p_err.contains("no/such/file.rs"), "missing path not named: {p_err}");
+    assert!(p_err.contains("not found"), "expected not-found refusal: {p_err}");
+
+    let v_err = call_err(&run, "view", json!({ "path": "shots/missing.png" }));
+    assert!(v_err.contains("shots/missing.png"), "missing path not named: {v_err}");
+    assert!(v_err.contains("not found"), "expected not-found refusal: {v_err}");
+}
