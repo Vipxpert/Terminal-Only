@@ -437,6 +437,7 @@ mod tests {
         };
         child.stdin.take().unwrap().write_all(serde_json::to_string(&v).unwrap().as_bytes()).unwrap();
         let out = child.wait_with_output().unwrap();
-        assert_eq!(String::from_utf8(out.stdout).unwrap(), ours);
+        // Comment (workaround): Windows Python text-mode stdout translates \n to \r\n while to_python_json emits LF
+        assert_eq!(String::from_utf8(out.stdout).unwrap().replace("\r\n", "\n"), ours);
     }
 }
