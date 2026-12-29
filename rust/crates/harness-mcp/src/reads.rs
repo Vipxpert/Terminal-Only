@@ -12,7 +12,6 @@ use regex::RegexBuilder;
 use scoped_edit::scope::resolve_scope;
 use serde_json::{json, Map, Value};
 use std::fmt::Write as _;
-use std::fs;
 use std::path::Path;
 use walkdir::WalkDir;
 
@@ -199,9 +198,9 @@ fn call_probe(run: &Run, args: &Value) -> Result<Value, String> {
     if let Some(cur) = cursor.filter(|c| !c.is_empty()) {
         let mut resp = Map::new();
         if let Some(p) = path.filter(|s| !s.is_empty()) {
-            let resolved = run.resolve(p)?;
+            let _ = run.resolve(p)?;
             resp.insert("path".to_string(), json!(p));
-            if let Ok(bytes) = fs::read(&resolved) {
+            if let Ok(bytes) = run.read_file(p) {
                 resp.insert("hash".to_string(), json!(sha256_hex(&bytes)));
             }
         }
@@ -226,14 +225,7 @@ fn call_probe(run: &Run, args: &Value) -> Result<Value, String> {
         return Err("probe 'all' cannot be combined with 'symbol' or a line range".to_string());
     }
 
-    let resolved = run.resolve(path)?;
-    let meta = fs::metadata(&resolved)
-        .map_err(|e| format!("cannot access '{path}': {e}"))?;
-    if !meta.is_file() {
-        return Err(format!("'{path}' is not a regular file"));
-    }
-
-    let bytes = fs::read(&resolved).map_err(|e| format!("failed to read '{path}': {e}"))?;
+    let bytes = run.read_file(path)?;
     let hash = sha256_hex(&bytes);
 
     if is_binary_bytes(&bytes) {
@@ -389,7 +381,7 @@ fn call_grep(run: &Run, args: &Value) -> Result<Value, String> {
     let mut files_searched = 0usize;
 
     // Comment (invariant): follow_links(false) stops WalkDir from entering symlinked directories
-    // outside run.root, and every file still passes through run.resolve(&rel) before any read.
+    // outside run.root, and every file is opened via run.read_file(&rel) without following links.
     for entry in WalkDir::new(&canon_root)
         .follow_links(false)
         .sort_by_file_name()
@@ -407,13 +399,7 @@ fn call_grep(run: &Run, args: &Value) -> Result<Value, String> {
                 continue;
             }
         }
-        let Ok(resolved) = run.resolve(&rel) else {
-            continue;
-        };
-        if !resolved.is_file() {
-            continue;
-        }
-        let Ok(bytes) = fs::read(&resolved) else {
+        let Ok(bytes) = run.read_file(&rel) else {
             continue;
         };
         if is_binary_bytes(&bytes) {
@@ -516,24 +502,18 @@ fn call_view(run: &Run, args: &Value) -> Result<Value, String> {
         .filter(|s| !s.trim().is_empty())
         .ok_or_else(|| "view requires a non-empty 'path'".to_string())?;
 
-    let resolved = run.resolve(path)?;
-    let meta = fs::metadata(&resolved)
-        .map_err(|e| format!("cannot access '{path}': {e}"))?;
-    if !meta.is_file() {
-        return Err(format!("'{path}' is not a regular file"));
-    }
-    if meta.len() == 0 {
+    let bytes = run.read_file(path)?;
+    if bytes.is_empty() {
         return Err(format!("image file '{path}' is empty"));
     }
-    if meta.len() > MAX_VIEW_BYTES as u64 {
+    if bytes.len() > MAX_VIEW_BYTES {
         return Err(format!(
             "'{path}' is {} bytes, exceeding maximum image size ({MAX_VIEW_BYTES} bytes)",
-            meta.len()
+            bytes.len()
         ));
     }
 
-    let bytes = fs::read(&resolved).map_err(|e| format!("failed to read '{path}': {e}"))?;
-    let mime = detect_image_mime(&bytes, &resolved).ok_or_else(|| {
+    let mime = detect_image_mime(&bytes, Path::new(path)).ok_or_else(|| {
         format!(
             "'{path}' is not a recognized image format (supported: png, jpeg, gif, webp, bmp, svg)"
         )
