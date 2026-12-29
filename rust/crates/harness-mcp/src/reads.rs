@@ -15,7 +15,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 use std::fmt::Write as _;
 use std::fs;
-use std::io::Read;
+use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 use std::time::UNIX_EPOCH;
 use walkdir::{DirEntry, WalkDir};
@@ -29,6 +29,7 @@ const MAX_VIEW_BYTES: usize = 10 * 1024 * 1024;
 const BINARY_SNIFF_LEN: usize = 8192;
 
 enum ReadMaxError {
+    NotFound,
     TooLarge { size: u64, limit: usize },
     Other(String),
 }
@@ -95,8 +96,8 @@ fn stat_fingerprint(run: &Run, rel: &str) -> Result<FileFingerprint, String> {
 
 /// Read a workspace file up to `max` bytes, checking size on the opened file before reading
 /// and refusing symlink swaps.
-// Comment (workaround): replace this body with `run.read_file_max(rel, max)` once
-// mcpserver-developer adds Run::read_file_max to run.rs.
+// Comment (workaround): replace this body with `run.read_file_max(rel, max)` (returning
+// Result<Option<Vec<u8>>, String> like Run::read_file) once mcpserver-developer adds it.
 fn read_file_max(run: &Run, rel: &str, max: usize) -> Result<Vec<u8>, ReadMaxError> {
     let canon_root = fs::canonicalize(&run.root).map_err(|e| {
         ReadMaxError::Other(format!(
@@ -105,8 +106,13 @@ fn read_file_max(run: &Run, rel: &str, max: usize) -> Result<Vec<u8>, ReadMaxErr
         ))
     })?;
     let target = run.resolve(rel).map_err(ReadMaxError::Other)?;
-    let lmeta = fs::symlink_metadata(&target)
-        .map_err(|e| ReadMaxError::Other(format!("cannot inspect '{rel}': {e}")))?;
+    let lmeta = fs::symlink_metadata(&target).map_err(|e| {
+        if e.kind() == io::ErrorKind::NotFound {
+            ReadMaxError::NotFound
+        } else {
+            ReadMaxError::Other(format!("cannot inspect '{rel}': {e}"))
+        }
+    })?;
     if lmeta.file_type().is_symlink() {
         return Err(ReadMaxError::Other(format!(
             "refusing to follow symlink at '{rel}'"
@@ -124,8 +130,13 @@ fn read_file_max(run: &Run, rel: &str, max: usize) -> Result<Vec<u8>, ReadMaxErr
         });
     }
 
-    let file = fs::File::open(&target)
-        .map_err(|e| ReadMaxError::Other(format!("failed to open '{rel}': {e}")))?;
+    let file = fs::File::open(&target).map_err(|e| {
+        if e.kind() == io::ErrorKind::NotFound {
+            ReadMaxError::NotFound
+        } else {
+            ReadMaxError::Other(format!("failed to open '{rel}': {e}"))
+        }
+    })?;
     let fmeta = file
         .metadata()
         .map_err(|e| ReadMaxError::Other(format!("failed to stat opened '{rel}': {e}")))?;
@@ -403,7 +414,7 @@ fn call_probe(run: &Run, args: &Value) -> Result<Value, String> {
                                 "'{p}' is {size} bytes, exceeding the probe limit of {limit} bytes (10 MB)"
                             ));
                         }
-                        Err(ReadMaxError::Other(_)) => {}
+                        Err(ReadMaxError::NotFound | ReadMaxError::Other(_)) => {}
                     }
                 }
             }
@@ -429,6 +440,7 @@ fn call_probe(run: &Run, args: &Value) -> Result<Value, String> {
     }
 
     let bytes = read_file_max(run, path, MAX_PROBE_BYTES).map_err(|e| match e {
+        ReadMaxError::NotFound => format!("file not found: '{path}'"),
         ReadMaxError::TooLarge { size, limit } => {
             format!("'{path}' is {size} bytes, exceeding the probe limit of {limit} bytes (10 MB)")
         }
@@ -644,7 +656,7 @@ fn call_grep(run: &Run, args: &Value) -> Result<Value, String> {
                 skipped_large_files += 1;
                 continue;
             }
-            Err(ReadMaxError::Other(_)) => continue,
+            Err(ReadMaxError::NotFound | ReadMaxError::Other(_)) => continue,
         };
         if is_binary_bytes(&bytes) {
             binary_files_total += 1;
@@ -797,6 +809,7 @@ fn call_view(run: &Run, args: &Value) -> Result<Value, String> {
         .ok_or_else(|| "view requires a non-empty 'path'".to_string())?;
 
     let bytes = read_file_max(run, path, MAX_VIEW_BYTES).map_err(|e| match e {
+        ReadMaxError::NotFound => format!("file not found: '{path}'"),
         ReadMaxError::TooLarge { size, limit } => {
             format!("'{path}' is {size} bytes, exceeding maximum image size ({limit} bytes)")
         }
