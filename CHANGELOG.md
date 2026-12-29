@@ -4,6 +4,10 @@ Notable changes to llm_harness, newest first. Each `feat`, `fix` or `perf` commi
 
 ## Unreleased
 
+- feat(sessions): the session tree puts every chat you talk to directly under you and a background worker under the chat that opened it; a background worker can no longer propose a team; one session can hold several roles (`@ROLE leader+developer`); a renamed chat goes on under its new name.
+- fix(sessions): a session set up in another worktree of the project is no longer opened as a blank one in the wrong folder: the claim is refused and names the folder that holds it; the first script `@SPLIT` prints calls the installed program.
+- fix(sessions): a session with a `+` in its name can commit and merge on its own checkpoint branch, whose name spells it `-`.
+- fix(workspace): a project folder the app may not enter is refused in plain words instead of stopping the harness with an OSError.
 - fix(messages): an Antigravity chat that ends its turn with `@WAIT_MSG inbox` in the background is woken by a message; the harness asks you to type there only when the chat is not listening.
 - fix(scope): an aim change after the host woke the chat with a notice (a background command ended) is no longer held: the switch guard and its team check read the user's own messages from the transcript, as `@SAID` does.
 - feat(team): when the work moves to another aim after a new message of the user, the team check runs by itself once on that message, counts a new crate beside two small fixes as separate parts, and asks once what the work will need from the user.

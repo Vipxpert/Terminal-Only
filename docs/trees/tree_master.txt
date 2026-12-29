@@ -3323,6 +3323,8 @@
                             ├── users_own_words() (L44-L55)
                             ├── events_of() (L28-L30)
                             ├── announce_scope_changes() (L33-L152)
+                            ├── branch_spelling() (L198-L201)
+                            ├── owns_checkpoint() (L205-L208)
                             ├── session_branch_mismatch() (L155-L173)
                             ├── Journaled() (L223-L228)
                             ├── journal() (L233-L265)
@@ -3336,6 +3338,7 @@
                             ├── format_incoming_message_req() (L239-L266)
                             ├── log_event() (L268-L297)
                             ├── tests() (L300-L330)
+                                ├── a_session_owns_its_checkpoint_however_the_branch_spells_it() (L436-L446)
                                 ├── small_helpers() (L304-L310)
                                 └── incoming_message_req_tags_all_wait_states() (L313-L329)
                             └── history_files() (L175-L177)
@@ -4353,7 +4356,7 @@
                             └── tests() (L578-L612)
                                 ├── a_pull_counts_from_the_next_prompt_on() (L583-L589)
                                 └── signal_table_and_catalog_match_python() (L592-L611)
-                        └── kb_facts.rs
+                        ├── kb_facts.rs
                             ├── KbFacts() (L19-L19)
                             ├── file_meta() (L25-L27)
                             ├── first_lines() (L29-L33)
@@ -4366,6 +4369,17 @@
                             ├── kb_inbox_dir() (L177-L179)
                             └── tests() (L182-L217)
                                 └── project_facts_match_python() (L187-L216)
+                        └── workspace.rs
+                            ├── user_home() (L12-L15)
+                            ├── expanduser() (L18-L26)
+                            ├── has_session() (L28-L30)
+                            ├── is_install_home() (L33-L36)
+                            ├── registered_project() (L39-L58)
+                            ├── registered_anywhere() (L61-L83)
+                            ├── cannot_enter() (L86-L89)
+                            ├── enter_workspace() (L92-L110)
+                            └── tests() (L113-L126)
+                                └── expanduser_and_missing_workspace() (L117-L125)
                     ├── mod.rs
                         ├── common() (L6-L6)
                         ├── r1() (L7-L7)
