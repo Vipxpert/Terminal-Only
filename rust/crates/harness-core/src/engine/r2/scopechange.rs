@@ -14,6 +14,8 @@ use serde_json::{json, Value};
 use std::collections::{BTreeSet, HashSet};
 use std::path::Path;
 use std::sync::atomic::Ordering;
+use std::sync::LazyLock;
+use regex::Regex;
 
 
 /// Python's `a or b`.
@@ -97,6 +99,67 @@ pub fn wake_waiters(reg: &Value, holder: &str, freed: &[String]) {
             println!("  [WAKE] session {} was waiting on {}{}: open that chat so it resumes (its next run says [UNBLOCKED])", name, hits.iter().take(4).map(|h| format!("/{h}")).collect::<Vec<_>>().join(", "), chat_link(name));
         }
     }
+}
+
+fn same_aim(a: &str, b: &str) -> bool {
+    let norm = |s: &str| s.split_whitespace().collect::<Vec<_>>().join(" ").to_lowercase();
+    norm(a) == norm(b)
+}
+
+/// The times of the user's messages in this chat, as the prompt hook noted them (r3/said.rs note_prompt); empty in a chat with no such record.
+fn user_message_times(host: &str) -> Vec<f64> {
+    if host.is_empty() || host.contains(['/', '\\']) || host.starts_with('.') {
+        return vec![];
+    }
+    let file = std::path::PathBuf::from(crate::engine::r4b::install::home_dir()).join("said").join(format!("{host}.json"));
+    let rec = load_json(&file, json!({}));
+    rec["times"].as_array().map(|a| a.iter().filter_map(Value::as_f64).collect()).unwrap_or_default()
+}
+
+/// The 'Todo:' notes this session wrote or edited at or after a time: in this script, and in its saved runs since then.
+fn todo_notes_since(p: &Value, me: &str, after: f64) -> Vec<String> {
+    static TODO: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)^\s*todo\b").unwrap());
+    static LINE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?im)^@NOTE_(?:ADD|EDIT)\b[^\n]*?\btodo\b[^\n]*").unwrap());
+    let mut out: Vec<String> = vget(p, "notes").as_array().into_iter().flatten().filter(|n| matches!(n["action"].as_str(), Some("add" | "edit"))).map(|n| vtext(&n["text"])).filter(|t| TODO.is_match(t)).collect();
+    let dir = crate::engine::r2::state::runs_dir();
+    for ent in std::fs::read_dir(&dir).into_iter().flatten().flatten() {
+        let name = ent.file_name().to_string_lossy().into_owned();
+        let fresh = ent.metadata().ok().and_then(|m| m.modified().ok()).and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).is_some_and(|d| d.as_secs_f64() + 1.0 >= after);
+        // Comment (constraint): a run's record holds its whole output, and up to 200 are kept, so only those saved since the message are opened
+        if !name.ends_with(".json") || name.starts_with('.') || !fresh {
+            continue;
+        }
+        let r = load_json(&ent.path(), Value::Null);
+        if vtext(vget(&r, "session")) == me && py_float(vget(&r, "at")) + 1.0 >= after {
+            out.extend(LINE.find_iter(&vtext(vget(&r, "payload"))).map(|m| m.as_str().to_string()));
+        }
+    }
+    out
+}
+
+/// The line that holds an @SCOPE whose aim moves away from the one in hand after a new message of the user, until a Todo note of this session written since says where the old work stands; None when it may go on.
+// Comment (decision): owner 2026-12-29: "the message distracted you from the previous task": the chat took up a new request and dropped the work in hand with no word of where it stood. The same aim, a first @SCOPE and a chat with no record of the user's messages (a manual chat) are never held
+fn switch_hold(p: &Value, rec: &Value, me: &str, aim: &str) -> Option<String> {
+    let scope = vget(rec, "scope");
+    let old = vtext(vget(scope, "aim"));
+    if old.trim().is_empty() || same_aim(&old, aim) {
+        return None;
+    }
+    let since = py_float(vget(scope, "at"));
+    let msg = user_message_times(&crate::engine::r3::agentrun::host_session_id()).into_iter().filter(|t| *t > since).fold(f64::NAN, f64::max);
+    if msg.is_nan() {
+        return None;
+    }
+    let notes = todo_notes_since(p, me, msg);
+    let stands = |t: &String| {
+        let l = t.to_lowercase();
+        l.contains("last result") && l.contains("next step")
+    };
+    if notes.iter().any(stands) {
+        return None;
+    }
+    let missing = if notes.is_empty() { "no Todo note of this session was written or edited since then" } else { "the Todo note written since does not name both the last result and the next step of that work" };
+    Some(format!("  [SCOPE HELD] the aim moves from '{}' to '{}' after the user's message of {}, and {missing}: say where the old work stands first ('@NOTE_EDIT <its Todo note> <text>' or '@NOTE_ADD own | Todo: <what> || last result: <...>; next step: <...>', in this script or an earlier one), then send this @SCOPE again. Scopes are unchanged, and no file change in this script was applied.", cprefix(&old, 80), cprefix(aim, 80), ago_text(msg)))
 }
 
 pub fn session_end_other_refusal(name: &str, me: &str) -> String {
@@ -276,6 +339,12 @@ pub fn apply_scope_change(p: &mut Value) -> Result<(), String> {
                 println!("  [REFUSED] {why}. Scopes are unchanged, and no file change in this script was applied.");
                 return Ok(());
             }
+            if let Some(line) = switch_hold(p, &rec, &me, &aim) {
+                p["scope_refused"] = json!(true);
+                FAIL_KINDS.lock().unwrap().insert("scope".to_string());
+                println!("{line}");
+                return Ok(());
+            }
             // Comment (decision): pure advisor and pure leader hold no write scope (allowed == []); narrowed worker presets (ba/architect docs/, qa tests/ & docs/) limit worker_scope to those folders
             let allowed = session_write_limit(&rec, Some(&reg), Some(&me));
             let code = outside_paths(&paths, allowed.as_deref());
@@ -398,7 +467,10 @@ pub fn apply_scope_change(p: &mut Value) -> Result<(), String> {
                 // Comment (invariant): like the refusals above, nothing is saved, so a claim of another session that lapsed for this request stays as it was
                 return Ok(());
             }
-            reg[me.as_str()]["scope"] = json!({"aim": aim, "paths": paths});
+            // Comment (invariant): 'at' is when this aim was first claimed, kept while the aim stays the same, so widening a scope never hides a message of the user that came before it from switch_hold
+            let old = vget(&rec, "scope");
+            let at = if same_aim(&vtext(vget(old, "aim")), &aim) && truthy(vget(old, "at")) { vget(old, "at").clone() } else { json!(now()) };
+            reg[me.as_str()]["scope"] = json!({"aim": aim, "paths": paths, "at": at});
             if g(&MODE) == "git" {
                 let (rc_br, cur_br, _) = run_git(&["rev-parse", "--abbrev-ref", "HEAD"]);
                 let cur_br = if rc_br == 0 { cur_br.trim().to_string() } else { String::new() };
