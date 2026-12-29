@@ -15,4 +15,4 @@ pub mod layers;
 pub mod reads;
 pub mod run;
 
-pub use run::{Run, RunConfig};
+pub use run::{Run, RunConfig, RunLock};
