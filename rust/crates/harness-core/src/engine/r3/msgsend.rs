@@ -502,6 +502,7 @@ pub fn send_messages(p: &mut Value) -> Result<(), String> {
                 println!("  [NOT SENT] peer message to '{raw_to}': registered workspace missing on disk ({to_ws})");
                 continue;
             }
+            let to_ws = crate::engine::r3::address::home_of(&target_sess, &to_ws);
             if _norm_ws(&to_ws) == _norm_ws(&cwd()) && target_sess.to_lowercase() == me.to_lowercase() {
                 println!("  [NOT SENT] peer message to '{raw_to}': cannot send to self");
                 continue;

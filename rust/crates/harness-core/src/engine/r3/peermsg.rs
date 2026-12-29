@@ -175,6 +175,23 @@ pub fn settle_peer_deliveries(cut: &[String]) {
     }
 }
 
+/// Unread bus messages for `me` that wait at one of these folders are addressed to `here` from now on. -> their ids.
+pub fn readdress(me: &str, folders: &[String], here: &str) -> Vec<String> {
+    let waits = |m: &Value| vget(vget(m, "receipt"), "state") == "queued" && vtext(vget(m, "to_session")).eq_ignore_ascii_case(me) && folders.iter().any(|f| _norm_ws(f) == _norm_ws(&vtext(vget(m, "to_ws"))));
+    if folders.is_empty() || !isfile(&peer_messages_path()) || !msgs(&store_of()).iter().any(waits) {
+        return vec![];
+    }
+    let Ok(_lock) = peer_bus_lock() else { return vec![] };
+    let mut store = store_of();
+    let mut ids = vec![];
+    for m in store.get_mut("msgs").and_then(|m| m.as_array_mut()).into_iter().flatten().filter(|m| waits(m)) {
+        m["to_ws"] = json!(abspath(here));
+        ids.push(vtext(&m["id"]));
+    }
+    let _ = save_json(Path::new(&peer_messages_path()), &store);
+    ids
+}
+
 fn mark_peer_now(ids: &[String]) {
     let want: HashSet<String> = ids.iter().filter(|i| !i.is_empty()).map(|i| i.to_uppercase()).collect();
     // Comment (workaround): Python's file_lock raised here; a lock that cannot be had leaves the receipts as they are
@@ -235,10 +252,11 @@ pub fn _new_peer_replies_since(me: &str, peer_ws: &str, peer_sessions: &[String]
         .into_iter()
         .filter(|m| {
             py_float(vget(m, "time")) >= since_ts
-                && _norm_ws(&vtext(vget(m, "from_ws"))) == peer_norm
                 && _norm_ws(&vtext(vget(m, "to_ws"))) == here_norm
                 && sender_set.contains(&vtext(vget(m, "from_session")).to_lowercase())
                 && vtext(vget(m, "to_session")).to_lowercase() == me.to_lowercase()
+                // Comment (invariant): the message may have been passed on to another checkout of that repository, and the answer comes from there
+                && super::address::same_repo(&vtext(vget(m, "from_ws")), &peer_norm)
         })
         .collect()
 }

@@ -18,6 +18,56 @@ fn record_in(state: &str, name: &str) -> Option<Value> {
     r.is_object().then_some(r)
 }
 
+/// The git folder all checkouts of `folder`'s repository share.
+// Comment (constraint): a worktree names it as '<git folder>/worktrees/<name>/../..', which equals no other spelling and has no last name, so it is resolved on disk; canonicalize puts \\?\ before a Windows path
+fn common_of(folder: &str) -> Option<std::path::PathBuf> {
+    let shared = Path::new(folder).join(".git").exists().then(|| crate::storage::shared_state_dir(Path::new(folder)))?;
+    let real = shared.parent()?.canonicalize().ok()?;
+    Some(std::path::PathBuf::from(real.to_string_lossy().trim_start_matches(r"\\?\")))
+}
+
+/// Every checkout of the repository `folder` is in, itself included: (its folder, its state folder).
+fn checkouts_of(folder: &str) -> Vec<(String, String)> {
+    let text = |p: &Path| p.to_string_lossy().into_owned();
+    let mut out = vec![(folder.to_string(), text(&crate::storage::own_state_dir(Path::new(folder))))];
+    let Some(common) = common_of(folder) else { return out };
+    if let Some(main) = common.parent().filter(|_| common.file_name().is_some_and(|n| n == ".git")) {
+        out.push((text(main), text(&crate::storage::git_state_subdir(&common))));
+    }
+    for e in std::fs::read_dir(common.join("worktrees")).into_iter().flatten().flatten() {
+        let Ok(dot) = std::fs::read_to_string(e.path().join("gitdir")) else { continue };
+        if let Some(tree) = Path::new(dot.trim()).parent().filter(|t| t.is_dir()) {
+            out.push((text(tree), text(&crate::storage::git_state_subdir(&e.path()))));
+        }
+    }
+    out
+}
+
+/// Whether a chat works as `name` with its records in `state`; None when that folder does not know the name at all.
+pub fn worked_on(state: &str, name: &str) -> Option<bool> {
+    record_in(state, name).map(|r| !truthy(vget(&r, "unclaimed")))
+}
+
+/// The folder a message for session `name` of `folder` belongs in: that one when it knows the name (or where its redirect points), otherwise the checkout of the same repository where a chat works under it.
+// Comment (decision): owner 2026-12-29: "You didn't receive it at all for real?"; a message from another project went to llm_harness:harness-leader, whose chat works in a worktree, and waited in the main folder's mail for a chat that never came
+pub fn home_of(name: &str, folder: &str) -> String {
+    let all = checkouts_of(folder);
+    if let Some(r) = record_in(&all[0].1, name) {
+        let to = vtext(vget(&r, "mail_to"));
+        return if !to.is_empty() && Path::new(&to).is_dir() { to } else { folder.to_string() };
+    }
+    all.into_iter()
+        .filter_map(|(f, s)| record_in(&s, name).filter(|r| !truthy(vget(r, "unclaimed"))).map(|r| (py_float(vget(&r, "last_active")), f)))
+        .max_by(|a, b| a.0.total_cmp(&b.0))
+        .map_or(folder.to_string(), |(_, f)| f)
+}
+
+/// Whether two folders are checkouts of one repository.
+pub fn same_repo(a: &str, b: &str) -> bool {
+    let common = |f: &str| common_of(f).map(|c| _norm_ws(&c.to_string_lossy()));
+    _norm_ws(a) == _norm_ws(b) || common(a).is_some_and(|c| common(b) == Some(c))
+}
+
 /// The chat that works as session `name` in `folder`, in words the user can find it by; None when no chat holds that session.
 pub fn chat_at(rec: Option<&Value>, name: &str, folder: &str) -> Option<String> {
     let rec = rec.filter(|r| !truthy(vget(r, "unclaimed")))?;

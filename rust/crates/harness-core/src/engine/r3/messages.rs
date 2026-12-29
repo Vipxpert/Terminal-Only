@@ -432,6 +432,22 @@ fn same_chat(theirs: &Value, own: &Value, now: f64) -> bool {
         && vget(theirs, "last_active").as_f64().is_some_and(|t| now - t > CONTINUED_QUIET_S)
 }
 
+/// What waits for `me` in checkouts that do not know the name comes here, unless a chat works under it in yet another one. The caller holds the state lock.
+// Comment (decision): 2026-12-29: such mail waited for ever, since the redirect only follows a chat that has worked in that folder; it holds for a manual chat too, because nobody there could read it
+fn take_in_strays(me: &str, sibs: &[(String, String)]) {
+    let known: Vec<Option<bool>> = sibs.iter().map(|(_, state)| super::address::worked_on(state, me)).collect();
+    if known.contains(&Some(true)) {
+        return;
+    }
+    let here = abspath(&cwd());
+    let strays: Vec<&(String, String)> = sibs.iter().zip(&known).filter(|(_, k)| k.is_none()).map(|(s, _)| s).collect();
+    let mut got: Vec<String> = strays.iter().filter(|(_, state)| isfile(&join(&[state, "messages.json"]))).flat_map(|(folder, state)| move_queued_at(&join(&[state, "messages.json"]), folder, me, &here)).map(|(m, pm)| format!("{m} -> {pm}")).collect();
+    got.extend(super::peermsg::readdress(me, &strays.iter().map(|(f, _)| f.clone()).collect::<Vec<_>>(), &here));
+    if !got.is_empty() {
+        println!("\n  [MAIL FOUND] {} waited for {me} in another folder of this project where no chat has that name; it is here now", got.join(", "));
+    }
+}
+
 /// The automatic redirect: another checkout of this repository whose record of `me` belongs to this same host chat sends its messages for `me` here from now on, and what waits there moves along once. Holds the state lock, which the common git folder keeps for every checkout.
 pub fn auto_redirect(me: &str) {
     if me.is_empty() {
@@ -442,6 +458,7 @@ pub fn auto_redirect(me: &str) {
         return;
     }
     let Ok(_lock) = state_lock("auto_redirect") else { return };
+    take_in_strays(me, &sibs);
     let mut own = load_json(Path::new(&sessions_path()), json!({}));
     let host_id = vtext(vget(vget(&own, me), "host_session_id"));
     // Comment (decision): the leader's brief (2026-12-22): only the same host chat under the same session name is the same chat; a manual chat has no host id, so it sets its redirect by hand with @MSG_REDIRECT
