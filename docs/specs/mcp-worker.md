@@ -1,6 +1,6 @@
 # The worker server: Terminal-Only for a remote AI
 
-State: DRAFT, waits for the owner's review. Nothing of it is built, and nothing is built before the owner's yes to this text. It comes after the fixes of the team `drift-and-remote`.
+State: BEING BUILT since 2026-12-29 by the team `remote-server`, which the owner approved, first in the queue: "Kicks its priority on pla-worker-developer's request. I need it for my practical business in my company."
 
 Owner, 2026-12-29, asked "Do you want me to write that spec: yes or no?": "Yes". That is a yes to this text only.
 
@@ -106,6 +106,7 @@ Checks are set per file type when the server starts. A run can not choose the co
 > "Headless worker ergonomics: per-run Bearer token sandboxing chrooted to `runs/<run_id>/workspace/`, non-blocking async start/poll for long builds/Playwright QA (>60s proxy safety), plus `propose_sop` and `pause_for_human` escalation hooks"
 
 - A run that revises an earlier one starts from its result: `run create` copies the parent's page to `workspace/base.html` and checks its SHA-256 before the new token exists. The new run never gets the parent's token or folder [hala].
+- Such a run carries `edit_scope` (`level_data_only` or `full_html`) and `adjustment_prompt`; `run create` takes both and `brief` gives them back [hala, PM-623].
 - **The token picks the folder.** No tool takes a run id or an absolute path, so a caller can not name another run. A path is resolved with its links, and what leads outside is refused.
 - **Files are held in by path checks, commands by a container.** `chroot` alone does not hold a build script, and does not exist on Windows. A build or test runs in a container that sees only this run's folder, with no network unless the job is listed as needing it, and with limits on memory, processor and time.
 - `job_start <name>` starts a job from a list set on the server and returns an id at once. `job_status <id>` gives its state and the output since a cursor. `job_stop <id>` ends it. The same `request_id` never starts a second one. No tool takes a free command line.
@@ -149,6 +150,8 @@ Someone who holds a token can change files and start builds on our machine, so:
 ## 5. The first version
 
 The requester wants to drop its copies of the two crates. A server that can only read and edit does not allow that, since layers are in the second crate. The copies go when slice 3 is in use, not before.
+
+The order in which `hala:pla-worker-developer` needs them (PM-623): 1, 3, 2, 4, 5. Slice 1 alone is of use at once: trial A is a run that revises a single-file page (`base.html` and a screenshot are given, the brain uses `probe`, `view` and `scoped_edit`, and their own worker tests the result). Trial B needs 1, 3 and 2: a mounted game repository with `repo_build`, `qa_browser`, `view` and `package_networks`.
 
 1. Runs and tokens, `probe`, `grep`, `view`, `scoped_edit`, `undo`, with checks and rollback. Done when: two runs edit at the same time and neither sees the other; a repeated request changes nothing twice; a failed check leaves every file as it was; a link out of the folder is refused.
 2. `job_start`, `job_status`, `job_stop` in containers. Done when: a job of five minutes ends well through a proxy that cuts at 60 seconds.
