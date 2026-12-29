@@ -283,6 +283,8 @@ Was queued with the worker rust-direct, which never started it; moved here on 20
 
 ## Ideas
 
+- **Run files of a network-drive project on this computer (parked by the owner, 2026-12-29: "Not yet. I'll tell you when that becomes a problem. Keep that idea saved."):** for a project on a network drive, the run state in .git/terminal-only (session list, messages, run records; it belongs to one computer and is never committed) would live in the harness home on this computer, and notes, goal and settings stay in the project. Each run asks for those files a few hundred times, each time over the network: a small run on X: took 15 s on f4cd0b5. Against it: one more storage place, and every reader (hooks, desk, page, workers in other worktrees) must find it. The place is decided in rust/crates/harness-core/src/storage.rs (own_state_dir, shared_state_dir, git_state_subdir). Build it only when the owner asks.
+
 - 2026-12-22: idea (experimental, config-gated: hash-anchored line IDs for OLD-free edits): opt-in project/user config flag where `@PROBE` prefixes each line with a short content hash (`42#a9f | ...`) and `@HUNK` accepts anchor spans (`42#a9f..48#3c1`) + new code without reciting `=== OLD ===`, preserving anti-hallucination / compaction-drift safety while cutting edit output tokens roughly in half; line numbers act only as hints (matching the unique hash within the resolved symbol scope so earlier hunks or parallel `#symbol` scopes shifting lines never cause drift).
 
 
