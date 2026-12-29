@@ -1370,8 +1370,11 @@
             └── copy() (L53-L56)
         ├── suite() (L65-L74)
         └── main() (L77-L119)
-    └── agy_hook_check.py
+    ├── agy_hook_check.py
         └── main() (L10-L47)
+    └── file_calls.py
+        └── main() (L35-L69)
+            └── run() (L46-L48)
 └── /rust
     ├── Cargo.toml (Cargo workspace manifest for the Rust llm_harness crates (harness-core, harness-fs, harness-cli).)
     ├── Dockerfile.dev (Dual-runner Docker image (rust:1-bookworm + python3 + git) for running cargo test and tests/run_all.py together.)
@@ -3200,6 +3203,9 @@
                             ├── Journaled() (L223-L228)
                             ├── journal() (L233-L265)
                             ├── last_commit() (L268-L286)
+                            ├── commit_times() (L299-L310)
+                            ├── commit_times_tests() (L313-L319)
+                                └── a_file_gets_the_time_of_its_newest_commit() (L315-L318)
                             ├── uncommitted_sessions() (L180-L214)
                             ├── foreign_uncommitted() (L217-L221)
                             ├── own_uncommitted() (L224-L235)
@@ -3879,7 +3885,7 @@
                                 ├── the_call_names_the_program_only_when_it_is_there_and_not_switched_off() (L173-L184)
                                 ├── codex_hears_of_a_python_its_sandbox_cannot_start() (L214-L224)
                                 └── outside_every_project_the_hooks_say_nothing() (L187-L194)
-                        └── hookpretool.rs
+                        ├── hookpretool.rs
                             ├── home() (L13-L15)
                             ├── norm_path() (L18-L33)
                             ├── allowed_command() (L36-L63)
@@ -3889,6 +3895,24 @@
                             └── tests() (L124-L152)
                                 ├── only_one_here_string_into_the_installed_harness_passes() (L129-L142)
                                 └── only_claude_codes_task_output_counts() (L145-L151)
+                        └── treepage.rs
+                            ├── body() (L20-L26)
+                            ├── session_tree_html() (L34-L36)
+                            ├── session_tree_path() (L39-L41)
+                            ├── write_session_tree() (L44-L67)
+                            ├── session_tree_logo_src() (L72-L85)
+                            ├── session_tree_after_save() (L88-L99)
+                            ├── session_tree_beside() (L106-L111)
+                            ├── write_pending_tree() (L113-L118)
+                            ├── finish_session_tree() (L121-L124)
+                            ├── request_session_tree() (L127-L142)
+                            ├── flush_session_tree() (L145-L151)
+                            ├── purge_closed_contracts() (L154-L169)
+                            ├── webbrowser_open() (L172-L181)
+                            ├── sessions_tree_listing() (L184-L197)
+                            ├── print_sessions() (L199-L230)
+                            └── tests() (L233-L244)
+                                └── page_template_is_verbatim() (L237-L243)
                     ├── /r4
                         ├── layered.rs
                             ├── py_repr() (L20-L48)
@@ -4160,6 +4184,7 @@
                         ├── py_str() (L38-L59)
                         ├── py_json() (L61-L121)
                         ├── dumps() (L125-L129)
+                        ├── hold_reads() (L138-L140)
                         ├── load_json() (L132-L147)
                         ├── save_json() (L151-L155)
                         ├── save_json_raw() (L163-L199)
@@ -7604,7 +7629,7 @@
     ├── desk_number_test.py
         ├── check() (L22-L24)
         └── chat() (L27-L30)
-    └── web_one_server_test.py
+    ├── web_one_server_test.py
         ├── check() (L20-L22)
         ├── until() (L25-L32)
         ├── -> Server (L35-L48)
@@ -7616,6 +7641,9 @@
             ├── active() (L77-L82)
             ├── start() (L86-L88)
             └── ui() (L133-L135)
+    └── run_reads_test.py
+        ├── check() (L10-L14)
+        └── main() (L17-L40)
 ├── workflow_commands.txt (Workflow rules the AI follows; its L1 Rule lines are printed by the harness after every run)
     ├── #* Utility setup (Install checklist and session start)
     ├── #* Turn manifest & standing rules (11-label manifest with Talk and the goal line with the session aim; [L1-Harness], [L1-Sessions])
