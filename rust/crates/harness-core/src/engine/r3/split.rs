@@ -449,13 +449,62 @@ mod announce_tests {
     }
 }
 
+/// How a split's first script invokes the installed `llm_harness` program for `shell` (never `python` with archived `harness.py`).
+// Comment (decision): owner 2026-12-29 (backlog): harness.py is archived, so @SPLIT's first script calls the installed llm_harness program with --engine; literal single-quoted path matches hooks.rs's strict runner check on both PowerShell and POSIX shells
+fn split_program_call(shell: &str) -> String {
+    let sh = shell.trim().to_lowercase();
+    let is_ps = matches!(sh.as_str(), "powershell" | "pwsh");
+    let is_bare = sh == "bare";
+    let bin_name = if is_ps || sh == "cmd" || (is_bare && cfg!(windows)) { "llm_harness.exe" } else { "llm_harness" };
+    let harness = crate::engine::r2::delegate::installed_harness();
+    let dir = Path::new(&harness).parent().map(Path::to_path_buf).unwrap_or_default();
+    let exe = dir.join("bin").join(bin_name).to_string_lossy().into_owned();
+    if is_ps || is_bare {
+        format!("& '{}' --engine", if is_ps { exe.replace('/', "\\") } else { exe })
+    } else {
+        format!("'{}' --engine", exe)
+    }
+}
+
+/// The first script a @SPLIT or @HANDSHAKE card prints for a new chat, calling the installed `llm_harness` program.
+fn split_first_script(shell: &str, session: &str, aim: &str, workspace: &str) -> String {
+    let sh = if shell.trim().is_empty() {
+        if cfg!(windows) { "powershell".to_string() } else { "bash".to_string() }
+    } else {
+        shell.trim().to_lowercase()
+    };
+    let body = [
+        format!("@SCRIPT [P: take session {session}]"),
+        format!("@SESSION {session} | {aim}"),
+        format!("@WORKSPACE {workspace}"),
+        "@HANDSHAKE".to_string(),
+    ];
+    let call = split_program_call(&sh);
+    if sh == "bare" {
+        let mut lines = vec!["@'".to_string()];
+        lines.extend(body);
+        lines.push(format!("'@ | {call}"));
+        return lines.join("\n");
+    }
+    if matches!(sh.as_str(), "powershell" | "pwsh") {
+        let mut lines = vec!["$OutputEncoding = [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false); @'".to_string()];
+        lines.extend(body);
+        lines.push(format!("'@ | {call}"));
+        return lines.join("\n");
+    }
+    let mut lines = vec![format!("{call} << 'HARNESS_EOF'")];
+    lines.extend(body);
+    lines.push("HARNESS_EOF".to_string());
+    lines.join("\n")
+}
+
 /// What the user pastes into a new chat that takes session name: which of the two chats does what, and the first script for this shell.
 pub fn first_script_card(name: &str, aim: &str, sent: &str, shell: &str, workspace: &str) -> String {
     [
         format!("  -> IF YOU ARE THE CHAT THAT SENT THE {sent}: go on with your own session and never send the script below"),
         format!("  -> IF YOU ARE A NEW CHAT reading this pasted output (no harness rules in your context yet): you take session {name}; send exactly the first script below and nothing else; it prints the syntax card, the workflow and rules and the brief, so you need no separate handshake"),
         format!("  --- FIRST SCRIPT FOR THE NEW CHAT (session {name}) ---"),
-        first_script(Some(shell), name, aim, workspace),
+        split_first_script(shell, name, aim, workspace),
         "  --- END OF FIRST SCRIPT ---".to_string(),
     ]
     .join("\n")
@@ -526,6 +575,20 @@ mod handshake_tests {
         let bare = crate::engine::r1::payload::parse_payload("@HANDSHAKE");
         assert_eq!((named.get("handshake_of"), named.get("handshake")), (Some(&json!(["w1", "w2"])), None));
         assert_eq!((bare.get("handshake_of"), bare.get("handshake")), (None, Some(&json!(true))));
+    }
+
+    #[test]
+    fn split_first_script_calls_installed_llm_harness_not_python_harness_py() {
+        for sh in ["powershell", "pwsh", "bash", "zsh", "bare"] {
+            let card = first_script_card("qa-1", "check safety", "@SPLIT", sh, "/p/wt");
+            assert!(card.contains("llm_harness") && card.contains("--engine"), "{sh}: {card}");
+            assert!(!card.contains("harness.py") && !card.contains("python"), "{sh}: {card}");
+            if matches!(sh, "powershell" | "pwsh") {
+                assert!(card.contains("llm_harness.exe' --engine") && card.contains("'@ | & '"), "{sh}: {card}");
+            } else if sh != "bare" {
+                assert!(card.contains("llm_harness' --engine << 'HARNESS_EOF'"), "{sh}: {card}");
+            }
+        }
     }
 }
 
