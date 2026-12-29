@@ -1,25 +1,22 @@
 // /llm_harness/rust/crates/harness-mcp/src/edits.rs
 //! Changing files inside one run: `scoped_edit` and `undo` (docs/specs/mcp-worker.md, 3.2).
 //!
-//! Every call holds the run's edit lock (a file under `run.state`) from the request lookup to the journal entry,
-//! so two calls on one run never mix, and nothing is kept in a static.
+//! Every call holds the run's lock "edits" (Run::lock, an OS lock the system frees when the process dies) from the
+//! request lookup to the journal entry, so two calls on one run never mix; files are read and written through Run's
+//! link-safe functions, and nothing is kept in a static.
 
 use crate::journal::{self, FileChangeRecord, IdempotencyLookup, JournalEntry, LineRange};
-use crate::run::Run;
-use scoped_edit::hunk::write_atomic;
+use crate::run::{Run, RunConfig};
 use scoped_edit::matching::{apply_match, find_exact, split_lines};
 use scoped_edit::scope::resolve_scope;
 use serde_json::{json, Map, Value};
 use std::fs;
-use std::io::{ErrorKind, Read, Write};
+use std::io::{ErrorKind, Read};
 use std::path::{Component, Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::thread;
-use std::time::{Duration, Instant, SystemTime};
+use std::time::{Duration, Instant};
 
-const LOCK_WAIT: Duration = Duration::from_secs(180);
-// Comment (invariant): longer than any call holds the lock (CHECK_TIMEOUT is one budget for all checks of a call), so a lock is only taken over from a process that died holding it
-const LOCK_STALE: Duration = Duration::from_secs(600);
 const CHECK_TIMEOUT: Duration = Duration::from_secs(120);
 
 /// The tools of this module, one `{"name", "description", "inputSchema"}` each.
@@ -90,42 +87,32 @@ struct FileWork {
     after: Option<String>,
 }
 
-struct RunLock(PathBuf);
-
-impl Drop for RunLock {
-    fn drop(&mut self) {
-        let _ = fs::remove_file(&self.0);
+/// A file of the run, or None when there is none (Run::read_file refuses a missing file).
+fn read_opt(run: &Run, rel: &str) -> Result<Option<Vec<u8>>, String> {
+    let path = run.resolve(rel)?;
+    match fs::symlink_metadata(&path) {
+        Err(e) if e.kind() == ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(format!("cannot read {rel}: {e}")),
+        Ok(_) => run.read_file(rel).map(Some),
     }
 }
 
-// Comment (decision): a lock file made with create_new works on every platform and Rust version and lives under run.state, so two runs never wait on each other
-fn lock_run(run: &Run) -> Result<RunLock, String> {
-    fs::create_dir_all(&run.state).map_err(|e| format!("cannot prepare the run's state folder: {e}"))?;
-    let path = run.state.join("edit.lock");
-    let start = Instant::now();
-    loop {
-        match fs::OpenOptions::new().write(true).create_new(true).open(&path) {
-            Ok(mut f) => {
-                let _ = writeln!(f, "{}", std::process::id());
-                return Ok(RunLock(path));
-            }
-            Err(e) if e.kind() == ErrorKind::AlreadyExists => {
-                let stale = fs::metadata(&path)
-                    .and_then(|m| m.modified())
-                    .ok()
-                    .and_then(|t| SystemTime::now().duration_since(t).ok())
-                    .map_or(false, |age| age > LOCK_STALE);
-                if stale {
-                    let _ = fs::remove_file(&path);
-                    continue;
-                }
-                if start.elapsed() > LOCK_WAIT {
-                    return Err("another edit on this run is still running; try again later".into());
-                }
-                thread::sleep(Duration::from_millis(10));
-            }
-            Err(e) => return Err(format!("cannot lock the run for editing: {e}")),
-        }
+// Comment (workaround): Run has no remove function yet; this removes only a plain file at the resolved path, and a parent swapped for a link after run.resolve is not caught here (asked of mcpserver-developer as Run::remove_file)
+fn remove_opt(run: &Run, rel: &str) -> Result<(), String> {
+    let path = run.resolve(rel)?;
+    match fs::symlink_metadata(&path) {
+        Err(e) if e.kind() == ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(format!("cannot remove {rel}: {e}")),
+        Ok(m) if m.is_dir() || m.file_type().is_symlink() => Err(format!("{rel} is not a plain file")),
+        Ok(_) => fs::remove_file(&path).map_err(|e| format!("cannot remove {rel}: {e}")),
+    }
+}
+
+/// Write `text` to the file, or remove the file when it is None.
+fn put_text(run: &Run, rel: &str, text: Option<&str>) -> Result<(), String> {
+    match text {
+        Some(t) => run.write_file(rel, t.as_bytes()),
+        None => remove_opt(run, rel),
     }
 }
 
@@ -233,10 +220,9 @@ fn edit_one(run: &Run, e: &EditReq, files: &mut Vec<FileWork>) -> Result<(&'stat
     let k = match files.iter().position(|f| f.abs == abs) {
         Some(k) => k,
         None => {
-            let before = match fs::read(&abs) {
-                Ok(bytes) => Some(String::from_utf8(bytes).map_err(|_| refusal("refused", "the file is not UTF-8 text".into()))?),
-                Err(err) if err.kind() == ErrorKind::NotFound => None,
-                Err(err) => return Err(refusal("refused", format!("cannot read the file: {err}"))),
+            let before = match read_opt(run, &e.path).map_err(|why| refusal("refused", why))? {
+                Some(bytes) => Some(String::from_utf8(bytes).map_err(|_| refusal("refused", "the file is not UTF-8 text".into()))?),
+                None => None,
             };
             files.push(FileWork { rel: norm_rel(&e.path), abs, after: before.clone(), before });
             files.len() - 1
@@ -283,26 +269,19 @@ fn edit_one(run: &Run, e: &EditReq, files: &mut Vec<FileWork>) -> Result<(&'stat
     }
 }
 
-fn put_back(f: &FileWork) -> Result<(), String> {
-    match &f.before {
-        Some(b) => write_atomic(&f.abs, b.as_bytes()),
-        None => fs::remove_file(&f.abs).map_err(|e| e.to_string()),
-    }
-}
-
-fn restore(files: &[FileWork], changed: &[usize]) -> Vec<String> {
+fn restore(run: &Run, files: &[FileWork], changed: &[usize]) -> Vec<String> {
     changed
         .iter()
-        .filter_map(|&k| put_back(&files[k]).err().map(|e| format!("could not put back {}: {e}", files[k].rel)))
+        .filter_map(|&k| put_text(run, &files[k].rel, files[k].before.as_deref()).err().map(|e| format!("could not put back {}: {e}", files[k].rel)))
         .collect()
 }
 
-fn write_all(files: &[FileWork], changed: &[usize]) -> Result<(), String> {
+fn write_all(run: &Run, files: &[FileWork], changed: &[usize]) -> Result<(), String> {
     for (n, &k) in changed.iter().enumerate() {
         let f = &files[k];
-        if let Err(why) = write_atomic(&f.abs, f.after.as_deref().unwrap_or("").as_bytes()) {
+        if let Err(why) = run.write_file(&f.rel, f.after.as_deref().unwrap_or("").as_bytes()) {
             let mut msg = format!("could not write {}: {why}; every file went back", f.rel);
-            for e in restore(files, &changed[..n]) {
+            for e in restore(run, files, &changed[..n]) {
                 msg.push_str("; ");
                 msg.push_str(&e);
             }
@@ -312,39 +291,17 @@ fn write_all(files: &[FileWork], changed: &[usize]) -> Result<(), String> {
     Ok(())
 }
 
-// Comment (decision): the checks come from <run.state>/run.json, written by the server when the run is made and never by a tool call; read loosely here ("checks": extension to [program, args...] or {"program", "args"}) until run.rs's RunConfig names its fields, then this function alone switches to it
+// Comment (decision): the checks come from RunConfig (<run.state>/run.json), written by the server when the run is made and never by a tool call: extension (with or without its dot) to [program, args...]
 fn check_for(run: &Run, rel: &str) -> Result<Option<(String, Vec<String>)>, String> {
     let Some(ext) = Path::new(rel).extension().and_then(|e| e.to_str()).map(str::to_ascii_lowercase) else {
         return Ok(None);
     };
-    let raw = match fs::read_to_string(run.state.join("run.json")) {
-        Ok(raw) => raw,
-        Err(e) if e.kind() == ErrorKind::NotFound => return Ok(None),
-        Err(e) => return Err(format!("cannot read the run's checks: {e}")),
-    };
-    let cfg: Value = serde_json::from_str(&raw).map_err(|e| format!("the run's checks are not valid JSON: {e}"))?;
-    let dotted = format!(".{ext}");
-    let Some(entry) = cfg.get("checks").and_then(|c| c.get(&ext).or_else(|| c.get(dotted.as_str()))) else {
+    let config = RunConfig::load(run).map_err(|e| format!("cannot read the run's checks: {e}"))?;
+    let Some(words) = config.checks.get(&ext).or_else(|| config.checks.get(&format!(".{ext}"))) else {
         return Ok(None);
     };
-    fn strings(v: &Value) -> Option<Vec<String>> {
-        v.as_array()?.iter().map(|s| s.as_str().map(String::from)).collect()
-    }
-    let words = match entry {
-        Value::Null => return Ok(None),
-        Value::Array(_) => strings(entry),
-        Value::Object(o) => o.get("program").and_then(Value::as_str).map(|p| {
-            let mut w = vec![p.to_string()];
-            w.extend(o.get("args").and_then(strings).unwrap_or_default());
-            w
-        }),
-        _ => None,
-    };
-    match words {
-        Some(mut w) if !w.is_empty() && !w[0].is_empty() => {
-            let program = w.remove(0);
-            Ok(Some((program, w)))
-        }
+    match words.split_first() {
+        Some((program, args)) if !program.is_empty() => Ok(Some((program.clone(), args.to_vec()))),
         _ => Err(format!("the check for .{ext} files is not a program with arguments")),
     }
 }
@@ -452,7 +409,7 @@ fn sha(text: Option<&str>) -> Value {
 fn scoped_edit_call(run: &Run, args: &Value) -> Result<Value, String> {
     let (request_id, edits) = parse_edits(args)?;
     let request_hash = journal::canonical_hash(&json!({"tool": "scoped_edit", "edits": args.get("edits")}))?;
-    let _lock = lock_run(run)?;
+    let _lock = run.lock("edits")?;
     match journal::lookup_request(run, &request_id, &request_hash)? {
         IdempotencyLookup::Replay(saved) => return Ok(saved),
         IdempotencyLookup::Conflict { .. } => {
@@ -492,7 +449,7 @@ fn scoped_edit_call(run: &Run, args: &Value) -> Result<Value, String> {
     let mut checks: Vec<Value> = Vec::new();
     let mut kept = false;
     if !failed {
-        match write_all(&files, &changed) {
+        match write_all(run, &files, &changed) {
             Err(why) => {
                 failed = true;
                 checks.push(json!(why));
@@ -503,7 +460,7 @@ fn scoped_edit_call(run: &Run, args: &Value) -> Result<Value, String> {
                     kept = true;
                 } else {
                     failed = true;
-                    let put_back_errors = restore(&files, &changed);
+                    let put_back_errors = restore(run, &files, &changed);
                     for p in problems.iter().chain(&put_back_errors) {
                         checks.push(paged(run, p)?);
                     }
@@ -550,7 +507,7 @@ fn scoped_edit_call(run: &Run, args: &Value) -> Result<Value, String> {
         Ok(changes) => changes,
         Err(why) => {
             let mut msg = format!("the edit could not be journaled ({why}), so every file went back");
-            for e in restore(&files, &changed) {
+            for e in restore(run, &files, &changed) {
                 msg.push_str("; ");
                 msg.push_str(&e);
             }
@@ -574,7 +531,7 @@ fn scoped_edit_call(run: &Run, args: &Value) -> Result<Value, String> {
             let mut msg = format!("the edit could not be journaled ({why})");
             if kept {
                 msg.push_str(", so every file went back");
-                for e in restore(&files, &changed) {
+                for e in restore(run, &files, &changed) {
                     msg.push_str("; ");
                     msg.push_str(&e);
                 }
@@ -610,7 +567,7 @@ fn undo_call(run: &Run, args: &Value) -> Result<Value, String> {
         Some(Value::String(s)) if !s.trim().is_empty() => s.trim().to_string(),
         _ => return Err("edit_id is required: the edit_id of a scoped_edit answer".into()),
     };
-    let _lock = lock_run(run)?;
+    let _lock = run.lock("edits")?;
     let journal = journal::load_journal(run)?;
     let entry = journal
         .entries
@@ -624,15 +581,10 @@ fn undo_call(run: &Run, args: &Value) -> Result<Value, String> {
         return Ok(json!({"edit_id": edit_id, "status": "already undone", "lines": [], "hashes": {}}));
     }
 
-    // (path, file, text now, text to write; None: the file goes)
-    let mut plan: Vec<(String, PathBuf, Option<String>, Option<String>)> = Vec::new();
+    // (path, text now, text to write; None: the file goes)
+    let mut plan: Vec<(String, Option<String>, Option<String>)> = Vec::new();
     for c in &entry.changes {
-        let abs = run.resolve(&c.path)?;
-        let current = match fs::read(&abs) {
-            Ok(b) => Some(String::from_utf8_lossy(&b).into_owned()),
-            Err(e) if e.kind() == ErrorKind::NotFound => None,
-            Err(e) => return Err(format!("cannot read {}: {e}", c.path)),
-        };
+        let current = read_opt(run, &c.path)?.map(|b| String::from_utf8_lossy(&b).into_owned());
         let after = journal::get_blob(run, &c.after_hash)?;
         let before = c.before_hash.as_deref().map(|h| journal::get_blob(run, h)).transpose()?;
         let target = if current.as_deref() == Some(after.as_str()) {
@@ -652,20 +604,13 @@ fn undo_call(run: &Run, args: &Value) -> Result<Value, String> {
             }
             back
         };
-        plan.push((c.path.clone(), abs, current, target));
+        plan.push((c.path.clone(), current, target));
     }
 
-    for (k, (rel, abs, _, target)) in plan.iter().enumerate() {
-        let res = match target {
-            Some(t) => write_atomic(abs, t.as_bytes()),
-            None => fs::remove_file(abs).map_err(|e| e.to_string()),
-        };
-        if let Err(why) = res {
-            for (_, abs, current, _) in &plan[..k] {
-                let _ = match current {
-                    Some(c) => write_atomic(abs, c.as_bytes()),
-                    None => fs::remove_file(abs).map_err(|e| e.to_string()),
-                };
+    for (k, (rel, _, target)) in plan.iter().enumerate() {
+        if let Err(why) = put_text(run, rel, target.as_deref()) {
+            for (rel, current, _) in &plan[..k] {
+                let _ = put_text(run, rel, current.as_deref());
             }
             return Err(format!("undo of {edit_id} failed writing {rel}: {why}; every file was put back"));
         }
@@ -673,7 +618,7 @@ fn undo_call(run: &Run, args: &Value) -> Result<Value, String> {
     journal::mark_undone(run, &edit_id)?;
     let mut hashes = Map::new();
     let mut lines = Vec::new();
-    for (rel, _, _, target) in &plan {
+    for (rel, _, target) in &plan {
         hashes.insert(rel.clone(), sha(target.as_deref()));
         lines.push(json!({"path": rel, "status": if target.is_some() { "put back" } else { "removed" }}));
     }
