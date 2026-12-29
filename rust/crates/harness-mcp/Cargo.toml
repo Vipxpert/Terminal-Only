@@ -15,3 +15,6 @@ walkdir.workspace = true
 rmcp = { version = "3.17", features = ["server", "macros", "transport-streamable-http-server"] }
 tokio = { version = "1", features = ["rt-multi-thread", "net", "macros", "time"] }
 axum = "0.8"
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
