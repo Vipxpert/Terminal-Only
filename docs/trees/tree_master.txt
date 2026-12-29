@@ -2317,7 +2317,7 @@
                             └── tests() (L78-L101)
                                 ├── v() (L81-L83)
                                 └── matching() (L86-L100)
-                        └── footer_git.rs
+                        ├── footer_git.rs
                             ├── count_pair() (L23-L33)
                             ├── upstream_ref_early() (L43-L45)
                             ├── upstream_ref_seen() (L48-L50)
@@ -2361,6 +2361,18 @@
                             ├── tell_cli() (L416-L435)
                             └── tests() (L438-L455)
                                 └── memo_and_count_pair() (L442-L454)
+                        └── readonly.rs
+                            ├── walk_files() (L21-L39)
+                            ├── repo_files() (L42-L44)
+                            ├── repo_files_where() (L48-L61)
+                            ├── strip_all_flag() (L67-L81)
+                            ├── run_list() (L83-L135)
+                            ├── run_xref() (L138-L153)
+                            ├── ident_char() (L155-L157)
+                            ├── word_occurs() (L161-L166)
+                            ├── xref_text() (L169-L205)
+                            └── tests() (L208-L219)
+                                └── listing_flags_and_words() (L212-L218)
                     ├── /r3
                         ├── roles.rs
                             ├── rules_text_or_file() (L16-L21)
