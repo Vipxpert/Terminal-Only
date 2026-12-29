@@ -403,11 +403,24 @@ pub fn new_turn_cli() {
             data = json!({});
         }
         let mut t = host_rec(&mut data, &hid);
+        // Comment (decision): N094 rule 4: follow @SESSION_NAME renames via sessions.json aliases and host_session_id so agent_turn.json never keeps printing a stale session name
+        let stored = t.get("session").filter(|s| truthy(s)).map(pct_s);
+        let resolved = crate::engine::r2::advisors::resolve_session_for_host(stored.as_deref(), &hid);
+        let renamed = resolved.is_some() && resolved != stored;
+        if let Some(ref name) = resolved {
+            if renamed {
+                t["session"] = json!(name);
+            }
+        }
         let events: Vec<Value> = t.get("events").and_then(Value::as_array).cloned().unwrap_or_default();
         // Comment (decision): --last-only compares with the previous event alone, for a host whose prompt key repeats when the user repeats a prompt (Antigravity keys a prompt by the user's input, so a second "yes" later in the chat must still brief)
         let seen: &[Value] = if args.iter().any(|a| a == "--last-only") { &events[events.len().saturating_sub(1)..] } else { &events };
         if !event.is_empty() && seen.contains(&json!(event)) {
             continued = true;
+            if renamed {
+                data["hosts"][hid.as_str()] = t.clone();
+                save_json(&agent_turn_path(), &data);
+            }
         } else {
             t["turn"] = json!(t.get("turn").and_then(Value::as_i64).unwrap_or(0) + 1);
             t["turn_at"] = json!(crate::engine::common::now());
@@ -463,10 +476,16 @@ pub fn new_turn_cli() {
     // Comment (decision): when the user approves a --trust review (p/k/c) or runs a desk item and then sends a plain chat message, the AI should see it right at prompt start instead of waiting for a later harness script footer (2026-12-11)
     if let Some(s) = tsess {
         *CURRENT_SESSION.lock().unwrap() = Some(s.clone());
-        *USER_RUNS_ROOM.lock().unwrap() = Some(6000);
-        // Comment (decision): Antigravity's PreInvocation hook does not always surface injectSteps.systemMessage to the model (seen live 2026-12-11); preview with mark_seen=False so hosts that do render it see it at prompt start while hosts that drop it still receive it in the next script footer
-        quietly(|| user_runs_line(false));
-        *USER_RUNS_ROOM.lock().unwrap() = None;
+        // Comment (decision): N094: when a background @WAIT_MSG inbox ended since the last run, carry what woke it in this prompt hook (marking delivered only what fit); otherwise stay silent and fall through to the unchanged user_runs_line preview
+        let woke = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| crate::engine::r2::advisors::wake_content(&s, &hid))).unwrap_or_default();
+        if !woke.is_empty() {
+            print(&woke);
+        } else {
+            *USER_RUNS_ROOM.lock().unwrap() = Some(6000);
+            // Comment (decision): Antigravity's PreInvocation hook does not always surface injectSteps.systemMessage to the model (seen live 2026-12-11); preview with mark_seen=False so hosts that do render it see it at prompt start while hosts that drop it still receive it in the next script footer
+            quietly(|| user_runs_line(false));
+            *USER_RUNS_ROOM.lock().unwrap() = None;
+        }
         _ensure_antigravity_desk(Some(&s));
     }
 }
