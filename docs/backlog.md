@@ -76,6 +76,15 @@ What is known to be missing, deferred, unverified or worth doing, so that nothin
 - With mcpjobs-developer now: job_status that can wait, a cursor that moves while the job runs, elapsed_ms, output given once, check_stdout_json_ok explained.
 - Later: scoped_edit answers with a warnings field, so a clean match shows; grep's files_searched count is off in folders with binary PNG files (qa_shots/**), cause not looked at; the server loads no job list by itself, so docs/specs/mcp-worker-trial.md must say that --jobs-catalog is needed (docs/specs/pla_jobs_catalog.json, printed by the example pla_catalog).
 
+### How other computers reach the pla server: ChatGPT's answer (2026-12-30)
+
+- State: the owner decides; not built, not tried. The answer is ChatGPT's reading of the documentation and source code, not checked by us. The questions stand in docs/specs/mcp-worker-trial.md section 4.
+- Tailscale Serve: 'tailscale serve --bg --https=443 http://127.0.0.1:7337', comes back after a restart; private to the tailnet. Host and Authorization pass unchanged in today's code, not promised in the documentation, so the server needs --allow-host <name>.<tailnet>.ts.net. A stream of 5 minutes is not promised. HTTPS is switched on in the admin page under DNS (MagicDNS, HTTPS Certificates); a Mac trusts the certificate; machine and tailnet names appear in a public certificate list.
+- Without anyone logged in: Windows Server 2016 or later yes, with 'tailscale set --unattended=true'; a Mac no.
+- Price: the free Personal plan is for non-commercial use only; the next one, Standard, is listed at 8 US dollars per user and month.
+- Caddy: passes both headers, sends SSE at once, no time limit, all documented; but in ChatGPT's setup it listens on the Tailscale address, so it needs Tailscale as well, plus a company certificate, a name and its renewal.
+- Leader's recommendation: Tailscale Serve on a Windows server. Caddy's one advantage is the long stream, and job_status answers within 25 s at most once PM-813 is in, so a 5-minute stream should not be needed; prove it in the trial with the Mac, and put Caddy in front only if that fails.
+
 ## Found by team claude-swarm-2 (2026-12-30)
 
 - gap: a leader with no file rights can not open a worker with files: its @SPLIT is refused, so the owner's approved files never reach the worker; they should go to it directly from the approval.
