@@ -207,7 +207,7 @@ pub(crate) fn case_exits(closes: &[(String, Vec<String>)], name: &str) -> Value 
     json!(out)
 }
 
-pub const CASE_ASPECTS: &[(&str, &str)] = &[("advisor", "ui-design"), ("knowledge", "task-stage"), ("handover", "task-stage"), ("plan", "task-stage"), ("done", "task-stage")];
+pub const CASE_ASPECTS: &[(&str, &str)] = &[("advisor", "ui-design"), ("knowledge", "task-stage"), ("handover", "task-stage"), ("plan", "task-stage"), ("done", "task-stage"), ("role-philosophy", "task-stage")];
 
 /// Built-in layered skill 'case' from workflow_commands.txt's ## Cases so situational cases live in [L1-Layered] and open/fold via @RULE_GO instead of the legacy [L1-Cases] / @HELP CASE path.
 pub fn layer_core_case_skill(rules_text: Option<&str>) -> Option<Value> {
@@ -366,5 +366,36 @@ mod tests {
         assert_eq!(json!(pos), want[2], "layer_pos_for");
         assert_eq!(json!(layer_words_list(&layer_view(&r, None).1)), want[3], "layer_words_list");
         assert_eq!(json!(layer_rule_key(&json!({"id": "k"}), &r)), want[4]);
+    }
+}
+
+#[cfg(test)]
+mod role_philosophy_tests {
+    use super::*;
+
+    // Comment (decision): owner 2026-12-30 (docs/backlog.md, 'DECIDED, the text of the role philosophy'): the eight sentences go into the rules exactly as they stand, none shortened, merged, dropped or put in other words; this test holds them to that
+    const OWNER: [&str; 8] = [
+        "A single chat, without being told what to do, handles a request by doing everything on its own by default naturally, which means a chat takes all responsibility by itself.",
+        "It switches between responsibilities throughout the time, causing drift.",
+        "Disrupting a workflow cycle (digest requests -> research / probe -> dev) causes drift.",
+        "Assess yourself; if you are overwhelmed, propose a responsibility split or offload.",
+        "A split focuses your responsibility in a specialized area (scope or feature / stage / progress / ...) so you can handle a stream of them.",
+        "A responsibility might also not be lost when it is not mentioned.",
+        "It is just not defined.",
+        "It is best not to list responsibilities exhaustively, but to work naturally until a responsibility enforces an efficient collaboration workflow.",
+    ];
+
+    #[test]
+    fn the_role_philosophy_case_holds_the_owners_eight_sentences_and_its_brief_is_only_its_condition() {
+        let text = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../../workflow_commands.txt")).unwrap();
+        let sk = layer_core_case_skill(Some(&text)).unwrap();
+        let r = sk["rules"].as_array().unwrap().iter().find(|r| r["id"] == "role-philosophy").expect("the case role-philosophy").clone();
+        let brief = &r["layers"][0];
+        assert_eq!(brief["text"], json!(""), "its brief shows no text, only the condition that opens it");
+        let cond = brief["exits"][0]["when"]["words"].as_str().unwrap();
+        assert!(cond.len() <= 160 && !cond.contains("drift"), "{cond}");
+        assert_eq!(brief["exits"][0]["aspect"], json!("task-stage"));
+        let body = r["layers"].as_array().unwrap().iter().map(|l| l["text"].as_str().unwrap_or("")).collect::<Vec<_>>().join(" ");
+        assert_eq!(body.trim(), OWNER.join(" "), "the body is the owner's eight sentences, whole and in order, and nothing else");
     }
 }
