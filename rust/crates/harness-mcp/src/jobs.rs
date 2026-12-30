@@ -956,9 +956,40 @@ impl JobCatalog {
         };
         let jobs = vec![
             JobSpec {
+                name: "plan_check".to_string(),
+                description: Some(
+                    "Check the introspection plan against the mounted game repo in about a second (files only), before the long repo_build; stdout is JSON with ok, mode, errors, warnings and checkedPaths."
+                        .to_string(),
+                ),
+                image: image.clone(),
+                command: vec![
+                    "./node_modules/.bin/tsx".into(),
+                    "scripts/plan-check.ts".into(),
+                    "--repo".into(),
+                    "/repo".into(),
+                ],
+                limits: JobLimits { memory_mb: 2048, cpus: 2.0, pids_limit: 256, timeout_secs: 60, shm_size_mb: None, repo_tmpfs_mb: None },
+                network: false,
+                read_only_mounts: vec![],
+                path_params: vec![
+                    PathParam { name: "plan".into(), flag: Some("--plan".into()), required: true, must_exist: true },
+                ],
+                user: default_non_root_user(),
+                allow_image_default_user: false,
+                env: env.clone(),
+                workdir: "/app".to_string(),
+                read_only_rootfs: true,
+                tmpfs: default_tmpfs_mounts(),
+                mount_repo_ro: true,
+                repo_tmpfs: vec![],
+                path_list_params: vec![],
+                option_params: vec![],
+                check_stdout_json_ok: true,
+            },
+            JobSpec {
                 name: "repo_build".to_string(),
                 description: Some(
-                    "Build the playable bundle from the mounted game repo into the workspace."
+                    "Build the playable bundle from the mounted game repo into the workspace. Run plan_check on the plan first: it finds a bad plan in about a second instead of after this long build."
                         .to_string(),
                 ),
                 image: image.clone(),
