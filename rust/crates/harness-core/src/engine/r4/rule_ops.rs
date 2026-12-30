@@ -207,7 +207,7 @@ pub(crate) fn case_exits(closes: &[(String, Vec<String>)], name: &str) -> Value 
     json!(out)
 }
 
-pub const CASE_ASPECTS: &[(&str, &str)] = &[("advisor", "ui-design"), ("knowledge", "task-stage"), ("handover", "task-stage"), ("plan", "task-stage"), ("done", "task-stage"), ("role-philosophy", "task-stage")];
+pub const CASE_ASPECTS: &[(&str, &str)] = &[("advisor", "ui-design"), ("knowledge", "task-stage"), ("handover", "task-stage"), ("plan", "task-stage"), ("done", "task-stage")];
 
 /// Built-in layered skill 'case' from workflow_commands.txt's ## Cases so situational cases live in [L1-Layered] and open/fold via @RULE_GO instead of the legacy [L1-Cases] / @HELP CASE path.
 pub fn layer_core_case_skill(rules_text: Option<&str>) -> Option<Value> {
@@ -394,7 +394,8 @@ mod role_philosophy_tests {
         assert_eq!(brief["text"], json!(""), "its brief shows no text, only the condition that opens it");
         let cond = brief["exits"][0]["when"]["words"].as_str().unwrap();
         assert!(cond.len() <= 160 && !cond.contains("drift"), "{cond}");
-        assert_eq!(brief["exits"][0]["aspect"], json!("task-stage"));
+        // Comment (constraint): like layered-writing, the case has no CASE_ASPECTS entry: the frozen harness.py gives it none, and case_skill_and_positions_match_python compares the two
+        assert!(brief["exits"][0].get("aspect").is_none());
         let body = r["layers"].as_array().unwrap().iter().map(|l| l["text"].as_str().unwrap_or("")).collect::<Vec<_>>().join(" ");
         assert_eq!(body.trim(), OWNER.join(" "), "the body is the owner's eight sentences, whole and in order, and nothing else");
     }
