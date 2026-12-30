@@ -532,7 +532,7 @@ fn grep_stops_at_2mb_output_with_truncated_flag_and_line() {
         let _ = writeln!(chunk, "{payload}");
     }
     // Three ~1 MB files (each under the 2 MB file limit, 3,000 total lines < 5,000 match limit)
-    // exceed the 2 MB collected output cap.
+    // exceed the 256 KB cap on one answer, even with each long line shown as windows.
     fs::write(run.root.join("f1.txt"), &chunk).unwrap();
     fs::write(run.root.join("f2.txt"), &chunk).unwrap();
     fs::write(run.root.join("f3.txt"), &chunk).unwrap();
@@ -541,7 +541,7 @@ fn grep_stops_at_2mb_output_with_truncated_flag_and_line() {
     assert_eq!(res["truncated"], true);
     let matches = res["total_matches"].as_u64().unwrap();
     assert!(matches > 0 && matches < 3_000, "expected cap before 3000 lines, got {matches}");
-    assert!(res["truncation_reason"].as_str().unwrap().contains("2 MB"));
+    assert!(res["truncation_reason"].as_str().unwrap().contains("stopped at 256 KB, the limit for one answer"));
 }
 
 #[test]
@@ -808,4 +808,49 @@ fn grep_takes_one_glob_as_a_plain_string() {
     assert!(t.contains("a.txt") && !t.contains("b.md"), "{t}");
     let e = call_err(&run, "grep", json!({"pattern": "needle", "globs": 5}));
     assert!(e.contains("e.g.") && e.contains("\"*.json\""), "{e}");
+}
+
+#[test]
+fn a_very_long_line_is_shown_as_windows_and_cut_with_a_column_to_read_on() {
+    let tmp = TempDir::new("long-line");
+    let run = make_run(&tmp.0, "run-1");
+    // One 600,400-char line holding 50 matches, like pla's one-line library.json.
+    let mut line = String::new();
+    for i in 0..50 {
+        line.push_str(&"a".repeat(12_000));
+        let _ = write!(line, "NEEDLE{i:02}");
+    }
+    fs::write(run.root.join("library.json"), &line).unwrap();
+
+    let g = call_ok(&run, "grep", json!({"pattern": "NEEDLE\\d+"}));
+    let t = g["text"].as_str().unwrap();
+    assert!(t.len() < 5_000, "{} chars", t.len());
+    assert_eq!(g["total_parts"], 1);
+    assert_eq!(g["total_matches"], 1);
+    assert_eq!(g["match_count"], 50);
+    assert!(t.contains("library.json:1:12001: [11920 chars before] "), "{t}");
+    assert!(t.contains("NEEDLE00") && t.contains("NEEDLE02") && !t.contains("NEEDLE03"), "{t}");
+    assert!(
+        t.contains("[50 matches in this line of 600400 chars, 3 shown; read on with probe path=\"library.json\" start_line=1 end_line=1 column=47945]"),
+        "{t}"
+    );
+
+    let p = call_ok(&run, "probe", json!({"path": "library.json"}));
+    let pt = p["text"].as_str().unwrap();
+    assert!(pt.chars().count() < 2_300, "{} chars", pt.chars().count());
+    assert!(
+        pt.contains("[line cut: 598400 more chars; read on with probe path=\"library.json\" start_line=1 end_line=1 column=2001]"),
+        "{}",
+        &pt[pt.len() - 200..]
+    );
+    let p2 = call_ok(&run, "probe", json!({"path": "library.json", "start_line": 1, "end_line": 1, "column": 12001}));
+    let pt2 = p2["text"].as_str().unwrap();
+    assert!(pt2.contains("[from column 12001] NEEDLE00"), "{}", &pt2[..80]);
+    assert!(pt2.contains("column=14001]"), "{}", &pt2[pt2.len() - 200..]);
+    assert!(call_err(&run, "probe", json!({"path": "library.json", "column": 0})).contains("column"));
+
+    // A short line is printed whole, as before.
+    fs::write(run.root.join("short.txt"), "one NEEDLE99 two\n").unwrap();
+    let s = call_ok(&run, "grep", json!({"pattern": "NEEDLE99", "globs": "short.txt"}));
+    assert_eq!(s["text"], "short.txt:1: one NEEDLE99 two");
 }

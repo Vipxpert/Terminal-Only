@@ -22,7 +22,12 @@ use walkdir::{DirEntry, WalkDir};
 const MAX_PROBE_BYTES: usize = 10 * 1024 * 1024;
 const MAX_GREP_FILE_BYTES: usize = 2 * 1024 * 1024;
 const MAX_GREP_MATCHES: usize = 5_000;
-const MAX_GREP_OUTPUT_BYTES: usize = 2 * 1024 * 1024;
+const MAX_GREP_OUTPUT_BYTES: usize = 256 * 1024;
+const GREP_LONG_LINE_BYTES: usize = 500;
+const GREP_WINDOW_BYTES: usize = 80;
+const GREP_MAX_WINDOW_BYTES: usize = 400;
+const GREP_WINDOWS_PER_LINE: usize = 3;
+const PROBE_LINE_CHARS: usize = 2_000;
 const MAX_BINARY_NAMES: usize = 50;
 const MAX_VIEW_BYTES: usize = 10 * 1024 * 1024;
 const BINARY_SNIFF_LEN: usize = 8192;
@@ -278,6 +283,11 @@ pub fn tools() -> Vec<Value> {
                         "minimum": 1,
                         "description": "1-based inclusive end line for a line-range read."
                     },
+                    "column": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "description": "1-based character column each line starts from (default 1). A line longer than 2,000 characters is cut and names the column to read on from."
+                    },
                     "all": {
                         "type": "boolean",
                         "description": "Read the entire file (default when no symbol or line range is given)."
@@ -446,7 +456,7 @@ fn is_binary_bytes(bytes: &[u8]) -> bool {
     sniff.contains(&0) || std::str::from_utf8(bytes).is_err()
 }
 
-fn format_numbered_lines(lines: &[String], lo: usize, hi: usize) -> String {
+fn format_numbered_lines(lines: &[String], lo: usize, hi: usize, column: usize, path: &str) -> String {
     if lo >= hi || lines.is_empty() {
         return String::new();
     }
@@ -458,9 +468,94 @@ fn format_numbered_lines(lines: &[String], lo: usize, hi: usize) -> String {
             out.push('\n');
         }
         let line_no = lo + idx + 1;
-        let _ = write!(out, "{line_no:>width$} | {line}");
+        let shown = clip_line(line, column, path, line_no);
+        let _ = write!(out, "{line_no:>width$} | {shown}");
     }
     out
+}
+
+// Comment (decision): one very long line (a minified bundle, a one-line JSON) is shown from `column` for 2,000 characters and says where to read on, so a probe never floods the chat with it (pla: 30 KB from one pack line)
+fn clip_line(line: &str, column: usize, path: &str, line_no: usize) -> String {
+    if column <= 1 && line.len() <= PROBE_LINE_CHARS {
+        return line.to_string();
+    }
+    let skip = column.saturating_sub(1);
+    let start = if skip == 0 {
+        Some(0)
+    } else {
+        line.char_indices().nth(skip).map(|(b, _)| b)
+    };
+    let Some(start) = start else {
+        return format!("[the line has {} chars, fewer than column {column}]", line.chars().count());
+    };
+    let rest = &line[start..];
+    let mut out = String::new();
+    if skip > 0 {
+        let _ = write!(out, "[from column {column}] ");
+    }
+    match rest.char_indices().nth(PROBE_LINE_CHARS).map(|(b, _)| b) {
+        None => out.push_str(rest),
+        Some(end) => {
+            out.push_str(&rest[..end]);
+            let left = rest[end..].chars().count();
+            let next = column.max(1) + PROBE_LINE_CHARS;
+            let _ = write!(
+                out,
+                " [line cut: {left} more chars; read on with probe path=\"{path}\" start_line={line_no} end_line={line_no} column={next}]"
+            );
+        }
+    }
+    out
+}
+
+// Comment (decision): a match in a very long line is shown as a window around it with its column and what was left out, at most 3 windows a line with every match counted, so one line can not flood the answer (pla: 600 KB over 19 pages from one library.json line)
+fn grep_line_entries(file: &str, line_no: usize, line: &str, re: &regex::Regex) -> (usize, Vec<String>) {
+    let spans: Vec<(usize, usize)> = re.find_iter(line).map(|m| (m.start(), m.end())).collect();
+    let count = spans.len().max(1);
+    if line.len() <= GREP_LONG_LINE_BYTES {
+        return (count, vec![format!("{file}:{line_no}: {line}")]);
+    }
+    let line_chars = line.chars().count();
+    let mut out = Vec::new();
+    let mut shown = 0usize;
+    let mut covered_to = 0usize;
+    let mut next_unshown: Option<usize> = None;
+    for &(s, e) in &spans {
+        if s < covered_to {
+            shown += 1;
+            continue;
+        }
+        if out.len() >= GREP_WINDOWS_PER_LINE {
+            next_unshown = Some(s);
+            break;
+        }
+        let mut ws = s.saturating_sub(GREP_WINDOW_BYTES);
+        while !line.is_char_boundary(ws) {
+            ws -= 1;
+        }
+        let mut we = (e + GREP_WINDOW_BYTES).min(line.len()).min(ws + GREP_MAX_WINDOW_BYTES);
+        while we < line.len() && !line.is_char_boundary(we) {
+            we += 1;
+        }
+        let col = line[..s].chars().count() + 1;
+        let before = line[..ws].chars().count();
+        let after = line_chars - before - line[ws..we].chars().count();
+        out.push(format!(
+            "{file}:{line_no}:{col}: [{before} chars before] {} [{after} chars after]",
+            &line[ws..we]
+        ));
+        shown += 1;
+        covered_to = we;
+    }
+    if let Some(s) = next_unshown {
+        let col = line[..s].chars().count() + 1;
+        out.push(format!(
+            "{file}:{line_no}: [{} matches in this line of {line_chars} chars, {shown} shown; read on with probe path=\"{file}\" start_line={line_no} end_line={line_no} column={}]",
+            spans.len(),
+            col.saturating_sub(GREP_WINDOW_BYTES).max(1)
+        ));
+    }
+    (count, out)
 }
 
 fn call_probe(run: &Run, args: &Value) -> Result<Value, String> {
@@ -471,6 +566,10 @@ fn call_probe(run: &Run, args: &Value) -> Result<Value, String> {
     let end_line = opt_usize(map, "end_line")?;
     let all = opt_bool(map, "all")?;
     let cursor = opt_str(map, "cursor")?;
+    let column = opt_usize(map, "column")?.unwrap_or(1);
+    if column == 0 {
+        return Err("probe 'column' must be >= 1".to_string());
+    }
 
     if let Some(cur) = cursor.filter(|c| !c.is_empty()) {
         let page = read_cursor(run, cur)?;
@@ -630,7 +729,7 @@ fn call_probe(run: &Run, args: &Value) -> Result<Value, String> {
     };
 
     let (actual_start, actual_end) = if lo >= hi { (0, 0) } else { (lo + 1, hi) };
-    let formatted = format_numbered_lines(&lines, lo, hi);
+    let formatted = format_numbered_lines(&lines, lo, hi, column, path);
     let page = paginate_text(run, &formatted)?;
 
     if let Some(token) = page
@@ -806,6 +905,7 @@ fn call_grep(run: &Run, args: &Value) -> Result<Value, String> {
     }
 
     let mut match_lines = Vec::new();
+    let mut match_count = 0usize;
     let mut binary_files = Vec::new();
     let mut binary_files_total = 0usize;
     let mut skipped_large_files = 0usize;
@@ -879,12 +979,15 @@ fn call_grep(run: &Run, args: &Value) -> Result<Value, String> {
                         ));
                         break 'walk;
                     }
-                    let formatted_line = format!("{display_rel}:{}: {line}", idx + 1);
+                    let (count, entries) = grep_line_entries(&display_rel, idx + 1, line, &re);
+                    match_count += count;
+                    let formatted_line = entries.join("\n");
                     let added = formatted_line.len() + usize::from(!match_lines.is_empty());
                     if collected_bytes + added > MAX_GREP_OUTPUT_BYTES {
                         truncated = true;
                         truncation_reason = Some(format!(
-                            "grep output truncated: stopped at {MAX_GREP_OUTPUT_BYTES} bytes (2 MB) limit"
+                            "grep output truncated: stopped at {} KB, the limit for one answer; narrow the pattern, path or globs",
+                            MAX_GREP_OUTPUT_BYTES / 1024
                         ));
                         break 'walk;
                     }
@@ -925,6 +1028,7 @@ fn call_grep(run: &Run, args: &Value) -> Result<Value, String> {
 
     Ok(json!({
         "total_matches": total_matches,
+        "match_count": match_count,
         "files_searched": files_searched,
         "skipped_large_files": skipped_large_files,
         "skipped_secret_files": skipped_secret_files,
