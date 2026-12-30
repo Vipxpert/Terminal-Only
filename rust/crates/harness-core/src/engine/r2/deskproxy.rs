@@ -69,11 +69,28 @@ pub fn desk_tab_alive(rec: &Value) -> bool {
     !has(rec, "beat") || fresh_beat
 }
 
+/// Set once this window has handed its tab to newly installed code and only waits for that to end.
+pub static HANDED_OVER: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Whether another process has taken this tab's record over after a restart, so this one's background work is done.
+// Comment (decision): each install leaves the old code of a tab waiting for the new one, and its proxy loop went on asking four times a second whether the new process lives; nine such leftovers since the morning slowed the owner's whole PC (2026-12-30). Until the new code has the record, the old one goes on, so the tab never looks closed in between
+fn taken_over(session: &str, handed_over: bool) -> bool {
+    handed_over && of_another(&obj_or_empty(load_json(Path::new(&desk_tab_path(session)), json!({}))))
+}
+
+/// Whether a tab's record names a process, and not this one.
+fn of_another(rec: &Value) -> bool {
+    let pid = py_int(vget(rec, "pid"));
+    pid != 0 && pid != std::process::id() as i64
+}
+
 /// Keep this tab's record beating every 5 seconds while it is the record's process.
 pub fn desk_beat(session: String) {
-    std::thread::spawn(move || loop {
-        sleep_s(5.0);
-        desk_beat_once(&session);
+    std::thread::spawn(move || {
+        while !taken_over(&session, HANDED_OVER.load(std::sync::atomic::Ordering::Relaxed)) {
+            sleep_s(5.0);
+            desk_beat_once(&session);
+        }
     });
 }
 
@@ -285,9 +302,11 @@ pub fn desk_proxy_serve_once(session: &str) -> i64 {
 
 /// Run desk_proxy_serve_once in a background thread inside the desk tab.
 pub fn desk_proxy_worker(session: String) {
-    std::thread::spawn(move || loop {
-        desk_proxy_serve_once(&session);
-        sleep_s(0.25);
+    std::thread::spawn(move || {
+        while !taken_over(&session, HANDED_OVER.load(std::sync::atomic::Ordering::Relaxed)) {
+            desk_proxy_serve_once(&session);
+            sleep_s(0.25);
+        }
     });
 }
 
@@ -394,5 +413,8 @@ mod tests {
         assert!(desk_tab_alive(&json!({"pid": me, "beat": now()})));
         assert!(!desk_tab_alive(&json!({"pid": me, "beat": now() - 60.0})));
         assert_eq!(last_chars("abcdef", 3), "def");
+        // Comment: a replaced tab goes on until the new process has the record, then stops; a tab that was not replaced never stops
+        assert!(!of_another(&json!({})) && !of_another(&json!({"pid": me})) && of_another(&json!({"pid": me as i64 + 4})));
+        assert!(!taken_over("no such session", false) && !taken_over("no such session", true));
     }
 }

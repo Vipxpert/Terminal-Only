@@ -264,12 +264,24 @@ pub fn pid_alive(pid: i64) -> bool {
     if pid == 0 {
         return false;
     }
-    if cfg!(windows) {
-        let mut c = std::process::Command::new("tasklist");
-        c.args(["/FI", &format!("PID eq {pid}"), "/NH"]).stdin(std::process::Stdio::null()).stderr(std::process::Stdio::null());
-        let Some((_, out)) = run_timeout(&mut c, 30.0) else { return false };
-        let out = String::from_utf8_lossy(&out);
-        return regex::Regex::new(&format!(r"\b{pid}\b")).map(|r| r.is_match(&out)).unwrap_or(false);
+    // Comment (decision): this asked tasklist, a whole program per question; the worker windows ask every second for every worker, so 243 of them started in 12 s and the Windows service that answers them (WmiPrvSE) used 3 of 16 cores all day (measured on the owner's PC, 2026-12-30); the system call starts nothing
+    #[cfg(windows)]
+    {
+        const QUERY_LIMITED: u32 = 0x1000;
+        const STILL_ACTIVE: u32 = 259;
+        const ACCESS_DENIED: i32 = 5;
+        let Ok(id) = u32::try_from(pid) else { return false };
+        unsafe {
+            let h = win::OpenProcess(QUERY_LIMITED, 0, id);
+            if h.is_null() {
+                // Comment (constraint): a program of another user or outside a host's sandbox may not be opened, but it runs; an id nobody has gives another error
+                return std::io::Error::last_os_error().raw_os_error() == Some(ACCESS_DENIED);
+            }
+            let mut code = 0u32;
+            let known = win::GetExitCodeProcess(h, &mut code) != 0;
+            win::CloseHandle(h);
+            return !known || code == STILL_ACTIVE;
+        }
     }
     #[cfg(unix)]
     {
@@ -415,5 +427,17 @@ mod tests {
     fn pid_alive_sees_self_and_rejects_zero() {
         assert!(pid_alive(std::process::id() as i64));
         assert!(!pid_alive(0));
+        assert!(!pid_alive(-5));
+        // Comment: the test program itself, asked only to list its tests, stands in for any program that ends on its own
+        let mut child = std::process::Command::new(std::env::current_exe().unwrap()).arg("--list").stdout(std::process::Stdio::null()).spawn().unwrap();
+        let id = child.id() as i64;
+        child.wait().unwrap();
+        drop(child);
+        assert!(!pid_alive(id), "a program that has ended");
+        let t0 = std::time::Instant::now();
+        for _ in 0..500 {
+            assert!(pid_alive(std::process::id() as i64));
+        }
+        assert!(t0.elapsed().as_secs() < 5, "500 questions took {:?}: does each one start a program?", t0.elapsed());
     }
 }

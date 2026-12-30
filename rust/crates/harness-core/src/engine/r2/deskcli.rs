@@ -124,6 +124,7 @@ pub fn desk_cli() {
 // Comment (constraint): a restart runs the new code as a child, not os.execv: on Windows execv ends this process, and a Windows Terminal tab closes when its first process ends
 // Comment (decision): another project's tab ended with exit code 1 while a keep installed the harness (2026-12-10): the tab saw the new file while it was still being written; the restart waits until the file stops changing, and a start that fails within seconds is tried again
 pub fn run_new_code(args: &[String], failed: &mut dyn FnMut(&str)) -> (i64, f64) {
+    crate::engine::r2::deskproxy::HANDED_OVER.store(true, std::sync::atomic::Ordering::Relaxed);
     start_until_it_runs(60.0, 1.0, || {
         let mut last: Option<Value> = None;
         for _ in 0..20 {
