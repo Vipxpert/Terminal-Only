@@ -91,10 +91,8 @@ pub fn page_output(text: &str, spool: &str, budget: Option<usize>, force: bool, 
         }
         if !moved.is_empty() {
             let mj = moved.concat();
-            // Comment (invariant): a second handshake (menu 1 again, @HANDSHAKE) defers the same sections; the spool keeps one copy
-            if !spool.contains(&mj) {
-                spool = mj.clone() + &spool;
-            }
+            // Comment (invariant): a second handshake (menu 1 again, @HANDSHAKE) defers the same sections; the spool keeps one copy, also of a brief part of which is still waiting (2026-12-30: the whole-block comparison queued it whole again)
+            spool = crate::engine::r1::tee::drop_had(&mj, &spool, &Default::default(), false) + &spool;
             kept.insert(note_at.unwrap_or(0), format!("=== BRIEF HELD BACK: the syntax card and the workflow ({} characters) would push this output past the host's limit (about 30,000 characters, past which only a short preview reaches you), so they come in parts with your next runs; the standing rules are in this output's footer ===\n", clen(&mj)));
             text = kept.concat();
         }
@@ -109,6 +107,12 @@ pub fn page_output(text: &str, spool: &str, budget: Option<usize>, force: bool, 
             p.truncate(p.rfind('\n').unwrap() + 1);
         }
         spool = spool[p.len()..].to_string();
+        // Comment (decision): owner, 2026-12-30 (S-12485 to S-12493): right after a compaction the notes and the session lists came whole twice in a row, since the part riding on a run was put in front of that run's own footer, which prints them again; a riding part this same output already holds is left out
+        // Comment (constraint): leader, PM-818: only inside one output, never because an earlier run printed it, since a run the host moved to the background reaches the chat only as "it ended"; what waits for a later run is never shortened
+        let p = crate::engine::r1::tee::drop_had(&p, &text, &Default::default(), false);
+        if p.trim().is_empty() {
+            return (text, spool);
+        }
         let head = format!(
             "=== BRIEF, CONTINUED (held back to keep each output under the host's limit; {}) ===\n",
             if !spool.is_empty() { format!("{} characters still come with your next runs", clen(&spool)) } else { "this is its last part".into() }
@@ -180,28 +184,75 @@ pub fn print_more() {
     if !data.is_object() {
         data = json!({});
     }
-    let more = vtext(vget(&data, "more"));
+    let out = more_part(&mut data);
+    let _ = save_json(Path::new(&path), &data);
+    println!("{}", out.strip_suffix('\n').unwrap_or(&out));
+}
+
+/// What @MORE prints, from this chat's saved spool data, which it updates to what is left.
+pub fn more_part(data: &mut Value) -> String {
+    use crate::engine::r1::tee::{drop_had, seen_parts};
+    let at_line = |s: &str, n: usize| {
+        let mut p = cprefix(s, n).to_string();
+        if clen(&p) < clen(s) && p.contains('\n') {
+            p.truncate(p.rfind('\n').unwrap() + 1);
+        }
+        p
+    };
+    // Comment (decision): owner, 2026-12-30: one @MORE gave PM-631 whole several times, and 385814 characters of old cut results waited while the rules the chat needed stayed behind them; what the chat was given whole since its last full rules print is left out, and the rules, notes and goal still held back come first
+    let seen = seen_parts(data);
+    // Comment (constraint): leader, PM-818: a part is left out only as a repeat inside this @MORE's own output, or when the chat is known to have read it (note_printed); what waits for a later @MORE is never shortened
+    let more = vtext(vget(data, "more"));
+    // Comment (constraint): a held brief (the syntax card, the workflow) leads the held text with no heading and keeps riding on the runs' footers as before (brief_size_held_output); the rules, notes and footer lines moved on follow under their heading lines, and only those come first here
+    let all = vtext(vget(data, "text"));
+    let at = ["=== FOOTER, CONTINUED", "=== STANDING RULES, CONTINUED"].iter().filter_map(|h| if all.starts_with(h) { Some(0) } else { all.find(&format!("\n{h}")).map(|i| i + 1) }).min().unwrap_or(all.len());
+    let brief = all[..at].to_string();
+    let held = all[at..].to_string();
+    let (mut out, mut room, mut given) = (String::new(), MORE_PART, String::new());
+    if !held.is_empty() {
+        let h = at_line(&held, MORE_PART);
+        let left = held[h.len()..].to_string();
+        given = drop_had(&h, "", &seen, true);
+        if !given.trim().is_empty() {
+            out.push_str(&format!(
+                "\n=== BRIEF, CONTINUED (held back to keep each output under the host's limit, and given before the cut results; {}) ===\n{}{}",
+                if !left.is_empty() { format!("{} characters still come with your next runs", clen(&left)) } else { "this is its last part".into() },
+                given,
+                if given.ends_with('\n') { "" } else { "\n" }
+            ));
+        }
+        room = room.saturating_sub(clen(&h));
+        data["text"] = Value::String(brief + &left);
+    }
     if more.is_empty() {
-        println!("\n=== MORE: nothing waits; no run's results were cut ===");
-        return;
+        data["more"] = Value::String(String::new());
+        out.push_str("\n=== MORE: nothing waits; no run's results were cut ===\n");
+        return out;
     }
-    let mut part = cprefix(&more, MORE_PART).to_string();
-    if clen(&part) < clen(&more) && part.contains('\n') {
-        part.truncate(part.rfind('\n').unwrap() + 1);
-    }
+    let part = if room >= 2000 { at_line(&more, room) } else { String::new() };
     let left = more[part.len()..].to_string();
     data["more"] = Value::String(left.clone());
-    let _ = save_json(Path::new(&path), &data);
-    println!(
-        "\n=== MORE ({}) ===",
-        if !left.is_empty() { format!("{} characters still wait: send @MORE again", clen(&left)) } else { "this is the last part".into() }
-    );
-    println!("{}", part.trim_end_matches('\n'));
+    let part = drop_had(&part, &given, &seen, true);
+    out.push_str(&format!(
+        "\n=== MORE ({}) ===\n{}\n",
+        if !left.is_empty() { format!("{} characters still wait: send @MORE again", clen(&left)) } else { "this is the last part".into() },
+        part.trim_end_matches('\n')
+    ));
+    out
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // r2/output.rs compared the whole deferred brief with the spool, so a brief deferred again while part of an earlier copy still waited was queued whole once more
+    #[test]
+    fn a_brief_deferred_again_queues_only_what_does_not_wait_yet() {
+        let text = "=== RUN ===\n=== SYNTAX CARD\n  @PROBE one\n[L1-A] a\n[L1-B] b\n=== THIS SESSION: s ===\n";
+        let (_, spool) = page_output(text, "[L1-B] b\n", Some(40), false, true);
+        assert_eq!(spool.matches("[L1-B] b").count(), 1, "{spool}");
+        assert!(spool.contains("[L1-A] a") && spool.contains("@PROBE one"), "{spool}");
+    }
 
     #[test]
     fn page_output_moves_brief_and_feeds_parts() {
