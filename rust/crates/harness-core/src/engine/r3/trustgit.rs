@@ -44,7 +44,93 @@ fn last_line(err: &str, out: &str, rc: i32) -> String {
     if s.is_empty() { format!("exit code {rc}") } else { s.lines().last().unwrap_or("").to_string() }
 }
 
-/// A trusted chat's @GIT_PULL: fast-forward the checkpoint (and the user's branch it started from) to that branch's upstream while it holds no commits of its own; 'merge' merges a clean divergence. -> True when pulled or already up to date.
+/// Resolved upstream target for a trust checkpoint's base branch.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct BaseUpstream {
+    up: String,
+    inferred: bool,
+    note: Option<String>,
+}
+
+/// Remote to check for `<remote>/<base>` when `base` has no upstream set: `branch.<base>.remote`, else `origin` if present, else the sole configured remote.
+fn fallback_remote(base: &str) -> Option<String> {
+    let (rc, r, _) = run_git(&["config", &format!("branch.{base}.remote")]);
+    if rc == 0 {
+        let r = r.trim();
+        if !r.is_empty() && r != "." {
+            return Some(r.to_string());
+        }
+    }
+    let (rc, out, _) = run_git(&["remote"]);
+    if rc != 0 {
+        return None;
+    }
+    let remotes: Vec<String> = out.lines().map(str::trim).filter(|l| !l.is_empty()).map(String::from).collect();
+    if remotes.iter().any(|r| r == "origin") {
+        Some("origin".to_string())
+    } else if remotes.len() == 1 {
+        Some(remotes[0].clone())
+    } else {
+        None
+    }
+}
+
+/// Remote name for a configured upstream ref `cfg_up` of `base`: `branch.<base>.remote`, else the prefix before `/`, else `fallback_remote`.
+fn remote_of(base: &str, cfg_up: &str) -> Option<String> {
+    let (rc, r, _) = run_git(&["config", &format!("branch.{base}.remote")]);
+    if rc == 0 {
+        let r = r.trim();
+        if !r.is_empty() && r != "." {
+            return Some(r.to_string());
+        }
+        if r == "." {
+            return fallback_remote(base);
+        }
+    }
+    cfg_up.split_once('/').map(|(r, _)| r.to_string()).filter(|r| !r.is_empty()).or_else(|| fallback_remote(base))
+}
+
+/// Pick the remote-tracking branch for checkpoint base branch `base` after fetching `remote`.
+// Comment (decision): 2026-12-30: a local branch created from origin/main (e.g. cli-redesign) keeps branch.<base>.merge=refs/heads/main even after origin/<base> is pushed from another computer, so {base}@{u} reported "already up to date with origin/main" while origin/<base> had 110 new commits; prefer <remote>/<base> whenever it exists on the remote, fall back to {base}@{u} when it does not, and never move refs/heads/<base> when pulling from an inferred remote branch
+fn resolve_base_upstream(base: &str, remote: &str, cfg_up: Option<&str>) -> Result<BaseUpstream, String> {
+    let same = format!("{remote}/{base}");
+    let same_exists = run_git(&["rev-parse", "--verify", "--quiet", &format!("refs/remotes/{same}")]).0 == 0;
+    match cfg_up {
+        Some(u) if u == same => Ok(BaseUpstream { up: u.to_string(), inferred: false, note: None }),
+        Some(u) if same_exists => Ok(BaseUpstream {
+            up: same.clone(),
+            inferred: true,
+            note: Some(format!("{base} tracks {u}, comparing with remote branch {same} instead")),
+        }),
+        Some(u) => Ok(BaseUpstream {
+            up: u.to_string(),
+            inferred: false,
+            note: Some(format!("no remote branch {same} exists; comparing with {u} (the upstream of {base})")),
+        }),
+        None if same_exists => Ok(BaseUpstream {
+            up: same.clone(),
+            inferred: true,
+            note: Some(format!("{base} has no upstream set; comparing with remote branch {same}")),
+        }),
+        None => Err(format!("the user's branch {base} has no upstream to pull from and no remote branch {same} exists")),
+    }
+}
+
+/// Read-only upstream lookup for a checkpoint's base branch (no fetch): prefers `<remote>/<base>` when fetched, else `{base}@{u}`.
+pub fn checkpoint_base_upstream(base: &str) -> Option<String> {
+    let (rc_u, raw_up, _) = run_git(&["rev-parse", "--abbrev-ref", "--symbolic-full-name", &format!("{base}@{{u}}")]);
+    let cfg_up = if rc_u == 0 && !raw_up.trim().is_empty() { Some(raw_up.trim().to_string()) } else { None };
+    let remote = match &cfg_up {
+        Some(u) => remote_of(base, u),
+        None => fallback_remote(base),
+    };
+    match remote {
+        Some(r) => resolve_base_upstream(base, &r, cfg_up.as_deref()).ok().map(|b| b.up),
+        None => cfg_up,
+    }
+}
+
+/// A trusted chat's @GIT_PULL: fast-forward the checkpoint to its base branch's upstream (or `<remote>/<base>` when present) while it holds no commits of its own; 'merge' merges a clean divergence. -> True when pulled or already up to date.
 pub fn trusted_pull(t: &mut Value, mode: &str) -> bool {
     crate::engine::r1::footer_git::upstream_forget();
     let mut cp = vget(t, "checkpoint").clone();
@@ -53,18 +139,38 @@ pub fn trusted_pull(t: &mut Value, mode: &str) -> bool {
         println!("  [PULL REFUSED] this trusted chat has no checkpoint branch to pull into. Nothing changed.");
         return false;
     }
-    let (rc, up, _) = run_git(&["rev-parse", "--abbrev-ref", "--symbolic-full-name", &format!("{base}@{{u}}")]);
-    let why = if rc != 0 { format!("the user's branch {base} has no upstream to pull from") } else { repo_guard("pulling", None, None) };
+    let (rc_u, raw_up, _) = run_git(&["rev-parse", "--abbrev-ref", "--symbolic-full-name", &format!("{base}@{{u}}")]);
+    let cfg_up = if rc_u == 0 && !raw_up.trim().is_empty() { Some(raw_up.trim().to_string()) } else { None };
+    let remote = match &cfg_up {
+        Some(u) => remote_of(&base, u),
+        None => fallback_remote(&base),
+    };
+    let why = match &remote {
+        None => format!("the user's branch {base} has no upstream to pull from and no remote is configured to check for {base}"),
+        Some(_) => repo_guard("pulling", None, None),
+    };
     if !why.is_empty() {
         println!("  [PULL REFUSED] {why}. Nothing changed.");
         return false;
     }
-    let remote = up.split('/').next().unwrap_or("").to_string();
+    let remote = remote.unwrap();
+    let fetch_label = cfg_up.clone().unwrap_or_else(|| format!("{remote}/{base}"));
     let (rc, out, err) = run_git_network(&["fetch", "--quiet", &remote], Some(60.0), None);
     if rc != 0 {
-        println!("  [PULL FAILED] could not fetch {up}: {}. Nothing changed.", last_line(&err, &out, rc));
+        println!("  [PULL FAILED] could not fetch {fetch_label}: {}. Nothing changed.", last_line(&err, &out, rc));
         return false;
     }
+    let resolved = match resolve_base_upstream(&base, &remote, cfg_up.as_deref()) {
+        Ok(r) => r,
+        Err(why) => {
+            println!("  [PULL REFUSED] {why}. Nothing changed.");
+            return false;
+        }
+    };
+    if let Some(note) = &resolved.note {
+        println!("  ({note})");
+    }
+    let up = resolved.up;
     let (ahead, behind) = count_pair(&format!("HEAD...{up}"));
     if behind == 0 {
         println!("  [PULL] already up to date with {up}");
@@ -74,7 +180,7 @@ pub fn trusted_pull(t: &mut Value, mode: &str) -> bool {
     let own = run_git(&["log", "--format=%h", &format!("{base_sha}..HEAD")]).1.split_whitespace().count();
     // Comment (invariant): the review lists base_sha..checkpoint as the chat's work, so a trusted pull runs only while that range is empty and then moves base_sha to the new head; pulling onto the chat's own commits would mix the user's commits into what they review, so it waits for the user
     if own > 0 {
-        return memory_pull(t, cp, &base, &base_sha, &up, own, behind);
+        return memory_pull(t, cp, &base, &base_sha, &up, own, behind, resolved.inferred);
     }
     if ahead > 0 {
         let (rc, out, _) = run_git(&["merge-tree", "--write-tree", "--name-only", "HEAD", &up]);
@@ -100,12 +206,12 @@ pub fn trusted_pull(t: &mut Value, mode: &str) -> bool {
     let (rc, out, err) = if ahead > 0 { run_git(&["merge", "--no-edit", &up]) } else { run_git(&["merge", "--ff-only", &up]) };
     let tokens_note = if truthy(&parked) { unpark_tokens(&parked, rc == 0) } else { String::new() };
     if rc != 0 {
-        println!("  [PULL FAILED] {}. Nothing changed.", last_line(&err, &out, rc));
+        println!("  [PULL FAILED] could not pull {up}: {}. Nothing changed.", last_line(&err, &out, rc));
         return false;
     }
     let head = run_git(&["rev-parse", "HEAD"]).1.trim().to_string();
-    // Comment (decision): the user's branch moves too (only from the commit the checkpoint started at), so a discard in --trust review does not drop the user's own pulled commits
-    let moved = run_git(&["update-ref", &format!("refs/heads/{base}"), &head, &base_sha]).0 == 0;
+    // Comment (decision): when pulling from base's explicitly configured upstream, the user's branch moves too (only from the commit the checkpoint started at) so a discard in --trust review does not drop pulled commits; when pulling from an inferred same-name remote branch, never move the user's base branch itself
+    let moved = !resolved.inferred && run_git(&["update-ref", &format!("refs/heads/{base}"), &head, &base_sha]).0 == 0;
     cp["base_sha"] = json!(head);
     t["checkpoint"] = cp.clone();
     save_trust(&trust_key(), Some(t.clone()));
@@ -126,14 +232,15 @@ pub fn memory_only(base: &str, head: &str) -> bool {
 
 /// A trusted pull while the checkpoint holds `own` commits of its own: when they change only memory files, upstream is merged into the checkpoint and the user's branch moves only to the upstream commit itself, by fast-forward. -> True when pulled.
 // Comment (decision): PM-469 (cli-redesign, 2026-12-24): the harness's notes and tokens commits made every trusted pull wait for a review; nothing may move the user's branch onto a commit they have not reviewed, notes included, so the memory commits stay on the checkpoint and base_sha becomes the upstream commit: the review and unreviewed_for still count them, and the pulled commits (ancestors of base_sha) are not shown as the chat's work
-fn memory_pull(t: &mut Value, mut cp: Value, base: &str, base_sha: &str, up: &str, own: usize, behind: i64) -> bool {
+fn memory_pull(t: &mut Value, mut cp: Value, base: &str, base_sha: &str, up: &str, own: usize, behind: i64, inferred: bool) -> bool {
     if !memory_only(base_sha, "HEAD") {
-        println!("  [PULL REFUSED] this checkpoint already holds {own} commit(s) of its own, so pulling now would mix the user's commits into what they review. Nothing changed: tell the user, who keeps the work in --trust review (p keeps and pushes it), then the chat pulls.");
+        println!("  [PULL REFUSED] this checkpoint already holds {own} commit(s) of its own, so pulling {up} now would mix the user's commits into what they review. Nothing changed: tell the user, who keeps the work in --trust review (p keeps and pushes it), then the chat pulls.");
         return false;
     }
     let up_sha = run_git(&["rev-parse", up]).1.trim().to_string();
     let base_now = run_git(&["rev-parse", &format!("refs/heads/{base}")]).1.trim().to_string();
-    if base_now != base_sha || run_git(&["merge-base", "--is-ancestor", base_sha, &up_sha]).0 != 0 {
+    let base_ok = inferred || base_now == base_sha;
+    if !base_ok || run_git(&["merge-base", "--is-ancestor", base_sha, &up_sha]).0 != 0 {
         println!("  [PULL REFUSED] this checkpoint's {own} commit(s) of its own change only the harness's memory files, but {base} cannot fast-forward to {up}. Nothing changed: tell the user, who keeps the work in --trust review or merges at their terminal.");
         return false;
     }
@@ -149,10 +256,10 @@ fn memory_pull(t: &mut Value, mut cp: Value, base: &str, base_sha: &str, up: &st
     let (rc, out, err) = run_git(&["merge", "--no-edit", "-m", &msg, &up_sha]);
     let tokens_note = if truthy(&parked) { unpark_tokens(&parked, rc == 0) } else { String::new() };
     if rc != 0 {
-        println!("  [PULL FAILED] {}. Nothing changed.", last_line(&err, &out, rc));
+        println!("  [PULL FAILED] could not pull {up}: {}. Nothing changed.", last_line(&err, &out, rc));
         return false;
     }
-    let moved = run_git(&["update-ref", &format!("refs/heads/{base}"), &up_sha, base_sha]).0 == 0;
+    let moved = !inferred && run_git(&["update-ref", &format!("refs/heads/{base}"), &up_sha, base_sha]).0 == 0;
     cp["base_sha"] = json!(up_sha);
     t["checkpoint"] = cp.clone();
     save_trust(&trust_key(), Some(t.clone()));
@@ -424,5 +531,174 @@ mod tests {
         assert!(!code.0 && code.3 == "base" && code.1.contains("own: c.txt") && code.1.contains("own: .terminal-only"), "any other file: today's refusal, nothing moved: {code:?}");
         assert!(!diverged.0 && diverged.3 == "base", "a base that cannot fast-forward: refused: {diverged:?}");
         assert!(!clash.0 && clash.3 == "base" && clash.1.contains("own: .terminal-only"), "a merge that is not clean: refused: {clash:?}");
+    }
+
+    /// trusted_pull on a checkpoint started from a non-main branch: prefers origin/<base> when base tracks origin/main or has no upstream, supports clean merge, refuses conflicts, never moves base or pushes, and falls back when no such remote branch exists.
+    #[test]
+    fn a_checkpoint_pull_uses_base_branch_remote() {
+        let _g = crate::engine::suite_ports::SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+        let root = std::env::temp_dir().join(format!("lh-cppull-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let prev_cwd = std::env::current_dir().unwrap();
+        let prev_home = std::env::var("LLM_HARNESS_HOME").ok();
+        let git = |d: &Path, a: &[&str]| -> String {
+            let o = Command::new("git").current_dir(d).args(a).output().unwrap();
+            assert!(o.status.success(), "git {a:?}: {}", String::from_utf8_lossy(&o.stderr));
+            String::from_utf8_lossy(&o.stdout).trim().to_string()
+        };
+        let write = |d: &Path, f: &str, s: &str| {
+            let p = d.join(f);
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::write(p, s).unwrap();
+        };
+        let setup = |case: &str| -> (std::path::PathBuf, std::path::PathBuf, std::path::PathBuf, std::path::PathBuf) {
+            let r = root.join(case);
+            std::fs::create_dir_all(&r).unwrap();
+            let (bare, ws, other, home) = (r.join("remote.git"), r.join("ws"), r.join("other"), r.join("home"));
+            std::fs::create_dir_all(&home).unwrap();
+            git(&r, &["init", "-q", "--bare", "-b", "main", &bare.to_string_lossy()]);
+            git(&r, &["clone", "-q", &bare.to_string_lossy(), &ws.to_string_lossy()]);
+            git(&ws, &["config", "user.email", "t@example.com"]);
+            git(&ws, &["config", "user.name", "T"]);
+            let _ = Command::new("git").current_dir(&ws).args(["checkout", "-q", "-B", "main"]).output();
+            write(&ws, "a.txt", "one\n");
+            git(&ws, &["add", "-A"]);
+            git(&ws, &["commit", "-q", "-m", "init"]);
+            git(&ws, &["push", "-q", "-u", "origin", "main"]);
+            git(&r, &["clone", "-q", &bare.to_string_lossy(), &other.to_string_lossy()]);
+            git(&other, &["config", "user.email", "o@example.com"]);
+            git(&other, &["config", "user.name", "O"]);
+            (bare, ws, other, home)
+        };
+
+        // 1. Base cli-redesign tracks origin/main while origin/cli-redesign has commits from another computer.
+        {
+            let (bare, ws, other, home) = setup("tracks_main");
+            git(&ws, &["checkout", "-q", "-b", "cli-redesign", "--track", "origin/main"]);
+            let base_sha = git(&ws, &["rev-parse", "HEAD"]);
+            git(&ws, &["checkout", "-q", "-b", "trust/s1"]);
+            git(&other, &["checkout", "-q", "-b", "cli-redesign"]);
+            write(&other, "from_home.txt", "home\n");
+            git(&other, &["add", "-A"]);
+            git(&other, &["commit", "-q", "-m", "feat: from home"]);
+            git(&other, &["push", "-q", "origin", "cli-redesign"]);
+            let remote_sha = git(&bare, &["rev-parse", "refs/heads/cli-redesign"]);
+            std::env::set_var("LLM_HARNESS_HOME", &home);
+            crate::engine::r4::workspace::enter_workspace(Some(&ws.to_string_lossy()));
+            std::env::set_current_dir(&ws).unwrap();
+            let mut t = json!({"checkpoint": {"branch": "trust/s1", "base_branch": "cli-redesign", "base_sha": base_sha}});
+            assert!(trusted_pull(&mut t, ""), "pulls origin/cli-redesign even when cli-redesign tracks origin/main");
+            assert!(ws.join("from_home.txt").exists(), "pulled commit reached checkpoint");
+            assert_eq!(git(&ws, &["rev-parse", "refs/heads/cli-redesign"]), base_sha, "base branch itself did not move");
+            assert_eq!(git(&bare, &["rev-parse", "refs/heads/cli-redesign"]), remote_sha, "pull never pushed");
+            assert_eq!(checkpoint_base_upstream("cli-redesign").as_deref(), Some("origin/cli-redesign"));
+            let _ = std::env::set_current_dir(&prev_cwd);
+        }
+
+        // 2. Base cli-redesign has no upstream set, origin/cli-redesign exists (fast-forward).
+        {
+            let (bare, ws, other, home) = setup("no_upstream");
+            git(&ws, &["checkout", "-q", "-b", "cli-redesign", "--no-track"]);
+            let base_sha = git(&ws, &["rev-parse", "HEAD"]);
+            git(&ws, &["checkout", "-q", "-b", "trust/s1"]);
+            git(&other, &["checkout", "-q", "-b", "cli-redesign"]);
+            write(&other, "remote.txt", "r\n");
+            git(&other, &["add", "-A"]);
+            git(&other, &["commit", "-q", "-m", "feat: remote"]);
+            git(&other, &["push", "-q", "origin", "cli-redesign"]);
+            let remote_sha = git(&bare, &["rev-parse", "refs/heads/cli-redesign"]);
+            std::env::set_var("LLM_HARNESS_HOME", &home);
+            crate::engine::r4::workspace::enter_workspace(Some(&ws.to_string_lossy()));
+            std::env::set_current_dir(&ws).unwrap();
+            let mut t = json!({"checkpoint": {"branch": "trust/s1", "base_branch": "cli-redesign", "base_sha": base_sha}});
+            assert!(trusted_pull(&mut t, ""), "pulls origin/cli-redesign when base has no upstream");
+            assert!(ws.join("remote.txt").exists());
+            assert_eq!(git(&ws, &["rev-parse", "refs/heads/cli-redesign"]), base_sha, "base branch itself did not move");
+            assert_eq!(git(&bare, &["rev-parse", "refs/heads/cli-redesign"]), remote_sha);
+            let _ = std::env::set_current_dir(&prev_cwd);
+        }
+
+        // 3. Diverged clean merge requires '@GIT_PULL merge', never moves base; conflicting merge is refused.
+        {
+            let (_bare, ws, other, home) = setup("merge_clean");
+            git(&ws, &["checkout", "-q", "-b", "cli-redesign", "--no-track"]);
+            write(&ws, "local.txt", "l\n");
+            git(&ws, &["add", "-A"]);
+            git(&ws, &["commit", "-q", "-m", "local"]);
+            let base_sha = git(&ws, &["rev-parse", "HEAD"]);
+            git(&ws, &["checkout", "-q", "-b", "trust/s1"]);
+            git(&other, &["checkout", "-q", "-b", "cli-redesign"]);
+            write(&other, "other.txt", "o\n");
+            git(&other, &["add", "-A"]);
+            git(&other, &["commit", "-q", "-m", "other"]);
+            git(&other, &["push", "-q", "origin", "cli-redesign"]);
+            std::env::set_var("LLM_HARNESS_HOME", &home);
+            crate::engine::r4::workspace::enter_workspace(Some(&ws.to_string_lossy()));
+            std::env::set_current_dir(&ws).unwrap();
+            let mut t = json!({"checkpoint": {"branch": "trust/s1", "base_branch": "cli-redesign", "base_sha": base_sha}});
+            assert!(!trusted_pull(&mut t, ""), "plain pull refuses diverged branch");
+            assert!(!ws.join("other.txt").exists());
+            assert!(trusted_pull(&mut t, "merge"), "merge mode cleanly merges origin/cli-redesign");
+            assert!(ws.join("other.txt").exists() && ws.join("local.txt").exists());
+            assert_eq!(git(&ws, &["rev-parse", "refs/heads/cli-redesign"]), base_sha, "base branch itself did not move");
+            let _ = std::env::set_current_dir(&prev_cwd);
+        }
+
+        {
+            let (_bare, ws, other, home) = setup("merge_conflict");
+            git(&ws, &["checkout", "-q", "-b", "cli-redesign", "--no-track"]);
+            write(&ws, "a.txt", "local side\n");
+            git(&ws, &["commit", "-q", "-am", "local side"]);
+            let base_sha = git(&ws, &["rev-parse", "HEAD"]);
+            git(&ws, &["checkout", "-q", "-b", "trust/s1"]);
+            git(&other, &["checkout", "-q", "-b", "cli-redesign"]);
+            write(&other, "a.txt", "remote side\n");
+            git(&other, &["commit", "-q", "-am", "remote side"]);
+            git(&other, &["push", "-q", "origin", "cli-redesign"]);
+            std::env::set_var("LLM_HARNESS_HOME", &home);
+            crate::engine::r4::workspace::enter_workspace(Some(&ws.to_string_lossy()));
+            std::env::set_current_dir(&ws).unwrap();
+            let mut t = json!({"checkpoint": {"branch": "trust/s1", "base_branch": "cli-redesign", "base_sha": base_sha}});
+            assert!(!trusted_pull(&mut t, "merge"), "conflicting merge is refused");
+            assert_eq!(std::fs::read_to_string(ws.join("a.txt")).unwrap().replace('\r', ""), "local side\n");
+            assert_eq!(git(&ws, &["rev-parse", "refs/heads/cli-redesign"]), base_sha);
+            let _ = std::env::set_current_dir(&prev_cwd);
+        }
+
+        // 4. No remote branch of the same name: refuses when no upstream, falls back to configured upstream when set.
+        {
+            let (_bare, ws, other, home) = setup("missing_remote");
+            git(&ws, &["checkout", "-q", "-b", "local-only", "--no-track"]);
+            let base_sha = git(&ws, &["rev-parse", "HEAD"]);
+            git(&ws, &["checkout", "-q", "-b", "trust/s1"]);
+            std::env::set_var("LLM_HARNESS_HOME", &home);
+            crate::engine::r4::workspace::enter_workspace(Some(&ws.to_string_lossy()));
+            std::env::set_current_dir(&ws).unwrap();
+            let mut t = json!({"checkpoint": {"branch": "trust/s1", "base_branch": "local-only", "base_sha": base_sha}});
+            assert!(!trusted_pull(&mut t, ""), "missing remote branch without upstream is refused");
+            let err = resolve_base_upstream("local-only", "origin", None).unwrap_err();
+            assert!(err.contains("origin/local-only"), "error names missing remote branch: {err}");
+
+            git(&ws, &["checkout", "-q", "-b", "local-tracked", "--track", "origin/main"]);
+            let base2 = git(&ws, &["rev-parse", "HEAD"]);
+            git(&ws, &["checkout", "-q", "-b", "trust/s2"]);
+            write(&other, "main_edit.txt", "m\n");
+            git(&other, &["add", "-A"]);
+            git(&other, &["commit", "-q", "-m", "main edit"]);
+            git(&other, &["push", "-q", "origin", "main"]);
+            let mut t2 = json!({"checkpoint": {"branch": "trust/s2", "base_branch": "local-tracked", "base_sha": base2}});
+            assert!(trusted_pull(&mut t2, ""), "missing remote branch falls back to configured upstream");
+            assert!(ws.join("main_edit.txt").exists());
+            let res = resolve_base_upstream("local-tracked", "origin", Some("origin/main")).unwrap();
+            assert_eq!(res.up, "origin/main");
+            assert!(res.note.as_deref().unwrap_or("").contains("origin/local-tracked"));
+            let _ = std::env::set_current_dir(&prev_cwd);
+        }
+
+        match prev_home {
+            Some(h) => std::env::set_var("LLM_HARNESS_HOME", h),
+            None => std::env::remove_var("LLM_HARNESS_HOME"),
+        }
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

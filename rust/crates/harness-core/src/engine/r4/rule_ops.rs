@@ -167,7 +167,18 @@ pub fn layer_signal_reason(name: &str) -> String {
         }
         return String::new();
     }
+    if name == crate::engine::r3::duty::DUTY_SIGNAL {
+        return cur().map(|me| crate::engine::r3::duty::handed_out_reason(&me)).unwrap_or_default();
+    }
     SIGNAL_CHECKS.get(name).map_or(String::new(), |f| f())
+}
+
+/// The value of a {{name}} in a layer's text, filled in when it prints (None: the name stays as written).
+pub fn layer_var(name: &str) -> Option<String> {
+    match name {
+        "holders" => cur().map(|me| crate::engine::r3::duty::holders_now(&me)).filter(|t| !t.is_empty()),
+        _ => None,
+    }
 }
 
 /// Why a rule with a brief is printed in full now ('' while the brief is enough), decided by the layered engine: its two layers (layer_brief_rule) stepped from the brief on the signals that hold now. A fresh step each run is exact for these, since the full rule's exit goes back as soon as none of its signals holds; the reason is the first that holds, in LAYER_SIGNALS order, as brief_reason gave it.
@@ -236,6 +247,7 @@ pub fn layer_skills_active() -> Vec<Value> {
     if let Some(core) = layer_core_case_skill(None) {
         out.push(core);
     }
+    out.push(crate::engine::r3::duty::duty_skill());
     for r in skills_all().0 {
         let (lj, _) = layer_skill_read(&py_str(&r["dir"]));
         let Some(mut sk) = lj else { continue };
@@ -354,5 +366,37 @@ mod tests {
         assert_eq!(json!(pos), want[2], "layer_pos_for");
         assert_eq!(json!(layer_words_list(&layer_view(&r, None).1)), want[3], "layer_words_list");
         assert_eq!(json!(layer_rule_key(&json!({"id": "k"}), &r)), want[4]);
+    }
+}
+
+#[cfg(test)]
+mod role_philosophy_tests {
+    use super::*;
+
+    // Comment (decision): owner 2026-12-30 (docs/backlog.md, 'DECIDED, the text of the role philosophy'): the eight sentences go into the rules exactly as they stand, none shortened, merged, dropped or put in other words; this test holds them to that
+    const OWNER: [&str; 8] = [
+        "A single chat, without being told what to do, handles a request by doing everything on its own by default naturally, which means a chat takes all responsibility by itself.",
+        "It switches between responsibilities throughout the time, causing drift.",
+        "Disrupting a workflow cycle (digest requests -> research / probe -> dev) causes drift.",
+        "Assess yourself; if you are overwhelmed, propose a responsibility split or offload.",
+        "A split focuses your responsibility in a specialized area (scope or feature / stage / progress / ...) so you can handle a stream of them.",
+        "A responsibility might also not be lost when it is not mentioned.",
+        "It is just not defined.",
+        "It is best not to list responsibilities exhaustively, but to work naturally until a responsibility enforces an efficient collaboration workflow.",
+    ];
+
+    #[test]
+    fn the_role_philosophy_case_holds_the_owners_eight_sentences_and_its_brief_is_only_its_condition() {
+        let text = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../../workflow_commands.txt")).unwrap();
+        let sk = layer_core_case_skill(Some(&text)).unwrap();
+        let r = sk["rules"].as_array().unwrap().iter().find(|r| r["id"] == "role-philosophy").expect("the case role-philosophy").clone();
+        let brief = &r["layers"][0];
+        assert_eq!(brief["text"], json!(""), "its brief shows no text, only the condition that opens it");
+        let cond = brief["exits"][0]["when"]["words"].as_str().unwrap();
+        assert!(cond.len() <= 160 && !cond.contains("drift"), "{cond}");
+        // Comment (constraint): like layered-writing, the case has no CASE_ASPECTS entry: the frozen harness.py gives it none, and case_skill_and_positions_match_python compares the two
+        assert!(brief["exits"][0].get("aspect").is_none());
+        let body = r["layers"].as_array().unwrap().iter().map(|l| l["text"].as_str().unwrap_or("")).collect::<Vec<_>>().join(" ");
+        assert_eq!(body.trim(), OWNER.join(" "), "the body is the owner's eight sentences, whole and in order, and nothing else");
     }
 }

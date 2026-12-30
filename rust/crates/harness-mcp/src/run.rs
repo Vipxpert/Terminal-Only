@@ -56,6 +56,9 @@ pub struct RunConfig {
     /// Whether this run has a game repository mounted.
     #[serde(default)]
     pub repo: bool,
+    /// Host path to the read-only game repository mounted at `/repo` for `repo_build`.
+    #[serde(default)]
+    pub repo_dir: Option<PathBuf>,
     /// Server-set checks per lowercase file extension without leading dot
     /// (e.g. `"html" => ["node", "/opt/check.js"]`: element 0 is program, rest are args).
     #[serde(default)]
@@ -1097,6 +1100,7 @@ mod tests {
             layers_dir: Some(PathBuf::from("/opt/layers")),
             stack: Some("phaser".to_string()),
             repo: true,
+            repo_dir: Some(PathBuf::from("/opt/game-repo")),
             checks,
         };
         cfg.save(&run).unwrap();

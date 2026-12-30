@@ -360,6 +360,136 @@ pub fn job_hint(name: &str, aim: &str) -> Option<&'static str> {
     from(&n).or_else(|| from(&a))
 }
 
+/// The signal that holds while work this session handed out is still held by another session.
+pub const DUTY_SIGNAL: &str = "duty:handed-out";
+
+/// One handed-out part as the origin's don't-do names it: who holds it, its role and that role's own L1 Duty text, the files and the tasks.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Holder {
+    pub name: String,
+    pub role: String,
+    pub duty: String,
+    pub paths: Vec<String>,
+    pub tasks: Vec<String>,
+}
+
+// Comment (decision): owner 2026-12-30 (docs/specs/duty-split.md): only files or duties really handed out count, and when they come back the "please do" returns by itself, so a hand-out whose files the holder no longer holds (@RETURN), or whose holder's role was handed on or ended, is no longer held
+/// What session record `rec` handed out that another session still holds, one Holder per session.
+pub fn duty_holders(rec: &Value, reg: &Value, roster: &Value, defs: &[DutyDef]) -> Vec<Holder> {
+    let mut live = crate::engine::r2::footlines::live_handouts(vget(rec, "delegated"), reg);
+    // Comment (decision): harness-leader, PM-800 (2026-12-30): a duty split out without files counts too, since the point is who has the duty, not who has the files; it ends when the holder's duty is handed or ended, its session is gone, or @RETURN takes the entry off the list
+    for d in vget(rec, "delegated").as_array().into_iter().flatten() {
+        let to = vtext(vget(d, "to"));
+        if to.is_empty() || !strs(vget(d, "paths")).is_empty() || !(reg.get(&to).is_some() || roster.get(&to).is_some()) {
+            continue;
+        }
+        let task = vtext(vget(d, "task"));
+        match live.iter_mut().find(|h| h.to == to) {
+            Some(h) => {
+                if !task.is_empty() && !h.tasks.contains(&task) {
+                    h.tasks.push(task);
+                }
+            }
+            None => live.push(crate::engine::r2::footlines::Handout { to, paths: vec![], tasks: if task.is_empty() { vec![] } else { vec![task] } }),
+        }
+    }
+    live.into_iter()
+        .filter(|h| !duty_closed(vget(reg, &h.to)))
+        .map(|h| {
+            let job = [vtext(vget(vget(reg, &h.to), "job")), vtext(vget(vget(roster, &h.to), "job")), vtext(vget(vget(roster, &h.to), "role"))].into_iter().find(|j| !j.trim().is_empty()).unwrap_or_default();
+            let duty = whole_duty(&job, defs).map(|d| d.text).unwrap_or_default();
+            Holder { name: h.to, role: job, duty, paths: h.paths, tasks: h.tasks }
+        })
+        .collect()
+}
+
+/// The holders as {{holders}} reads in the don't-do: each one's name, what it has, and its role's own duty text unchanged.
+pub fn holders_text(hs: &[Holder]) -> String {
+    hs.iter()
+        .map(|h| {
+            let ps: Vec<String> = h.paths.iter().map(|p| format!("/{p}")).collect();
+            let tasks = if h.tasks.is_empty() { String::new() } else { format!(" ({})", h.tasks.join("; ")) };
+            let role = if h.role.is_empty() { String::new() } else if h.duty.is_empty() { format!(", as {}", h.role) } else { format!(", as {}: {}", h.role, h.duty) };
+            format!("{} has {}{}{}", h.name, if ps.is_empty() { "its part".to_string() } else { ps.join(", ") }, tasks, role)
+        })
+        .collect::<Vec<_>>()
+        .join(" ; ")
+}
+
+fn holders_of(me: &str) -> Vec<Holder> {
+    let reg = load_json(Path::new(&sessions_path()), json!({}));
+    let roster = load_json(Path::new(&swarm_path()), json!({}));
+    duty_holders(vget(&reg, me), &reg, &roster, &l1_duties(None))
+}
+
+/// The holders of what session `me` handed out, now ('' while nothing is held).
+pub fn holders_now(me: &str) -> String {
+    holders_text(&holders_of(me))
+}
+
+/// Why DUTY_SIGNAL holds for `me` ('' while nothing it handed out is held).
+pub fn handed_out_reason(me: &str) -> String {
+    let hs = holders_of(me);
+    if hs.is_empty() {
+        return String::new();
+    }
+    format!("this session handed work to {}", hs.iter().map(|h| h.name.as_str()).collect::<Vec<_>>().join(", "))
+}
+
+// Comment (decision): owner 2026-12-30 (docs/specs/duty-split.md, decision 3): a code read in a handed-out area is held with a ready @MESSAGE to its holder and goes on when the chat gives a reason in the same line; reads while briefing another chat, merging or resolving a conflict are never held
+/// Set by the script runner for a script that briefs another chat or works a merge (script_frees_reads), so its reads are never held.
+pub static READS_FREE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Whether a script's own lines make its reads briefing or merge work: @SPLIT, @DELEGATE or @MESSAGE, or a merge, pull or conflict step.
+pub fn script_frees_reads(p: &Value) -> bool {
+    let briefs = vget(p, "msgs").as_array().into_iter().flatten().any(|m| matches!(vtext(&m[0]).as_str(), "split" | "new session" | "delegate" | "message"));
+    let merges = vget(p, "git").as_array().into_iter().flatten().any(|g| { let s = g.to_string().to_lowercase(); s.contains("merge") || s.contains("pull") || s.contains("conflict") });
+    briefs || merges
+}
+
+/// A read line's '| why: <reason>' part split off: (the line without it, the reason, '' when none).
+pub fn split_why(spec: &str) -> (String, String) {
+    static WHY: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)\s*\|\s*why:\s*(.*)$").unwrap());
+    match WHY.captures(spec) {
+        Some(c) => (spec[..c.get(0).unwrap().start()].to_string(), c[1].trim().to_string()),
+        None => (spec.to_string(), String::new()),
+    }
+}
+
+/// The notice for a read of `rel` that one of `hs` holds, with the ready line to its holder (None: nobody holds it).
+pub fn read_hold_text(hs: &[Holder], rel: &str) -> Option<String> {
+    let rel = rel.trim().trim_start_matches('/');
+    // Comment (decision): only a read that lies inside a handed-out area waits; a search of a wider folder that merely contains one handed-out file goes on, or a chat with many hand-outs could hardly search at all
+    let h = hs.iter().find(|h| h.paths.iter().any(|p| scope_path_covers(rel, p.trim_start_matches('/'))))?;
+    let role = if h.role.is_empty() { String::new() } else { format!(" ({})", h.role) };
+    let task = if h.tasks.is_empty() { String::new() } else { format!(", {}", h.tasks.join("; ")) };
+    Some(format!("\n=== FILE: /{rel} (HELD: you handed it to {}) ===\n  [READ HELD] {}{role} holds /{rel} now{task}: what you need from it, ask {} instead, with this line (fill in your question):\n  -> @MESSAGE {} | about /{rel}: <what you need to know>\n  -> to read it anyway, end this read line with '| why: <reason>' (a read for a brief, a merge or a conflict is never held)", h.name, h.name, h.name, h.name))
+}
+
+/// What a read of `rel` meets: None when it goes on with nothing to say, Some((true, notice)) when it is held, Some((false, note)) when a reason let it through.
+pub fn read_hold(rel: &str, why: &str) -> Option<(bool, String)> {
+    let me = CURRENT_SESSION.lock().unwrap().clone().unwrap_or_default();
+    if me.is_empty() || READS_FREE.load(std::sync::atomic::Ordering::Relaxed) || crate::engine::r1::git_blockers().iter().any(|b| b != "index.lock") {
+        return None;
+    }
+    let text = read_hold_text(&holders_of(&me), rel)?;
+    if why.trim().is_empty() {
+        return Some((true, text));
+    }
+    Some((false, format!("  [READ LET THROUGH] /{} is handed out, read anyway: why: {}", rel.trim().trim_start_matches('/'), why.trim())))
+}
+
+// Comment (decision): owner 2026-12-30: ONE duty text and its inverted view, never a second text: the holder's own L1 Duty line is its "please do" ([L1-Role]), and the origin's "don't do" wraps that same line through {{holders}}, filled in when it prints, so a holder's name never changes the rule's hash or resets where a session stands in it
+pub const DONT_DO: &str = "DON'T DO what you handed out, since another chat has it: {{holders}}. That part is theirs now, so do not do it yourself: what you need from it, ask its holder with @MESSAGE <holder> | <what you need>, and work from their result. It comes back to you by itself when they give it back (@RETURN) or their role ends.";
+
+/// The built-in layered rule 'duty/handed-out': empty while this session holds all its own work, the don't-do while DUTY_SIGNAL holds, and back by itself once it no longer does.
+pub fn duty_skill() -> Value {
+    json!({"id": "duty", "builtin": true, "rules": [{"id": "handed-out", "layers": [
+        {"id": "own", "text": "", "exits": [{"when": {"any": [DUTY_SIGNAL]}, "go": "next"}]},
+        {"id": "dont-do", "text": DONT_DO, "exits": [{"when": {"none": [DUTY_SIGNAL]}, "go": "first"}]}
+    ]}]})
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -513,5 +643,71 @@ mod tests {
         assert_eq!(job_hint("layered-guide-advisor", "design the rule editor page"), Some("ui-advisor"));
         assert_eq!(job_hint("page-ui-dev", ""), Some("developer"));
         assert_eq!(job_hint("rust-infra", "clean up"), None);
+    }
+}
+
+#[cfg(test)]
+mod duty_split_tests {
+    use super::*;
+
+    const RULES: &str = "- **L1 Duty - `[developer]`:** `delivers code; ends when merged`\n";
+
+    #[test]
+    fn a_handed_out_part_names_its_holder_with_its_own_duty_text_until_it_comes_back() {
+        let d = l1_duties(Some(RULES));
+        let reg = json!({"lead": {"job": "developer", "delegated": [{"to": "dev", "paths": ["a.rs"], "task": "build a"}, {"to": "gone", "paths": ["g.rs"], "task": "g"}]},
+                         "dev": {"job": "UI developer", "scope": {"paths": ["a.rs"]}}, "gone": {"job": "developer", "scope": null}});
+        let hs = duty_holders(&reg["lead"], &reg, &json!({}), &d);
+        assert_eq!(hs.len(), 1, "a hand-out whose files came back is no longer held");
+        assert_eq!(holders_text(&hs), "dev has /a.rs (build a), as UI developer: delivers code; ends when merged");
+        let mut ended = reg.clone();
+        ended["dev"]["duty"] = json!({"state": "handed", "to": "qa"});
+        assert!(duty_holders(&ended["lead"], &ended, &json!({}), &d).is_empty(), "a holder whose role ended holds nothing");
+        let mut back = reg.clone();
+        back["dev"]["scope"] = Value::Null;
+        assert!(duty_holders(&back["lead"], &back, &json!({}), &d).is_empty(), "@RETURN gives the please-do back");
+        let worker = json!({"lead": {"delegated": [{"to": "w1", "paths": ["b.rs"], "task": "b"}]}});
+        assert_eq!(holders_text(&duty_holders(&worker["lead"], &worker, &json!({"w1": {"role": "developer"}}), &d)), "w1 has /b.rs (b), as developer: delivers code; ends when merged", "a swarm worker's role comes from the roster");
+    }
+
+    #[test]
+    fn a_duty_split_out_without_files_counts_until_it_comes_back() {
+        let d = l1_duties(Some(RULES));
+        let reg = json!({"lead": {"delegated": [{"to": "qa1", "paths": [], "task": "review a"}, {"to": "gone", "paths": [], "task": "x"}]}, "qa1": {"job": "developer"}});
+        assert_eq!(holders_text(&duty_holders(&reg["lead"], &reg, &json!({}), &d)), "qa1 has its part (review a), as developer: delivers code; ends when merged", "a session no longer here holds nothing");
+        let mut ended = reg.clone();
+        ended["qa1"]["duty"] = json!({"state": "ended"});
+        assert!(duty_holders(&ended["lead"], &ended, &json!({}), &d).is_empty());
+    }
+
+    #[test]
+    fn a_read_of_a_handed_out_file_is_held_with_a_ready_line_and_a_reason_lets_it_through() {
+        let hs = vec![Holder { name: "dev".into(), role: "developer".into(), duty: String::new(), paths: vec!["src/a.rs".into(), "web".into()], tasks: vec!["build a".into()] }];
+        let t = read_hold_text(&hs, "/src/a.rs").unwrap();
+        assert!(t.contains("[READ HELD] dev (developer) holds /src/a.rs now, build a") && t.contains("-> @MESSAGE dev | about /src/a.rs: <what you need to know>") && t.contains("'| why: <reason>'"), "{t}");
+        assert!(read_hold_text(&hs, "web/page.vue").is_some(), "a file inside a handed-out folder is held too");
+        assert!(read_hold_text(&hs, "src/b.rs").is_none() && read_hold_text(&[], "src/a.rs").is_none());
+        assert!(read_hold_text(&hs, "src").is_none(), "a search of a folder that only contains a handed-out file goes on");
+        assert_eq!(split_why("/a.rs | Lines | all | why: the merge result"), ("/a.rs | Lines | all".to_string(), "the merge result".to_string()));
+        assert_eq!(split_why("/a.rs | Lines | all"), ("/a.rs | Lines | all".to_string(), String::new()));
+        assert!(script_frees_reads(&json!({"msgs": [["split", "w | a | | b"]]})) && script_frees_reads(&json!({"git": [{"kind": "merge", "ref": "x"}]})));
+        assert!(!script_frees_reads(&json!({"msgs": [["ping", ""]], "git": [{"kind": "commit"}]})));
+    }
+
+    #[test]
+    fn the_dont_do_moves_on_the_signal_and_its_hash_holds_no_name() {
+        use crate::engine::r4::layered::{layer_step, layer_view};
+        use crate::engine::r4::rule_ops::layer_rule_hash;
+        let r = duty_skill()["rules"][0].clone();
+        let h = layer_rule_hash(&r);
+        let (pos, _) = layer_step(&r, None, &[DUTY_SIGNAL.to_string()], None);
+        assert_eq!(pos["at"], json!("dont-do"));
+        let (texts, _) = layer_view(&r, Some(&pos));
+        let text = texts[0].as_str().unwrap().to_string();
+        let fill = |who: &str| layered_content::engine::fill_vars(&text, &|n: &str| (n == "holders").then(|| format!("{who} has /a.rs")));
+        assert!(fill("dev").contains("another chat has it: dev has /a.rs.") && fill("qa1").contains("qa1 has /a.rs"));
+        assert!(!text.contains("dev") && layer_rule_hash(&r) == h, "the rule keeps {{{{holders}}}}, so its hash never holds a name");
+        let (back, _) = layer_step(&r, Some(&pos), &[], None);
+        assert_eq!(back["at"], json!("own"), "nothing held any more: the don't-do goes by itself");
     }
 }

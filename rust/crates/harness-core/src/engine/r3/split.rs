@@ -180,6 +180,123 @@ fn path_list(s: &str) -> Vec<String> {
     s.split(',').map(|x| x.trim()).filter(|x| !x.is_empty()).map(|x| x.replace('\\', "/").trim_start_matches('/').to_string()).collect()
 }
 
+fn approved_member_paths(member: &Value) -> Vec<String> {
+    let ps = strs(vget(member, "paths"));
+    if !ps.is_empty() { ps } else { strs(vget(member, "files")) }
+}
+
+/// Why `me` cannot grant `paths` to `name` directly from the owner's team approval, or None when it may.
+// Comment (decision): owner 2026-12-30: a leader with no file rights cannot hold a worker's files to hand them over with @DELEGATE, so approved files go to the approved member directly from the approval — only the approved files, only for the approved name, and only while no other chat holds them
+pub fn approved_grant_problem(
+    reg: &Value,
+    me: &str,
+    name: &str,
+    member: Option<&Value>,
+    paths: &[String],
+    holders: &[(String, Vec<String>)],
+) -> Option<String> {
+    let Some(m) = member else {
+        return Some(format!("the user has not approved {name} with these files"));
+    };
+    let approved = approved_member_paths(m);
+    if approved.is_empty() {
+        return Some(format!("the user approved {name} with no files: propose the team again with its files first"));
+    }
+    let extra = crate::engine::r2::team::unapproved_files(&json!({"paths": approved}), paths);
+    if !extra.is_empty() {
+        return Some(format!("the user approved {name} without {}: propose the team again with {name}'s changed line, then open it once the user approved", extra.join(", ")));
+    }
+    let target = vget(reg, name);
+    if truthy(vget(target, "brake")) {
+        return Some(format!("session {name} is braked and cannot take work on"));
+    }
+    if let Some(why) = super::duty_claim_problem(name, target) {
+        return Some(why);
+    }
+    let allowed = session_write_limit(target, Some(reg), Some(name));
+    let out = outside_paths(paths, allowed.as_deref());
+    if !out.is_empty() {
+        let rlabel = session_roles(target, Some(reg), Some(name)).join("+");
+        let a = allowed.unwrap_or_default();
+        return Some(if a.is_empty() {
+            format!("session {name} holds [{rlabel}], which holds no files: hand the work to a worker")
+        } else {
+            format!("session {} holds [{}], which claims only {}: hand {} to a worker", name, rlabel, a.join(", "), out.iter().take(4).cloned().collect::<Vec<_>>().join(", "))
+        });
+    }
+    let mine_held = strs(vget(vget(vget(reg, me), "scope"), "paths"));
+    for p in paths {
+        if !mine_held.contains(p) {
+            if let Some(w) = mine_held.iter().find(|e| scope_path_covers(p, e) || !scope_overlap(&[p.clone()], &[(*e).clone()]).is_empty()) {
+                return Some(format!("/{p} is only part of your scope entry '{w}': narrow your scope with @SCOPE so it lists /{p} on its own, then split it"));
+            }
+        }
+    }
+    let probe = [json!({"name": name, "mode": "new", "paths": paths})];
+    let clashes = crate::engine::r2::team::held_conflicts(me, &probe, holders);
+    if !clashes.is_empty() {
+        return Some(format!("another session holds approved files ({}): release or reclaim them first", clashes.join("; ")));
+    }
+    None
+}
+
+/// Apply the registry mutation that assigns `paths` to `name` directly from the owner's team approval (removing any of them `me` happened to hold).
+fn apply_approved_grant(reg: &mut Value, me: &str, name: &str, aim: &str, paths: &[String], pending: &[String]) {
+    let mine = { let s = vget(vget(reg, me), "scope"); if truthy(s) { s.clone() } else { json!({}) } };
+    let held = strs(vget(&mine, "paths"));
+    let from_me: Vec<String> = paths.iter().filter(|p| held.contains(p)).cloned().collect();
+    if !from_me.is_empty() && reg.get(me).is_some_and(Value::is_object) {
+        let left: Vec<String> = held.iter().filter(|e| !from_me.contains(e)).cloned().collect();
+        reg[me]["scope"] = if left.is_empty() { Value::Null } else { let mut m = mine; m["paths"] = json!(left); m };
+        let inh: Vec<Value> = vget(&reg[me], "inherited").as_array().cloned().unwrap_or_default().into_iter()
+            .map(|d| if d.is_object() { let mut d2 = d.clone(); d2["paths"] = json!(strs(vget(&d, "paths")).into_iter().filter(|p| !from_me.contains(p)).collect::<Vec<_>>()); d2 } else { d })
+            .collect();
+        reg[me]["inherited"] = json!(inh);
+        if !pending.is_empty() {
+            let mut s: std::collections::BTreeSet<String> = strs(vget(&reg[me], "handed_over")).into_iter().collect();
+            s.extend(pending.iter().cloned());
+            reg[me]["handed_over"] = json!(s.into_iter().collect::<Vec<_>>());
+        }
+    }
+    let mut theirs = { let t = vget(&reg[name], "scope"); if truthy(t) { t.clone() } else { json!({"aim": format!("approved via {}: {}", me, cprefix(aim, 60)), "paths": []}) } };
+    let orig = strs(vget(&theirs, "paths"));
+    let mut tp = orig.clone();
+    tp.extend(paths.iter().filter(|p| !orig.contains(p)).cloned());
+    theirs["paths"] = json!(tp);
+    reg[name]["scope"] = theirs;
+    let cur = CURRENT_SCRIPT.lock().unwrap().clone();
+    let nowv = json!({"paths": paths, "task": aim, "script": cur, "time": now(), "approved": true});
+    let mut a = nowv.clone();
+    a["from"] = json!(me);
+    if !reg[name].get("inherited").is_some_and(Value::is_array) {
+        reg[name]["inherited"] = json!([]);
+    }
+    reg[name]["inherited"].as_array_mut().unwrap().push(a);
+    if reg.get(me).is_some_and(Value::is_object) {
+        let mut b = nowv;
+        b["to"] = json!(name);
+        if !reg[me].get("delegated").is_some_and(Value::is_array) {
+            reg[me]["delegated"] = json!([]);
+        }
+        reg[me]["delegated"].as_array_mut().unwrap().push(b);
+    }
+}
+
+/// Assign `paths` to `name` directly from the owner's team approval, logging the event and printing confirmation.
+fn grant_approved_files(reg: &mut Value, me: &str, name: &str, aim: &str, paths: &[String]) {
+    let held = strs(vget(vget(vget(reg, me), "scope"), "paths"));
+    let from_me: Vec<String> = paths.iter().filter(|p| held.contains(p)).cloned().collect();
+    let pending: Vec<String> = if from_me.is_empty() {
+        Vec::new()
+    } else {
+        own_uncommitted(me).into_iter().filter(|r| from_me.iter().any(|p| path_in(r, p))).collect()
+    };
+    apply_approved_grant(reg, me, name, aim, paths, &pending);
+    let slashed: String = paths.iter().map(|p| format!("/{p}")).collect::<Vec<_>>().join(", ");
+    log_event(json!({"session": me, "kind": "delegation", "to": name, "paths": paths, "text": format!("granted {} from the user's team approval to do: {}. They are in your scope now{}; when done, @RETURN {} | <what was done>", slashed, aim, if pending.is_empty() { "" } else { " (with the uncommitted work in them)" }, me)}));
+    println!("  [APPROVED SCOPE] {} -> {}: {} (from the user's team approval)", slashed, name, aim);
+}
+
 /// @SPLIT <name> | <aim> | <paths, or nothing> | <brief>: set up a session no chat holds yet (UNCLAIMED). Call inside state_lock.
 pub fn create_session(reg: &mut Value, me: &str, kind: &str, arg: &str) {
     let mut parts: Vec<String> = arg.split('|').map(|x| x.trim().to_string()).collect();
@@ -315,7 +432,31 @@ pub fn create_session(reg: &mut Value, me: &str, kind: &str, arg: &str) {
         return;
     }
     if !paths.is_empty() {
-        hand_over_work(reg, me, &format!("{name} | {} | {aim}", paths.join(", ")));
+        let mine_held = strs(vget(vget(vget(reg, me), "scope"), "paths"));
+        let me_holds_all = paths.iter().all(|p| mine_held.contains(p));
+        if me_holds_all {
+            hand_over_work(reg, me, &format!("{name} | {} | {aim}", paths.join(", ")));
+        } else if member.is_some() {
+            let cl = crate::engine::r2::team::claims();
+            let passed: std::collections::BTreeSet<&str> = cl.passed.iter().map(|(s, _, _)| s.as_str()).collect();
+            let mut holders = cl.counting;
+            if let Some(o) = reg.as_object() {
+                for (s, r) in o {
+                    if s != me && s != &name && !passed.contains(s.as_str()) {
+                        let ps = strs(vget(vget(r, "scope"), "paths"));
+                        if !ps.is_empty() {
+                            holders.push((s.clone(), ps));
+                        }
+                    }
+                }
+            }
+            match approved_grant_problem(reg, me, &name, member.as_ref(), &paths, &holders) {
+                Some(why) => println!("  [DELEGATE REFUSED] {why}"),
+                None => grant_approved_files(reg, me, &name, &aim, &paths),
+            }
+        } else {
+            hand_over_work(reg, me, &format!("{name} | {} | {aim}", paths.join(", ")));
+        }
         if !truthy(vget(&reg[&name], "inherited")) {
             reg.as_object_mut().unwrap().remove(&name);
             if returns {
@@ -699,5 +840,34 @@ mod tests {
         assert_eq!((&c[1], &c[2], &c[3]), ("w1", "qa", "src, docs"));
         assert!(RUN_PART.is_match("Run codex") && !RUN_PART.is_match("run"));
         assert_eq!(path_list(" \\a\\b, /c ,"), vec!["a/b", "c"]);
+    }
+
+    #[test]
+    fn approved_member_gets_its_approved_files_without_leader_file_rights() {
+        let mut reg = json!({
+            "lead": {"role": "leader", "roles": ["leader"]},
+            "w1": {"aim": "fix a", "job": "developer", "unclaimed": true},
+            "w-adv": {"aim": "advise", "role": "advisor", "roles": ["advisor"], "unclaimed": true},
+        });
+        let approved = json!({"name": "w1", "role": "developer", "paths": ["src/a.rs", "docs/**"]});
+        let paths = vec!["src/a.rs".to_string(), "docs/x.md".to_string()];
+        assert_eq!(approved_grant_problem(&reg, "lead", "w1", Some(&approved), &paths, &[]), None);
+        let extra = approved_grant_problem(&reg, "lead", "w1", Some(&approved), &["src/b.rs".to_string()], &[]).unwrap();
+        assert!(extra.contains("without src/b.rs"), "{extra}");
+        assert!(approved_grant_problem(&reg, "lead", "w2", None, &["src/a.rs".to_string()], &[]).is_some());
+        assert!(approved_grant_problem(&reg, "lead", "w1", Some(&json!({"name": "w1"})), &["src/a.rs".to_string()], &[]).is_some());
+        assert!(approved_grant_problem(&reg, "lead", "w1", Some(&json!({"name": "w1", "paths": []})), &["src/a.rs".to_string()], &[]).is_some());
+        let held = vec![("other".to_string(), vec!["src/a.rs".to_string()])];
+        let clash = approved_grant_problem(&reg, "lead", "w1", Some(&approved), &["src/a.rs".to_string()], &held).unwrap();
+        assert!(clash.contains("src/a.rs of w1 is held by other"), "{clash}");
+        let tree_only = json!({"name": "w1", "paths": ["docs/trees/tree_master.txt"]});
+        let hold_tree = vec![("other".to_string(), vec!["docs/trees/tree_master.txt".to_string()])];
+        assert_eq!(approved_grant_problem(&reg, "lead", "w1", Some(&tree_only), &["docs/trees/tree_master.txt".to_string()], &hold_tree), None);
+        let adv_approved = json!({"name": "w-adv", "paths": ["src/a.rs"]});
+        assert!(approved_grant_problem(&reg, "lead", "w-adv", Some(&adv_approved), &["src/a.rs".to_string()], &[]).is_some());
+        apply_approved_grant(&mut reg, "lead", "w1", "fix a", &paths, &[]);
+        assert_eq!(strs(vget(vget(&reg["w1"], "scope"), "paths")), paths);
+        assert!(truthy(vget(&reg["w1"], "inherited")));
+        assert!(vget(&reg["lead"], "scope").is_null());
     }
 }

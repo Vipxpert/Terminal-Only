@@ -1,0 +1,292 @@
+{
+  "jobs": [
+    {
+      "name": "repo_build",
+      "image": "hala-pla-worker:latest",
+      "command": [
+        "./node_modules/.bin/tsx",
+        "scripts/repo-build.ts",
+        "--repo",
+        "/repo",
+        "--cache-dir",
+        "/tmp/vite-cache"
+      ],
+      "limits": {
+        "memory_mb": 2048,
+        "cpus": 2.0,
+        "pids_limit": 256,
+        "timeout_secs": 300,
+        "shm_size_mb": null
+      },
+      "network": false,
+      "read_only_mounts": [],
+      "path_params": [
+        {
+          "name": "plan",
+          "flag": "--plan",
+          "required": true,
+          "must_exist": true
+        },
+        {
+          "name": "out_dir",
+          "flag": "--out-dir",
+          "required": true,
+          "must_exist": false
+        },
+        {
+          "name": "out_html",
+          "flag": "--out-html",
+          "required": false,
+          "must_exist": false
+        },
+        {
+          "name": "manifest",
+          "flag": "--manifest",
+          "required": false,
+          "must_exist": false
+        }
+      ],
+      "user": "1000:1000",
+      "allow_image_default_user": false,
+      "env": {
+        "HOME": "/home/node"
+      },
+      "workdir": "/app",
+      "read_only_rootfs": true,
+      "tmpfs": [
+        "/tmp",
+        "/home/node"
+      ],
+      "mount_repo_ro": true,
+      "path_list_params": [],
+      "option_params": [],
+      "check_stdout_json_ok": false
+    },
+    {
+      "name": "qa_browser",
+      "image": "hala-pla-worker:latest",
+      "command": [
+        "/opt/venv/bin/python",
+        "src/qa_browser.py",
+        "{page}"
+      ],
+      "limits": {
+        "memory_mb": 2048,
+        "cpus": 2.0,
+        "pids_limit": 256,
+        "timeout_secs": 180,
+        "shm_size_mb": 256
+      },
+      "network": false,
+      "read_only_mounts": [],
+      "path_params": [
+        {
+          "name": "page",
+          "flag": null,
+          "required": true,
+          "must_exist": true
+        },
+        {
+          "name": "screenshot_dir",
+          "flag": "--screenshot-dir",
+          "required": true,
+          "must_exist": false
+        }
+      ],
+      "user": "1000:1000",
+      "allow_image_default_user": false,
+      "env": {
+        "HOME": "/home/node"
+      },
+      "workdir": "/app",
+      "read_only_rootfs": true,
+      "tmpfs": [
+        "/tmp",
+        "/home/node"
+      ],
+      "mount_repo_ro": false,
+      "path_list_params": [
+        {
+          "name": "extra_pages",
+          "flag": null,
+          "required": false,
+          "must_exist": true,
+          "max_items": 16
+        }
+      ],
+      "option_params": [
+        {
+          "name": "ready_timeout_ms",
+          "flag": "--ready-timeout-ms",
+          "required": false,
+          "default": "20000",
+          "kind": {
+            "kind": "int",
+            "min": 1000,
+            "max": 60000
+          }
+        },
+        {
+          "name": "bot_timeout_ms",
+          "flag": "--bot-timeout-ms",
+          "required": false,
+          "default": "25000",
+          "kind": {
+            "kind": "int",
+            "min": 1000,
+            "max": 60000
+          }
+        },
+        {
+          "name": "min_fps_block",
+          "flag": "--min-fps-block",
+          "required": false,
+          "default": null,
+          "kind": {
+            "kind": "float",
+            "min": 0.0,
+            "max": 240.0
+          }
+        },
+        {
+          "name": "min_fps_warn",
+          "flag": "--min-fps-warn",
+          "required": false,
+          "default": null,
+          "kind": {
+            "kind": "float",
+            "min": 0.0,
+            "max": 240.0
+          }
+        },
+        {
+          "name": "min_fps_block_software",
+          "flag": "--min-fps-block-software",
+          "required": false,
+          "default": null,
+          "kind": {
+            "kind": "float",
+            "min": 0.0,
+            "max": 240.0
+          }
+        },
+        {
+          "name": "min_fps_warn_software",
+          "flag": "--min-fps-warn-software",
+          "required": false,
+          "default": null,
+          "kind": {
+            "kind": "float",
+            "min": 0.0,
+            "max": 240.0
+          }
+        },
+        {
+          "name": "prefer_gpu",
+          "flag": "--prefer-gpu",
+          "required": false,
+          "default": null,
+          "kind": {
+            "kind": "bool"
+          }
+        }
+      ],
+      "check_stdout_json_ok": true
+    },
+    {
+      "name": "package_networks",
+      "image": "hala-pla-worker:latest",
+      "command": [
+        "./node_modules/.bin/tsx",
+        "scripts/package-networks.ts"
+      ],
+      "limits": {
+        "memory_mb": 1024,
+        "cpus": 1.0,
+        "pids_limit": 128,
+        "timeout_secs": 30,
+        "shm_size_mb": null
+      },
+      "network": false,
+      "read_only_mounts": [],
+      "path_params": [
+        {
+          "name": "input",
+          "flag": "--input",
+          "required": true,
+          "must_exist": true
+        },
+        {
+          "name": "out_dir",
+          "flag": "--out-dir",
+          "required": true,
+          "must_exist": false
+        }
+      ],
+      "user": "1000:1000",
+      "allow_image_default_user": false,
+      "env": {
+        "HOME": "/home/node"
+      },
+      "workdir": "/app",
+      "read_only_rootfs": true,
+      "tmpfs": [
+        "/tmp",
+        "/home/node"
+      ],
+      "mount_repo_ro": false,
+      "path_list_params": [],
+      "option_params": [
+        {
+          "name": "networks",
+          "flag": "--networks",
+          "required": false,
+          "default": "meta,mraid,google,mintegral",
+          "kind": {
+            "kind": "csv_enum",
+            "values": [
+              "meta",
+              "mraid",
+              "google",
+              "mintegral"
+            ]
+          }
+        },
+        {
+          "name": "store_url",
+          "flag": "--store-url",
+          "required": false,
+          "default": null,
+          "kind": {
+            "kind": "http_url"
+          }
+        },
+        {
+          "name": "orientation",
+          "flag": "--orientation",
+          "required": false,
+          "default": null,
+          "kind": {
+            "kind": "enum",
+            "values": [
+              "both",
+              "portrait",
+              "landscape"
+            ]
+          }
+        },
+        {
+          "name": "strict_recommended",
+          "flag": "--strict-recommended",
+          "required": false,
+          "default": null,
+          "kind": {
+            "kind": "bool"
+          }
+        }
+      ],
+      "check_stdout_json_ok": false
+    }
+  ],
+  "max_running_jobs": 4
+}
