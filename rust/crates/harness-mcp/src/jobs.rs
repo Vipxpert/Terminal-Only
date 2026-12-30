@@ -287,6 +287,12 @@ pub struct JobRecord {
     pub starting: bool,
     #[serde(default, skip_serializing_if = "is_false")]
     pub check_stdout_json_ok: bool,
+    /// Bytes of output (stdout + stderr) the server had kept when it last saved the running job's output.
+    #[serde(default)]
+    pub output_bytes_seen: usize,
+    /// When a status call last saw the output grow (accurate to the interval between status calls).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_output_at_unix_secs: Option<u64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -314,6 +320,14 @@ pub struct JobStatus {
     pub has_more: bool,
     pub total_bytes: usize,
     pub truncated: bool,
+    /// Seconds since a status call last saw the output grow (accurate to the interval between status calls).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_output_secs_ago: Option<u64>,
+    /// The last lines of stdout, then of stderr (prefixed "stderr: "), each cut at 300 characters.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub last_lines: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub notices: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -1905,6 +1919,8 @@ pub fn job_start_with(
             error: None,
             output_truncated: false,
             logs_saved: false,
+            output_bytes_seen: 0,
+            last_output_at_unix_secs: None,
             log_save_attempts: 0,
             container_removed: false,
             starting: true,
@@ -1995,8 +2011,13 @@ fn job_status_once(
         })?;
         reconcile_record(run, rec, runner, now_secs)?
     };
-    let (stdout_all, stderr_all, live_trunc) = read_job_logs(run, &rec, runner)?;
-    build_status_response(
+    let (stdout_all, stderr_all, live_trunc, fallback) = read_status_logs(run, &rec, runner)?;
+    let rec = if fallback.is_none() && rec.state == JobState::Running && !rec.starting {
+        keep_running_output(run, &rec.job_id, &stdout_all, &stderr_all, now_secs)?.unwrap_or(rec)
+    } else {
+        rec
+    };
+    let mut status = build_status_response(
         &rec,
         &stdout_all,
         &stderr_all,
@@ -2004,7 +2025,71 @@ fn job_status_once(
         req.cursor.as_deref(),
         req.max_bytes,
         now_ms,
-    )
+    )?;
+    if let Some(note) = fallback {
+        status.notices.insert(0, note);
+    }
+    Ok(status)
+}
+
+// Comment (invariant): the live output is fetched outside run.lock, so it is written only while the record still says running, its final snapshot is not saved and the output grew; a slower status call can then never write older bytes over the snapshot a stop or a time limit saved
+fn keep_running_output(
+    run: &Run,
+    job_id: &str,
+    stdout: &[u8],
+    stderr: &[u8],
+    now_secs: u64,
+) -> Result<Option<JobRecord>, JobError> {
+    let _run_lock = run.lock_for_call("jobs").map_err(JobError::Io)?;
+    let Some(mut rec) = load_record(run, job_id)? else {
+        return Ok(None);
+    };
+    let seen = stdout.len().saturating_add(stderr.len());
+    if rec.state != JobState::Running
+        || rec.starting
+        || rec.logs_saved
+        || rec.container_removed
+        || seen <= rec.output_bytes_seen
+    {
+        return Ok(Some(rec));
+    }
+    let (stdout_path, stderr_path) = log_paths(run, job_id);
+    atomic_write(&stdout_path, &stdout[..stdout.len().min(MAX_LOG_BYTES)])?;
+    atomic_write(&stderr_path, &stderr[..stderr.len().min(MAX_LOG_BYTES)])?;
+    rec.output_bytes_seen = seen;
+    rec.last_output_at_unix_secs = Some(now_secs);
+    save_record(run, &rec)?;
+    Ok(Some(rec))
+}
+
+// Comment (decision): a wedged Docker (pla's Docker Desktop) must not hide a running job's output: when docker logs fails, the status serves what the server kept and says so
+fn read_status_logs(
+    run: &Run,
+    rec: &JobRecord,
+    runner: &dyn DockerRunner,
+) -> Result<(Vec<u8>, Vec<u8>, bool, Option<String>), JobError> {
+    if rec.starting || rec.state.is_terminal() {
+        let (so, se, t) = read_job_logs(run, rec, runner)?;
+        return Ok((so, se, t, None));
+    }
+    match read_job_logs(run, rec, runner) {
+        Ok((so, se, t)) => Ok((so, se, t, None)),
+        Err(e) => {
+            let (stdout_path, stderr_path) = log_paths(run, &rec.job_id);
+            let (so, to) = read_file_bounded(&stdout_path, MAX_LOG_BYTES)?;
+            let (se, te) = read_file_bounded(&stderr_path, MAX_LOG_BYTES)?;
+            let when = match rec.last_output_at_unix_secs {
+                Some(t) => format!("as kept at unix time {t}"),
+                None => "nothing was kept yet".to_string(),
+            };
+            Ok((
+                so,
+                se,
+                to || te,
+                Some(format!("docker logs failed ({e}); this is the output the server kept while the job ran, {when}")),
+            ))
+        }
+    }
 }
 
 /// Poll job status using an explicit `DockerRunner` and clock.
@@ -2178,6 +2263,8 @@ pub fn recover_jobs_with(
             error: None,
             output_truncated: false,
             logs_saved: false,
+            output_bytes_seen: 0,
+            last_output_at_unix_secs: None,
             log_save_attempts: 0,
             container_removed: false,
             starting: false,
@@ -3008,6 +3095,8 @@ fn try_recover_reserved(
                 error: None,
                 output_truncated: false,
                 logs_saved: false,
+            output_bytes_seen: 0,
+            last_output_at_unix_secs: None,
                 log_save_attempts: 0,
                 container_removed: false,
                 starting: false,
@@ -3373,6 +3462,30 @@ fn build_status_response(
         None => now_ms,
     };
     let elapsed_ms = end_ms.saturating_sub(start_ms);
+    let truncated = rec.output_truncated || live_truncated;
+    let total_bytes = stdout_all.len().saturating_add(stderr_all.len());
+    let last_output_secs_ago = rec
+        .last_output_at_unix_secs
+        .map(|t| (now_ms / 1000).saturating_sub(t));
+    let last_lines = tail_lines(stdout_all, stderr_all, truncated);
+    let mut notices = Vec::new();
+    if !rec.starting && !matches!(rec.state, JobState::Running | JobState::Succeeded) {
+        if total_bytes > 0 {
+            let how = if rec.logs_saved {
+                "saved when it ended"
+            } else {
+                "saved while it ran: the final snapshot could not be taken"
+            };
+            notices.push(format!(
+                "its output ({total_bytes} bytes, {how}) is kept by the server as jobs/logs/{id}.stdout and jobs/logs/{id}.stderr in the run's state: page it with job_status and its cursor",
+                id = rec.job_id
+            ));
+        } else if rec.logs_saved {
+            notices.push("the job wrote no output before it ended".to_string());
+        } else {
+            notices.push("no output was kept: none was seen while the job ran, and its final logs could not be read".to_string());
+        }
+    }
     Ok(JobStatus {
         job_id: rec.job_id.clone(),
         job_name: rec.job_name.clone(),
@@ -3389,9 +3502,34 @@ fn build_status_response(
         stderr,
         next_cursor: format!("{s1}:{e1}"),
         has_more: s1 < stdout_all.len() || e1 < stderr_all.len(),
-        total_bytes: stdout_all.len().saturating_add(stderr_all.len()),
-        truncated: rec.output_truncated || live_truncated,
+        total_bytes,
+        truncated,
+        last_output_secs_ago,
+        last_lines,
+        notices,
     })
+}
+
+const STATUS_TAIL_LINES: usize = 10;
+const STATUS_TAIL_LINE_CHARS: usize = 300;
+
+fn tail_lines(stdout: &[u8], stderr: &[u8], head_only: bool) -> Vec<String> {
+    let mut out = Vec::new();
+    for (label, bytes) in [("", stdout), ("stderr: ", stderr)] {
+        let text = String::from_utf8_lossy(bytes);
+        let lines: Vec<&str> = text.lines().filter(|l| !l.trim().is_empty()).collect();
+        for l in &lines[lines.len().saturating_sub(STATUS_TAIL_LINES)..] {
+            let mut s: String = l.chars().take(STATUS_TAIL_LINE_CHARS).collect();
+            if l.chars().count() > STATUS_TAIL_LINE_CHARS {
+                s.push_str(" [cut]");
+            }
+            out.push(format!("{label}{s}"));
+        }
+    }
+    if head_only && !out.is_empty() {
+        out.push("[the output passed its size limit: these are the last lines kept, not the job's last lines]".to_string());
+    }
+    out
 }
 
 fn format_docker_failure(op: &str, out: &DockerOutput) -> String {

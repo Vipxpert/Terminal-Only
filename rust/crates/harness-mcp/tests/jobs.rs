@@ -2515,3 +2515,83 @@ fn the_chat_can_set_no_volume_tmpfs_or_docker_option() {
         assert!(!listed.contains(word), "{word} is offered to the chat");
     }
 }
+
+#[test]
+fn a_running_jobs_output_is_kept_and_survives_a_time_limit() {
+    let tmp = TempDir::new("live-logs");
+    let run = make_run(&tmp.0, "run-live");
+    let catalog = make_catalog(&tmp.0);
+    let docker = FakeDocker::new();
+    let s = job_start_with(
+        &run,
+        &catalog,
+        &JobStartRequest { request_id: "req-live".into(), job: "repo_build".into(), paths: BTreeMap::new(), ..Default::default() },
+        &docker,
+        1000,
+    )
+    .unwrap();
+    let id = s.job.job_id.clone();
+    let st = |now: u64| {
+        job_status_with(&run, &JobStatusRequest { job_id: id.clone(), ..Default::default() }, &docker, now).unwrap()
+    };
+
+    docker.append_output(&s.job.container_name, b"vite: loading config\nstep 1 done\n", b"warn: slow disk\n");
+    let p1 = st(1010);
+    assert_eq!(p1.state, JobState::Running);
+    assert_eq!(p1.last_output_secs_ago, Some(0));
+    assert_eq!(p1.last_lines, vec!["vite: loading config", "step 1 done", "stderr: warn: slow disk"]);
+    let kept = run.state.join("jobs").join("logs").join(format!("{id}.stdout"));
+    assert_eq!(fs::read_to_string(&kept).unwrap(), "vite: loading config\nstep 1 done\n");
+
+    // No new output: the silence is counted from the status that last saw output grow.
+    let p2 = st(1040);
+    assert_eq!(p2.last_output_secs_ago, Some(30));
+    assert!(p2.notices.is_empty(), "{:?}", p2.notices);
+
+    // docker logs fails on a running job: the status serves the kept output and says so.
+    docker.append_output(&s.job.container_name, b"step 2\n", b"");
+    docker.state.lock().unwrap().fail_next_logs = 1;
+    let p3 = st(1050);
+    assert_eq!(p3.state, JobState::Running);
+    assert_eq!(p3.stdout, "vite: loading config\nstep 1 done\n");
+    assert!(p3.notices[0].contains("docker logs failed") && p3.notices[0].contains("as kept at unix time 1010"), "{:?}", p3.notices);
+
+    // The time limit passes while every docker logs fails: the output kept while running stays, and is named.
+    docker.state.lock().unwrap().fail_next_logs = 100;
+    let deadline = s.job.deadline_unix_secs;
+    let mut last = st(deadline + 1);
+    assert_eq!(last.state, JobState::TimedOut);
+    assert_eq!(last.stdout, "vite: loading config\nstep 1 done\n");
+    assert!(
+        last.notices.iter().any(|n| n.contains("saved while it ran") && n.contains(&format!("jobs/logs/{id}.stdout"))),
+        "{:?}",
+        last.notices
+    );
+    for i in 0..MAX_LOG_SAVE_ATTEMPTS {
+        last = st(deadline + 2 + u64::from(i));
+    }
+    assert!(!docker.has_container(&s.job.container_name));
+    assert_eq!(last.stdout, "vite: loading config\nstep 1 done\n");
+    assert_eq!(fs::read_to_string(&kept).unwrap(), "vite: loading config\nstep 1 done\n");
+
+    // A job stopped before it wrote anything says so.
+    let quiet_run = make_run(&tmp.0, "run-quiet");
+    let quiet_docker = FakeDocker::new();
+    let q = job_start_with(
+        &quiet_run,
+        &catalog,
+        &JobStartRequest { request_id: "req-quiet".into(), job: "repo_build".into(), paths: BTreeMap::new(), ..Default::default() },
+        &quiet_docker,
+        3000,
+    )
+    .unwrap();
+    let stopped = job_stop_with(
+        &quiet_run,
+        &JobStopRequest { job_id: q.job.job_id.clone(), cursor: None, max_bytes: None },
+        &quiet_docker,
+        3005,
+    )
+    .unwrap();
+    assert_eq!(stopped.state, JobState::Stopped);
+    assert!(stopped.notices.iter().any(|n| n.contains("wrote no output")), "{:?}", stopped.notices);
+}
