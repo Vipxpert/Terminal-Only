@@ -3,10 +3,9 @@
 //! two runs, a token, probe, view, scoped_edit, the same request again, undo, end, a withdrawn token
 //! refused, and the other run never seen. Std and serde_json only, so it compiles before http.rs exists.
 
-// Comment (decision): written before http.rs exists, against the spec only. Everything the spec leaves open is
-// kept in two places so the file is fixed there once http.rs lands: Server (how the server starts and how
-// runs and tokens are made and ended; the spec says only "on the server's own command line", 4.5) and the
-// argument shapes in trial_a_over_http (tool names are the spec's; field names are a reading of its tables).
+// Comment (decision): lined up on 2026-12-30 with the finished server: Server follows --mcp-http and --mcp-run of
+// http.rs and admin.rs (create prints run_id, token and root with --json), and the tool arguments follow each tool's
+// inputSchema. Point HARNESS_MCP_BIN at the installed llm_harness to run it against the real program.
 // Comment (constraint): skipped, not failed, when HARNESS_MCP_BIN is unset, so `cargo test -p harness-mcp`
 // stays green for every commit until a binary serves --mcp-http.
 
@@ -52,8 +51,7 @@ impl Server {
         Server { child, addr, bin, state }
     }
 
-    // Comment (decision): harness-leader, PM-648: "--mcp-run create and --mcp-run end manage a run"; the other
-    // options (--root, --state, --json, withdraw) wait on mcpserver-developer's admin.rs and are kept here only.
+    // Comment (decision): --state is the server's own runs folder, so the server finds the runs made here (admin.rs).
     fn admin(&self, args: &[&str]) -> Value {
         let out = Command::new(&self.bin)
             .arg("--mcp-run")
@@ -271,7 +269,7 @@ fn trial_a_over_http() {
     }
 
     // 3.1: probe gives the text and the file's hash; view gives the picture itself.
-    let p = ca.call("probe", json!({"path": "base.html", "range": "all"})).expect("probe base.html");
+    let p = ca.call("probe", json!({"path": "base.html", "all": true})).expect("probe base.html");
     assert!(p.to_string().contains("Old title"), "probe text: {p}");
     let hash = p["hash"].as_str().expect("probe gives the file's hash").to_string();
     let v = ca.call("view", json!({"path": "shot.png"})).expect("view shot.png");
@@ -303,14 +301,14 @@ fn trial_a_over_http() {
     assert_eq!(page(), PAGE, "undo restores the page");
 
     // 3.6: the token picks the folder; run B is never seen from run A, nor A from B.
-    assert!(ca.call("probe", json!({"path": "secret.txt", "range": "all"})).is_err());
-    assert!(ca.call("probe", json!({"path": "../../runB/workspace/secret.txt", "range": "all"})).is_err());
+    assert!(ca.call("probe", json!({"path": "secret.txt", "all": true})).is_err());
+    assert!(ca.call("probe", json!({"path": "../../runB/workspace/secret.txt", "all": true})).is_err());
     if let Ok(g) = ca.call("grep", json!({"pattern": "B-ONLY-SECRET"})) {
         assert!(!g.to_string().contains("secret.txt"), "grep in run A finds run B: {g}");
     }
     let mut cb = Chat::new(&server.addr, &tok_b);
-    assert!(cb.call("probe", json!({"path": "base.html", "range": "all"})).is_err());
-    let s = cb.call("probe", json!({"path": "secret.txt", "range": "all"})).expect("run B reads its own file");
+    assert!(cb.call("probe", json!({"path": "base.html", "all": true})).is_err());
+    let s = cb.call("probe", json!({"path": "secret.txt", "all": true})).expect("run B reads its own file");
     assert!(s.to_string().contains("B-ONLY-SECRET"));
 
     // 4.2: a withdrawn token is refused at once; run end ends its token.
@@ -345,7 +343,7 @@ fn concurrent_edits_and_windows_names() {
     let (_run_a, tok) = server.create_run(&a);
     let addr = server.addr.clone();
     let hash_of = |f: &str| {
-        let p = Chat::new(&addr, &tok).call("probe", json!({"path": f, "range": "all"})).expect("probe");
+        let p = Chat::new(&addr, &tok).call("probe", json!({"path": f, "all": true})).expect("probe");
         p["hash"].as_str().expect("probe gives the hash").to_string()
     };
     let at_once = |calls: Vec<Value>| -> Vec<Result<Value, String>> {

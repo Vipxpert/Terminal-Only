@@ -33,6 +33,8 @@ The second test, from mcpsafety-qa's review (PM-654), checks that the same reque
 
 It checks, in order: two runs made with `--mcp-run create`; no token gets 401 with no run id in the answer; a wrong `Origin` gets 403; GET gets 405; `tools/list` holds `probe`, `grep`, `view`, `scoped_edit` and `undo`; `probe` gives the text and a hash; `view` gives a picture; `scoped_edit` with `request_id` and `expect` changes the page; the same request again gives the same answer and changes nothing; the same id with other content, and a stale `expect`, are refused; `undo` restores the page; run A cannot read run B's file by name, by `..` or by `grep`, nor B run A's; a withdrawn token and an ended run's token get 401.
 
+`tests/trial.rs` against the server itself (2026-12-30, Linux sandbox): built with `cargo build --offline -p harness-cli` in a copy holding `rust/` and `docs/assets/`, then `HARNESS_MCP_BIN=<target>/debug/llm_harness cargo test --offline -p harness-mcp --test trial -- --test-threads=1`: 3 passed, 2 ignored (the open LEVEL finding). Not yet run against the installed Windows program.
+
 ## 2. The server by hand (run 2026-12-29, Linux sandbox, with curl as the client)
 
 1. Start it; it says `listening on http://127.0.0.1:8931/mcp`:
@@ -91,6 +93,18 @@ Why this one: nothing is open to the internet, the certificate is managed for us
 Alternative: Caddy on the worker machine as a reverse proxy, with a certificate of the company's own (or Caddy's internal one, whose root the Mac must then trust), listening only on an address of a private network or VPN the company already has, forwarding to `127.0.0.1:7337`, with `--allow-host` set to the name the Mac dials. More to run and to renew, and the port must be fenced off by a firewall. [not checked: Caddy's options, that it passes `Host` and `Authorization` unchanged by default]
 
 Never reachable from outside the worker machine: port 7337 itself (never `--allow-non-loopback` on an address the internet reaches), the `--mcp-run` command line and whoever calls it (Hatchet), the runs folder with its token hashes and journals, the Docker socket, the owner's desk page (`--ui`), and the private network's admin page.
+
+Questions to look up (every [not checked] above, in one paste; Windows server or Mac worker, MCP Streamable HTTP server on `127.0.0.1:7337`):
+
+```
+1. Tailscale `tailscale serve`: what exact command serves HTTPS on port 443 of the machine's ts.net name and forwards to http://127.0.0.1:7337, and keeps it running in the background after a reboot, on Windows and on macOS?
+2. Does `tailscale serve` pass the caller's Host header on unchanged, or rewrite it to 127.0.0.1:7337? Does it pass the Authorization header (Bearer token) through unchanged?
+3. Does `tailscale serve` keep a long streamed answer (Server-Sent Events, up to 5 minutes) open without buffering or a timeout?
+4. Tailscale HTTPS certificates: how are they turned on for a tailnet, and does a Mac trust a <name>.<tailnet>.ts.net certificate with no extra step? Does it work the same when the serving machine is Windows and when it is a Mac?
+5. Does Tailscale run on Windows Server and on macOS as a service that starts without a user logged in?
+6. What does the free Tailscale plan allow for a company (users, machines, commercial use), and what does the next plan cost?
+7. Caddy as a reverse proxy to http://127.0.0.1:7337: does it pass Host and Authorization unchanged by default, keep a 5-minute Server-Sent Events answer open, and what is the shortest Caddyfile for that with a company's own certificate?
+```
 
 Only the owner can decide: whether the company uses Tailscale (an outside service and its account and plan) or the alternative with its own certificates; the host name; which machines join; and how Hatchet hands a fresh token to the brain's environment for each run.
 
