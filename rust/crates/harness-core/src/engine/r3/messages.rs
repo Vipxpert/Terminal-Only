@@ -457,6 +457,10 @@ pub fn auto_redirect(me: &str) {
     if me.is_empty() {
         return;
     }
+    // Comment (order): every run passes here before it shows its messages, so a message that waits in another manual chat of this user is named first; it takes and frees the locks itself, before the one below
+    for line in super::chatid::waiting_elsewhere(me) {
+        println!("\n{line}");
+    }
     let sibs = sibling_checkouts();
     if sibs.is_empty() {
         return;
