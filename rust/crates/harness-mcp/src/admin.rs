@@ -51,6 +51,8 @@ pub struct CreateRunOptions {
     pub layers_dir: Option<PathBuf>,
     pub stack: Option<String>,
     pub repo: bool,
+    pub repo_dir: Option<PathBuf>,
+    pub jobs_catalog: Option<PathBuf>,
     pub checks: BTreeMap<String, Vec<String>>,
 }
 
@@ -206,16 +208,48 @@ impl RunStore {
                 None
             };
 
+            let (repo_dir, repo_flag) = if let Some(ref rd) = opts.repo_dir {
+                let canon_repo = fs::canonicalize(rd).map_err(|e| {
+                    format!("cannot canonicalize --repo-dir '{}': {e}", rd.display())
+                })?;
+                if !canon_repo.is_dir() {
+                    return Err(format!(
+                        "--repo-dir is not a directory: '{}'",
+                        canon_repo.display()
+                    ));
+                }
+                // Comment (invariant): canonicalize run.state too so Windows \\?\ prefixes and symlinked temp dirs compare equal to canon_repo.
+                let canon_state = fs::canonicalize(&run.state).unwrap_or_else(|_| run.state.clone());
+                if canon_repo.starts_with(&canon_state) || canon_state.starts_with(&canon_repo) {
+                    return Err(
+                        "repo_dir and run state must not overlap (state must sit outside container reach)"
+                            .to_string(),
+                    );
+                }
+                (Some(canon_repo), true)
+            } else {
+                (None, opts.repo)
+            };
+
             let cfg = RunConfig {
                 goal: opts.goal,
                 edit_scope: opts.edit_scope,
                 adjustment_prompt: opts.adjustment_prompt,
                 layers_dir: opts.layers_dir,
                 stack: opts.stack,
-                repo: opts.repo,
+                repo: repo_flag,
+                repo_dir,
                 checks: opts.checks,
             };
             cfg.save(&run)?;
+
+            if let Some(ref cat_path) = opts.jobs_catalog {
+                let catalog = crate::jobs::JobCatalog::from_file(cat_path).map_err(|e| {
+                    format!("invalid --jobs-catalog '{}': {e}", cat_path.display())
+                })?;
+                crate::jobs::save_run_catalog(&run, &catalog)
+                    .map_err(|e| format!("cannot save run jobs catalog: {e}"))?;
+            }
 
             let mut raw_token = [0u8; TOKEN_RANDOM_BYTES];
             fill_random_bytes(&mut raw_token)?;
@@ -610,6 +644,15 @@ pub fn run_cli(args: &[String]) -> Result<String, String> {
                 opts.repo = true;
                 i += 1;
             }
+            "--repo-dir" => {
+                opts.repo_dir = Some(PathBuf::from(need_val(args, i, arg)?));
+                opts.repo = true;
+                i += 2;
+            }
+            "--jobs-catalog" => {
+                opts.jobs_catalog = Some(PathBuf::from(need_val(args, i, arg)?));
+                i += 2;
+            }
             "--check" => {
                 let spec = need_val(args, i, arg)?;
                 let (ext, cmd) = parse_check_spec(spec)?;
@@ -928,5 +971,92 @@ mod tests {
         assert_eq!(end_val["revoked"], serde_json::json!(true));
         assert_eq!(store.authenticate(&token), Err(AuthError::Invalid));
         assert!(store.list_active_runs().unwrap().is_empty());
+    }
+
+    #[test]
+    fn cli_repo_dir_and_jobs_catalog_and_state_overlap_refused() {
+        let tmp = TempDir::new("repo-dir");
+        let state_dir = tmp.0.join("runs-state");
+        let repo_dir = tmp.0.join("game-repo");
+        fs::create_dir_all(&repo_dir).unwrap();
+        let cat_path = tmp.0.join("catalog.json");
+        let cat = crate::jobs::JobCatalog::hala_pla_catalog("hala-pla-worker:latest");
+        fs::write(&cat_path, serde_json::to_string_pretty(&cat).unwrap()).unwrap();
+
+        // --repo-dir turns repo on and saves canonical repo_dir + jobs_catalog.json.
+        let args: Vec<String> = [
+            "--mcp-run", "create",
+            "--state", state_dir.to_str().unwrap(),
+            "--repo-dir", repo_dir.to_str().unwrap(),
+            "--jobs-catalog", cat_path.to_str().unwrap(),
+            "--json",
+        ]
+        .iter()
+        .map(|s| s.to_string())
+        .collect();
+        let out = run_cli(&args).unwrap();
+        let val: serde_json::Value = serde_json::from_str(out.trim()).unwrap();
+        let token = val["token"].as_str().unwrap();
+        let store = RunStore::new(&state_dir);
+        let run = store.authenticate(token).unwrap();
+        let cfg = run.load_config().unwrap();
+        assert!(cfg.repo);
+        assert_eq!(cfg.repo_dir, Some(fs::canonicalize(&repo_dir).unwrap()));
+        let loaded_cat = crate::jobs::load_run_catalog(&run).unwrap();
+        assert!(loaded_cat.get("repo_build").is_some());
+
+        // Plain --repo stays a boolean switch and does not swallow the next argument.
+        let plain_args: Vec<String> = [
+            "--mcp-run", "create",
+            "--state", state_dir.to_str().unwrap(),
+            "--repo",
+            "--json",
+        ]
+        .iter()
+        .map(|s| s.to_string())
+        .collect();
+        let plain_out = run_cli(&plain_args).unwrap();
+        let plain_val: serde_json::Value = serde_json::from_str(plain_out.trim()).unwrap();
+        let plain_run = store.authenticate(plain_val["token"].as_str().unwrap()).unwrap();
+        let plain_cfg = plain_run.load_config().unwrap();
+        assert!(plain_cfg.repo);
+        assert_eq!(plain_cfg.repo_dir, None);
+
+        // Refuses repo_dir that holds the run's state folder (state_dir or its parent).
+        for bad_repo in [&state_dir, &tmp.0] {
+            let err = store
+                .create_run_at(
+                    CreateRunOptions {
+                        repo_dir: Some(bad_repo.clone()),
+                        ..Default::default()
+                    },
+                    3_000,
+                )
+                .unwrap_err();
+            assert!(err.contains("overlap"), "expected overlap error, got: {err}");
+        }
+
+        // Refuses repo_dir inside run.state or pointing to a regular file.
+        let file_repo = tmp.0.join("not-a-dir.txt");
+        fs::write(&file_repo, "x").unwrap();
+        assert!(store
+            .create_run_at(
+                CreateRunOptions {
+                    repo_dir: Some(file_repo),
+                    ..Default::default()
+                },
+                3_001,
+            )
+            .is_err());
+        assert!(store
+            .create_run_at(
+                CreateRunOptions {
+                    run_id: Some("run-nested".into()),
+                    repo_dir: Some(state_dir.join("run-nested").join("state").join("inside")),
+                    ..Default::default()
+                },
+                3_002,
+            )
+            .is_err());
     }
 }

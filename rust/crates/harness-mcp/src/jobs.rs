@@ -62,8 +62,24 @@ fn default_non_root_user() -> Option<String> {
     Some(DEFAULT_CONTAINER_USER.to_string())
 }
 
+pub const DEFAULT_WORKDIR: &str = "/work";
+pub const MAX_PATH_LIST_ITEMS: usize = 16;
+pub const MAX_OPTION_URL_LEN: usize = 512;
+
 fn default_max_running_jobs() -> usize {
     DEFAULT_MAX_RUNNING_JOBS
+}
+
+fn default_workdir() -> String {
+    DEFAULT_WORKDIR.to_string()
+}
+
+fn default_tmpfs_mounts() -> Vec<String> {
+    vec!["/tmp".to_string(), "/home/node".to_string()]
+}
+
+fn default_max_path_list_items() -> usize {
+    MAX_PATH_LIST_ITEMS
 }
 
 /// A host folder mounted read-only into a job container.
@@ -80,6 +96,8 @@ pub struct JobLimits {
     pub cpus: f64,
     pub pids_limit: u32,
     pub timeout_secs: u64,
+    #[serde(default)]
+    pub shm_size_mb: Option<u64>,
 }
 
 /// A named path parameter accepted by a job (always resolved inside `run.root`).
@@ -92,6 +110,44 @@ pub struct PathParam {
     pub required: bool,
     #[serde(default)]
     pub must_exist: bool,
+}
+
+/// A named list-of-paths parameter accepted by a job (every entry resolved inside `run.root`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PathListParam {
+    pub name: String,
+    #[serde(default)]
+    pub flag: Option<String>,
+    #[serde(default)]
+    pub required: bool,
+    #[serde(default)]
+    pub must_exist: bool,
+    #[serde(default = "default_max_path_list_items")]
+    pub max_items: usize,
+}
+
+/// Strict value type for a server-declared optional CLI flag.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum OptionKind {
+    Int { min: i64, max: i64 },
+    Float { min: f64, max: f64 },
+    Bool,
+    Enum { values: Vec<String> },
+    CsvEnum { values: Vec<String> },
+    HttpUrl,
+}
+
+/// A server-declared typed option accepted by `job_start` (never arbitrary flags or shell text).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct OptionParam {
+    pub name: String,
+    pub flag: String,
+    #[serde(default)]
+    pub required: bool,
+    #[serde(default)]
+    pub default: Option<String>,
+    pub kind: OptionKind,
 }
 
 /// Definition of one allowed job, loaded when the server starts.
@@ -113,6 +169,20 @@ pub struct JobSpec {
     pub allow_image_default_user: bool,
     #[serde(default)]
     pub env: BTreeMap<String, String>,
+    #[serde(default = "default_workdir")]
+    pub workdir: String,
+    #[serde(default = "default_true")]
+    pub read_only_rootfs: bool,
+    #[serde(default = "default_tmpfs_mounts")]
+    pub tmpfs: Vec<String>,
+    #[serde(default)]
+    pub mount_repo_ro: bool,
+    #[serde(default)]
+    pub path_list_params: Vec<PathListParam>,
+    #[serde(default)]
+    pub option_params: Vec<OptionParam>,
+    #[serde(default)]
+    pub check_stdout_json_ok: bool,
 }
 
 /// Server-startup catalog of allowed jobs and per-run concurrency cap.
@@ -123,12 +193,16 @@ pub struct JobCatalog {
     pub max_running_jobs: usize,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct JobStartRequest {
     pub request_id: String,
     pub job: String,
     #[serde(default)]
     pub paths: BTreeMap<String, String>,
+    #[serde(default)]
+    pub path_lists: BTreeMap<String, Vec<String>>,
+    #[serde(default)]
+    pub options: BTreeMap<String, serde_json::Value>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -193,6 +267,8 @@ pub struct JobRecord {
     pub container_removed: bool,
     #[serde(default)]
     pub starting: bool,
+    #[serde(default)]
+    pub check_stdout_json_ok: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -229,6 +305,9 @@ pub enum JobError {
     UnknownPathParam { job: String, param: String },
     MissingPathParam { job: String, param: String },
     InvalidPath { param: String, detail: String },
+    UnknownOption { job: String, option: String },
+    MissingOption { job: String, option: String },
+    InvalidOption { option: String, detail: String },
     IdempotencyConflict { request_id: String },
     TooManyRunningJobs { limit: usize },
     NotFound { job_id: String },
@@ -251,6 +330,15 @@ impl fmt::Display for JobError {
             }
             JobError::InvalidPath { param, detail } => {
                 write!(f, "invalid path for '{param}': {detail}")
+            }
+            JobError::UnknownOption { job, option } => {
+                write!(f, "job '{job}' does not accept option '{option}'")
+            }
+            JobError::MissingOption { job, option } => {
+                write!(f, "job '{job}' requires option '{option}'")
+            }
+            JobError::InvalidOption { option, detail } => {
+                write!(f, "invalid option '{option}': {detail}")
             }
             JobError::IdempotencyConflict { request_id } => {
                 write!(
@@ -492,6 +580,158 @@ impl JobSpec {
             }
         }
 
+        if self.limits.shm_size_mb == Some(0) {
+            return Err(JobError::InvalidConfig(format!(
+                "job '{}' shm_size_mb must be > 0",
+                self.name
+            )));
+        }
+
+        if !self.workdir.starts_with('/')
+            || self.workdir.chars().any(|c| c.is_whitespace() || c.is_control())
+            || self.workdir.split('/').any(|seg| seg == "..")
+        {
+            return Err(JobError::InvalidConfig(format!(
+                "job '{}' has invalid workdir '{}'",
+                self.name, self.workdir
+            )));
+        }
+
+        let mut seen_tmpfs = BTreeSet::new();
+        for t in &self.tmpfs {
+            if !t.starts_with('/')
+                || t == "/"
+                || t == "/work"
+                || t.starts_with("/work/")
+                || t == "/repo"
+                || t.starts_with("/repo/")
+                || t.chars().any(|c| c.is_whitespace() || c.is_control())
+                || t.split('/').any(|seg| seg == "..")
+            {
+                return Err(JobError::InvalidConfig(format!(
+                    "job '{}' has invalid tmpfs target '{t}'",
+                    self.name
+                )));
+            }
+            if !seen_tmpfs.insert(t.as_str()) {
+                return Err(JobError::InvalidConfig(format!(
+                    "job '{}' has duplicate tmpfs target '{t}'",
+                    self.name
+                )));
+            }
+        }
+
+        if self.mount_repo_ro
+            && seen_mounts
+                .iter()
+                .any(|cp| cp == "/repo" || cp.starts_with("/repo/"))
+        {
+            return Err(JobError::InvalidConfig(format!(
+                "job '{}' cannot mount both mount_repo_ro and a read_only_mount under /repo",
+                self.name
+            )));
+        }
+
+        for pl in &self.path_list_params {
+            if pl.name.is_empty()
+                || !pl
+                    .name
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+            {
+                return Err(JobError::InvalidConfig(format!(
+                    "job '{}' has invalid path_list param name '{}'",
+                    self.name, pl.name
+                )));
+            }
+            if !seen_params.insert(pl.name.as_str()) {
+                return Err(JobError::InvalidConfig(format!(
+                    "job '{}' has duplicate path param '{}'",
+                    self.name, pl.name
+                )));
+            }
+            if pl.max_items == 0 || pl.max_items > 64 {
+                return Err(JobError::InvalidConfig(format!(
+                    "job '{}' path_list '{}' max_items must be in 1..=64",
+                    self.name, pl.name
+                )));
+            }
+            if let Some(ref flag) = pl.flag {
+                if flag.len() < 2
+                    || !flag.starts_with('-')
+                    || flag.chars().any(|c| c.is_whitespace() || c.is_control())
+                {
+                    return Err(JobError::InvalidConfig(format!(
+                        "job '{}' path_list '{}' has invalid flag '{flag}'",
+                        self.name, pl.name
+                    )));
+                }
+            }
+        }
+
+        let mut seen_opts = BTreeSet::new();
+        for o in &self.option_params {
+            if o.name.is_empty()
+                || !o
+                    .name
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+            {
+                return Err(JobError::InvalidConfig(format!(
+                    "job '{}' has invalid option name '{}'",
+                    self.name, o.name
+                )));
+            }
+            if !seen_opts.insert(o.name.as_str()) {
+                return Err(JobError::InvalidConfig(format!(
+                    "job '{}' has duplicate option '{}'",
+                    self.name, o.name
+                )));
+            }
+            if o.flag.len() < 2
+                || !o.flag.starts_with('-')
+                || o.flag.chars().any(|c| c.is_whitespace() || c.is_control())
+            {
+                return Err(JobError::InvalidConfig(format!(
+                    "job '{}' option '{}' has invalid flag '{}'",
+                    self.name, o.name, o.flag
+                )));
+            }
+            match &o.kind {
+                OptionKind::Int { min, max } => {
+                    if min > max {
+                        return Err(JobError::InvalidConfig(format!(
+                            "job '{}' option '{}' has invalid int bounds",
+                            self.name, o.name
+                        )));
+                    }
+                }
+                OptionKind::Float { min, max } => {
+                    if !min.is_finite() || !max.is_finite() || min > max {
+                        return Err(JobError::InvalidConfig(format!(
+                            "job '{}' option '{}' has invalid float bounds",
+                            self.name, o.name
+                        )));
+                    }
+                }
+                OptionKind::Enum { values } | OptionKind::CsvEnum { values } => {
+                    if values.is_empty()
+                        || values.iter().any(|v| {
+                            v.is_empty()
+                                || v.contains(',')
+                                || v.chars().any(|c| c.is_whitespace() || c.is_control())
+                        })
+                    {
+                        return Err(JobError::InvalidConfig(format!(
+                            "job '{}' option '{}' has invalid enum values",
+                            self.name, o.name
+                        )));
+                    }
+                }
+                OptionKind::Bool | OptionKind::HttpUrl => {}
+            }
+        }
+
         for (k, v) in &self.env {
             if k.is_empty()
                 || k.contains('=')
@@ -558,137 +798,230 @@ impl JobCatalog {
             host_path: tools_dir,
             container_path: "/tools".to_string(),
         }];
+        let make = |name: &str,
+                    cmd: Vec<&str>,
+                    mem: u64,
+                    cpus: f64,
+                    pids: u32,
+                    timeout: u64,
+                    shm: Option<u64>,
+                    net: bool,
+                    params: Vec<PathParam>| JobSpec {
+            name: name.to_string(),
+            image: image.clone(),
+            command: cmd.into_iter().map(String::from).collect(),
+            limits: JobLimits {
+                memory_mb: mem,
+                cpus,
+                pids_limit: pids,
+                timeout_secs: timeout,
+                shm_size_mb: shm,
+            },
+            network: net,
+            read_only_mounts: tools_mount.clone(),
+            path_params: params,
+            user: default_non_root_user(),
+            allow_image_default_user: false,
+            env: BTreeMap::new(),
+            workdir: default_workdir(),
+            read_only_rootfs: true,
+            tmpfs: default_tmpfs_mounts(),
+            mount_repo_ro: false,
+            path_list_params: vec![],
+            option_params: vec![],
+            check_stdout_json_ok: false,
+        };
         let jobs = vec![
-            JobSpec {
-                name: "fingerprint".to_string(),
-                image: image.clone(),
-                command: vec!["node".to_string(), "/tools/fingerprint.mjs".to_string()],
-                limits: JobLimits {
-                    memory_mb: 512,
-                    cpus: 1.0,
-                    pids_limit: 128,
-                    timeout_secs: 20,
-                },
-                network: false,
-                read_only_mounts: tools_mount.clone(),
-                path_params: vec![PathParam {
-                    name: "reference_page".to_string(),
-                    flag: None,
-                    required: true,
-                    must_exist: true,
-                }],
-                user: default_non_root_user(),
-                allow_image_default_user: false,
-                env: BTreeMap::new(),
-            },
-            JobSpec {
-                name: "analyze_reference".to_string(),
-                image: image.clone(),
-                command: vec![
-                    "node".to_string(),
-                    "/tools/analyze_reference.mjs".to_string(),
+            make(
+                "fingerprint",
+                vec!["node", "/tools/fingerprint.mjs"],
+                512, 1.0, 128, 20, None, false,
+                vec![PathParam { name: "reference_page".into(), flag: None, required: true, must_exist: true }],
+            ),
+            make(
+                "analyze_reference",
+                vec!["node", "/tools/analyze_reference.mjs"],
+                2048, 2.0, 256, 60, Some(256), false,
+                vec![
+                    PathParam { name: "reference_page".into(), flag: None, required: true, must_exist: true },
+                    PathParam { name: "output_dir".into(), flag: None, required: true, must_exist: false },
                 ],
-                limits: JobLimits {
-                    memory_mb: 2048,
-                    cpus: 2.0,
-                    pids_limit: 256,
-                    timeout_secs: 60,
-                },
-                network: false,
-                read_only_mounts: tools_mount.clone(),
-                path_params: vec![
-                    PathParam {
-                        name: "reference_page".to_string(),
-                        flag: None,
-                        required: true,
-                        must_exist: true,
-                    },
-                    PathParam {
-                        name: "output_dir".to_string(),
-                        flag: None,
-                        required: true,
-                        must_exist: false,
-                    },
-                ],
-                user: default_non_root_user(),
-                allow_image_default_user: false,
-                env: BTreeMap::new(),
-            },
+            ),
+            make("repo_build", vec!["npm", "run", "build"], 2048, 2.0, 256, 300, None, false, vec![]),
+            make("repo_install", vec!["npm", "ci"], 2048, 2.0, 256, 600, None, true, vec![]),
+            make(
+                "qa_browser",
+                vec!["node", "/tools/qa_browser.mjs"],
+                2048, 2.0, 256, 60, Some(256), false,
+                vec![PathParam { name: "page".into(), flag: None, required: true, must_exist: true }],
+            ),
+            make("package_networks", vec!["node", "/tools/package_networks.mjs"], 512, 1.0, 128, 30, None, false, vec![]),
+        ];
+        Self {
+            jobs,
+            max_running_jobs: DEFAULT_MAX_RUNNING_JOBS,
+        }
+    }
+
+    /// Offline Trial B catalog for `hala-pla-worker:latest` (`repo_build`, `qa_browser`,
+    /// `package_networks`): `--network none`, `--read-only`, `--user 1000:1000`,
+    /// `--tmpfs /tmp`, `--tmpfs /home/node`, `WORKDIR /app`, `--shm-size 256m` on `qa_browser`,
+    /// and `/repo` read-only mount from `run.state/run.json` `repo_dir` on `repo_build`.
+    pub fn hala_pla_catalog(image: impl Into<String>) -> Self {
+        let image = image.into();
+        let mut env = BTreeMap::new();
+        env.insert("HOME".to_string(), "/home/node".to_string());
+        let float_opt = |name: &str, flag: &str| OptionParam {
+            name: name.to_string(),
+            flag: flag.to_string(),
+            required: false,
+            default: None,
+            kind: OptionKind::Float { min: 0.0, max: 240.0 },
+        };
+        let jobs = vec![
             JobSpec {
                 name: "repo_build".to_string(),
                 image: image.clone(),
-                command: vec!["npm".to_string(), "run".to_string(), "build".to_string()],
-                limits: JobLimits {
-                    memory_mb: 2048,
-                    cpus: 2.0,
-                    pids_limit: 256,
-                    timeout_secs: 300,
-                },
+                command: vec![
+                    "./node_modules/.bin/tsx".into(),
+                    "scripts/repo-build.ts".into(),
+                    "--repo".into(),
+                    "/repo".into(),
+                    "--cache-dir".into(),
+                    "/tmp/vite-cache".into(),
+                ],
+                limits: JobLimits { memory_mb: 2048, cpus: 2.0, pids_limit: 256, timeout_secs: 300, shm_size_mb: None },
                 network: false,
-                read_only_mounts: tools_mount.clone(),
-                path_params: vec![],
+                read_only_mounts: vec![],
+                path_params: vec![
+                    PathParam { name: "plan".into(), flag: Some("--plan".into()), required: true, must_exist: true },
+                    PathParam { name: "out_dir".into(), flag: Some("--out-dir".into()), required: true, must_exist: false },
+                    PathParam { name: "out_html".into(), flag: Some("--out-html".into()), required: false, must_exist: false },
+                    PathParam { name: "manifest".into(), flag: Some("--manifest".into()), required: false, must_exist: false },
+                ],
                 user: default_non_root_user(),
                 allow_image_default_user: false,
-                env: BTreeMap::new(),
-            },
-            JobSpec {
-                name: "repo_install".to_string(),
-                image: image.clone(),
-                command: vec!["npm".to_string(), "ci".to_string()],
-                limits: JobLimits {
-                    memory_mb: 2048,
-                    cpus: 2.0,
-                    pids_limit: 256,
-                    timeout_secs: 600,
-                },
-                network: true,
-                read_only_mounts: tools_mount.clone(),
-                path_params: vec![],
-                user: default_non_root_user(),
-                allow_image_default_user: false,
-                env: BTreeMap::new(),
+                env: env.clone(),
+                workdir: "/app".to_string(),
+                read_only_rootfs: true,
+                tmpfs: default_tmpfs_mounts(),
+                mount_repo_ro: true,
+                path_list_params: vec![],
+                option_params: vec![],
+                check_stdout_json_ok: false,
             },
             JobSpec {
                 name: "qa_browser".to_string(),
                 image: image.clone(),
-                command: vec!["node".to_string(), "/tools/qa_browser.mjs".to_string()],
-                limits: JobLimits {
-                    memory_mb: 2048,
-                    cpus: 2.0,
-                    pids_limit: 256,
-                    timeout_secs: 60,
-                },
+                command: vec![
+                    "/opt/venv/bin/python".into(),
+                    "src/qa_browser.py".into(),
+                    "{page}".into(),
+                ],
+                limits: JobLimits { memory_mb: 2048, cpus: 2.0, pids_limit: 256, timeout_secs: 180, shm_size_mb: Some(256) },
                 network: false,
-                read_only_mounts: tools_mount.clone(),
-                path_params: vec![PathParam {
-                    name: "page".to_string(),
-                    flag: None,
-                    required: true,
-                    must_exist: true,
-                }],
+                read_only_mounts: vec![],
+                path_params: vec![
+                    PathParam { name: "page".into(), flag: None, required: true, must_exist: true },
+                    PathParam { name: "screenshot_dir".into(), flag: Some("--screenshot-dir".into()), required: true, must_exist: false },
+                ],
                 user: default_non_root_user(),
                 allow_image_default_user: false,
-                env: BTreeMap::new(),
+                env: env.clone(),
+                workdir: "/app".to_string(),
+                read_only_rootfs: true,
+                tmpfs: default_tmpfs_mounts(),
+                mount_repo_ro: false,
+                path_list_params: vec![PathListParam {
+                    name: "extra_pages".into(),
+                    flag: None,
+                    required: false,
+                    must_exist: true,
+                    max_items: MAX_PATH_LIST_ITEMS,
+                }],
+                option_params: vec![
+                    OptionParam {
+                        name: "ready_timeout_ms".into(),
+                        flag: "--ready-timeout-ms".into(),
+                        required: false,
+                        default: Some("20000".into()),
+                        kind: OptionKind::Int { min: 1000, max: 60_000 },
+                    },
+                    OptionParam {
+                        name: "bot_timeout_ms".into(),
+                        flag: "--bot-timeout-ms".into(),
+                        required: false,
+                        default: Some("25000".into()),
+                        kind: OptionKind::Int { min: 1000, max: 60_000 },
+                    },
+                    float_opt("min_fps_block", "--min-fps-block"),
+                    float_opt("min_fps_warn", "--min-fps-warn"),
+                    float_opt("min_fps_block_software", "--min-fps-block-software"),
+                    float_opt("min_fps_warn_software", "--min-fps-warn-software"),
+                    OptionParam {
+                        name: "prefer_gpu".into(),
+                        flag: "--prefer-gpu".into(),
+                        required: false,
+                        default: None,
+                        kind: OptionKind::Bool,
+                    },
+                ],
+                check_stdout_json_ok: true,
             },
             JobSpec {
                 name: "package_networks".to_string(),
                 image,
-                command: vec![
-                    "node".to_string(),
-                    "/tools/package_networks.mjs".to_string(),
-                ],
-                limits: JobLimits {
-                    memory_mb: 512,
-                    cpus: 1.0,
-                    pids_limit: 128,
-                    timeout_secs: 30,
-                },
+                command: vec!["./node_modules/.bin/tsx".into(), "scripts/package-networks.ts".into()],
+                limits: JobLimits { memory_mb: 1024, cpus: 1.0, pids_limit: 128, timeout_secs: 30, shm_size_mb: None },
                 network: false,
-                read_only_mounts: tools_mount,
-                path_params: vec![],
+                read_only_mounts: vec![],
+                path_params: vec![
+                    PathParam { name: "input".into(), flag: Some("--input".into()), required: true, must_exist: true },
+                    PathParam { name: "out_dir".into(), flag: Some("--out-dir".into()), required: true, must_exist: false },
+                ],
                 user: default_non_root_user(),
                 allow_image_default_user: false,
-                env: BTreeMap::new(),
+                env,
+                workdir: "/app".to_string(),
+                read_only_rootfs: true,
+                tmpfs: default_tmpfs_mounts(),
+                mount_repo_ro: false,
+                path_list_params: vec![],
+                option_params: vec![
+                    OptionParam {
+                        name: "networks".into(),
+                        flag: "--networks".into(),
+                        required: false,
+                        default: Some("meta,mraid,google,mintegral".into()),
+                        kind: OptionKind::CsvEnum {
+                            values: vec!["meta".into(), "mraid".into(), "google".into(), "mintegral".into()],
+                        },
+                    },
+                    OptionParam {
+                        name: "store_url".into(),
+                        flag: "--store-url".into(),
+                        required: false,
+                        default: None,
+                        kind: OptionKind::HttpUrl,
+                    },
+                    OptionParam {
+                        name: "orientation".into(),
+                        flag: "--orientation".into(),
+                        required: false,
+                        default: None,
+                        kind: OptionKind::Enum {
+                            values: vec!["both".into(), "portrait".into(), "landscape".into()],
+                        },
+                    },
+                    OptionParam {
+                        name: "strict_recommended".into(),
+                        flag: "--strict-recommended".into(),
+                        required: false,
+                        default: None,
+                        kind: OptionKind::Bool,
+                    },
+                ],
+                check_stdout_json_ok: false,
             },
         ];
         Self {
@@ -777,6 +1110,312 @@ pub fn resolve_job_paths(
     Ok(resolved_map)
 }
 
+/// Resolve and validate all caller-supplied path-list arguments against `spec.path_list_params`.
+pub fn resolve_job_path_lists(
+    run: &Run,
+    spec: &JobSpec,
+    req_path_lists: &BTreeMap<String, Vec<String>>,
+) -> Result<BTreeMap<String, Vec<String>>, JobError> {
+    let declared: BTreeSet<&str> = spec
+        .path_list_params
+        .iter()
+        .map(|p| p.name.as_str())
+        .collect();
+    for key in req_path_lists.keys() {
+        if !declared.contains(key.as_str()) {
+            return Err(JobError::UnknownPathParam {
+                job: spec.name.clone(),
+                param: key.clone(),
+            });
+        }
+    }
+
+    let mut out = BTreeMap::new();
+    for param in &spec.path_list_params {
+        match req_path_lists.get(&param.name) {
+            None => {
+                if param.required {
+                    return Err(JobError::MissingPathParam {
+                        job: spec.name.clone(),
+                        param: param.name.clone(),
+                    });
+                }
+            }
+            Some(list) => {
+                if list.is_empty() {
+                    if param.required {
+                        return Err(JobError::MissingPathParam {
+                            job: spec.name.clone(),
+                            param: param.name.clone(),
+                        });
+                    }
+                    continue;
+                }
+                if list.len() > param.max_items {
+                    return Err(JobError::InvalidPath {
+                        param: param.name.clone(),
+                        detail: format!("at most {} paths allowed", param.max_items),
+                    });
+                }
+                let mut resolved_items = Vec::with_capacity(list.len());
+                for rel in list {
+                    if rel.is_empty()
+                        || rel.contains('\0')
+                        || rel.contains('\r')
+                        || rel.contains('\n')
+                    {
+                        return Err(JobError::InvalidPath {
+                            param: param.name.clone(),
+                            detail: "path must be non-empty and contain no control characters"
+                                .to_string(),
+                        });
+                    }
+                    let host_path = run.resolve(rel).map_err(|detail| JobError::InvalidPath {
+                        param: param.name.clone(),
+                        detail,
+                    })?;
+                    if param.must_exist && !host_path.exists() {
+                        return Err(JobError::InvalidPath {
+                            param: param.name.clone(),
+                            detail: format!("path '{rel}' does not exist"),
+                        });
+                    }
+                    let cpath =
+                        host_to_container_work_path(&run.root, &host_path).map_err(|detail| {
+                            JobError::InvalidPath {
+                                param: param.name.clone(),
+                                detail,
+                            }
+                        })?;
+                    resolved_items.push(cpath);
+                }
+                out.insert(param.name.clone(), resolved_items);
+            }
+        }
+    }
+    Ok(out)
+}
+
+/// Validate and format caller-supplied typed options against `spec.option_params`.
+pub fn resolve_job_options(
+    spec: &JobSpec,
+    req_options: &BTreeMap<String, serde_json::Value>,
+) -> Result<Vec<String>, JobError> {
+    let declared: BTreeSet<&str> = spec.option_params.iter().map(|o| o.name.as_str()).collect();
+    for key in req_options.keys() {
+        if !declared.contains(key.as_str()) {
+            return Err(JobError::UnknownOption {
+                job: spec.name.clone(),
+                option: key.clone(),
+            });
+        }
+    }
+
+    let mut out = Vec::new();
+    for opt in &spec.option_params {
+        match req_options.get(&opt.name) {
+            None => {
+                if let Some(ref def) = opt.default {
+                    match opt.kind {
+                        OptionKind::Bool => {
+                            if def == "true" {
+                                out.push(opt.flag.clone());
+                            }
+                        }
+                        _ => {
+                            out.push(opt.flag.clone());
+                            out.push(def.clone());
+                        }
+                    }
+                } else if opt.required {
+                    return Err(JobError::MissingOption {
+                        job: spec.name.clone(),
+                        option: opt.name.clone(),
+                    });
+                }
+            }
+            Some(val) => match &opt.kind {
+                OptionKind::Int { min, max } => {
+                    let n = val.as_i64().ok_or_else(|| JobError::InvalidOption {
+                        option: opt.name.clone(),
+                        detail: "expected a whole integer".to_string(),
+                    })?;
+                    if n < *min || n > *max {
+                        return Err(JobError::InvalidOption {
+                            option: opt.name.clone(),
+                            detail: format!("must be in {min}..={max}"),
+                        });
+                    }
+                    out.push(opt.flag.clone());
+                    out.push(n.to_string());
+                }
+                OptionKind::Float { min, max } => {
+                    let n = val.as_f64().ok_or_else(|| JobError::InvalidOption {
+                        option: opt.name.clone(),
+                        detail: "expected a finite number".to_string(),
+                    })?;
+                    if !n.is_finite() || n < *min || n > *max {
+                        return Err(JobError::InvalidOption {
+                            option: opt.name.clone(),
+                            detail: format!("must be in {min}..={max}"),
+                        });
+                    }
+                    out.push(opt.flag.clone());
+                    out.push(format_cpus(n));
+                }
+                OptionKind::Bool => {
+                    let b = val.as_bool().ok_or_else(|| JobError::InvalidOption {
+                        option: opt.name.clone(),
+                        detail: "expected a boolean".to_string(),
+                    })?;
+                    if b {
+                        out.push(opt.flag.clone());
+                    }
+                }
+                OptionKind::Enum { values } => {
+                    let s = val.as_str().ok_or_else(|| JobError::InvalidOption {
+                        option: opt.name.clone(),
+                        detail: "expected a string".to_string(),
+                    })?;
+                    if !values.iter().any(|v| v == s) {
+                        return Err(JobError::InvalidOption {
+                            option: opt.name.clone(),
+                            detail: format!("must be one of: {}", values.join(", ")),
+                        });
+                    }
+                    out.push(opt.flag.clone());
+                    out.push(s.to_string());
+                }
+                OptionKind::CsvEnum { values } => {
+                    let raw_items: Vec<String> = if let Some(s) = val.as_str() {
+                        s.split(',').map(|x| x.trim().to_string()).collect()
+                    } else if let Some(arr) = val.as_array() {
+                        let mut v = Vec::with_capacity(arr.len());
+                        for item in arr {
+                            let s = item.as_str().ok_or_else(|| JobError::InvalidOption {
+                                option: opt.name.clone(),
+                                detail: "expected string items".to_string(),
+                            })?;
+                            v.push(s.trim().to_string());
+                        }
+                        v
+                    } else {
+                        return Err(JobError::InvalidOption {
+                            option: opt.name.clone(),
+                            detail: "expected comma-separated string or string array".to_string(),
+                        });
+                    };
+                    if raw_items.is_empty() {
+                        return Err(JobError::InvalidOption {
+                            option: opt.name.clone(),
+                            detail: "must select at least one value".to_string(),
+                        });
+                    }
+                    let mut chosen = Vec::new();
+                    let mut seen = BTreeSet::new();
+                    for item in raw_items {
+                        if !values.iter().any(|v| v == &item) {
+                            return Err(JobError::InvalidOption {
+                                option: opt.name.clone(),
+                                detail: format!("unknown value '{item}' (allowed: {})", values.join(", ")),
+                            });
+                        }
+                        if seen.insert(item.clone()) {
+                            chosen.push(item);
+                        }
+                    }
+                    out.push(opt.flag.clone());
+                    out.push(chosen.join(","));
+                }
+                OptionKind::HttpUrl => {
+                    let s = val.as_str().ok_or_else(|| JobError::InvalidOption {
+                        option: opt.name.clone(),
+                        detail: "expected a URL string".to_string(),
+                    })?;
+                    if s.is_empty()
+                        || s.len() > MAX_OPTION_URL_LEN
+                        || s.starts_with('-')
+                        || !(s.starts_with("https://") || s.starts_with("http://"))
+                        || s.chars().any(|c| c.is_whitespace() || c.is_control())
+                    {
+                        return Err(JobError::InvalidOption {
+                            option: opt.name.clone(),
+                            detail: "must be an http:// or https:// URL without whitespace"
+                                .to_string(),
+                        });
+                    }
+                    out.push(opt.flag.clone());
+                    out.push(s.to_string());
+                }
+            },
+        }
+    }
+    Ok(out)
+}
+
+fn paths_overlap(a: &Path, b: &Path) -> bool {
+    let ac = strip_win_verbatim(a);
+    let bc = strip_win_verbatim(b);
+    if ac.starts_with(&bc) || bc.starts_with(&ac) {
+        return true;
+    }
+    let ca = canonicalize_with_tail(&ac).unwrap_or(ac);
+    let cb = canonicalize_with_tail(&bc).unwrap_or(bc);
+    ca.starts_with(&cb) || cb.starts_with(&ca)
+}
+
+fn load_run_repo_dir(run: &Run) -> Result<Option<PathBuf>, JobError> {
+    let path = run.state.join("run.json");
+    let raw = match fs::read_to_string(&path) {
+        Ok(s) => s,
+        Err(e) if e.kind() == ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(JobError::Io(e.to_string())),
+    };
+    let val: serde_json::Value = serde_json::from_str(&raw)
+        .map_err(|e| JobError::InvalidConfig(format!("invalid run.json: {e}")))?;
+    Ok(val
+        .get("repo_dir")
+        .and_then(|v| v.as_str())
+        .filter(|s| !s.is_empty())
+        .map(PathBuf::from))
+}
+
+/// Compute the effective wall-clock timeout for a request.
+///
+/// For `qa_browser`-style jobs declaring `ready_timeout_ms` and `bot_timeout_ms`, keeps
+/// the job timeout strictly above `(ready_timeout_ms + bot_timeout_ms) * page_count`
+/// (including `extra_pages`) plus 15 s startup headroom.
+pub fn effective_timeout_secs(spec: &JobSpec, req: &JobStartRequest) -> u64 {
+    let base = spec.limits.timeout_secs;
+    let find_ms = |name: &str| -> Option<u64> {
+        let opt = spec.option_params.iter().find(|o| o.name == name)?;
+        if let Some(v) = req.options.get(name) {
+            if let Some(n) = v.as_i64() {
+                if n > 0 {
+                    return Some(n as u64);
+                }
+            }
+        }
+        opt.default.as_deref().and_then(|s| s.parse::<u64>().ok())
+    };
+    if let (Some(ready_ms), Some(bot_ms)) = (find_ms("ready_timeout_ms"), find_ms("bot_timeout_ms"))
+    {
+        let extra = req
+            .path_lists
+            .get("extra_pages")
+            .map_or(0u64, |v| (v.len() as u64).min(MAX_PATH_LIST_ITEMS as u64));
+        let pages = 1u64.saturating_add(extra);
+        let sum_secs = ready_ms
+            .saturating_add(bot_ms)
+            .saturating_mul(pages)
+            .saturating_add(999)
+            / 1000;
+        let min_needed = sum_secs.saturating_add(15);
+        return base.max(min_needed);
+    }
+    base
+}
+
 /// Build the complete `docker` CLI argument vector in one pure function so tests can
 /// verify every isolation, mount, network, limit, privilege, user, and command invariant
 /// without Docker.
@@ -789,10 +1428,31 @@ pub fn build_docker_run_args(
     deadline_unix_secs: u64,
     req_paths: &BTreeMap<String, String>,
 ) -> Result<Vec<String>, JobError> {
+    let req = JobStartRequest {
+        request_id: request_id.to_string(),
+        job: spec.name.clone(),
+        paths: req_paths.clone(),
+        path_lists: BTreeMap::new(),
+        options: BTreeMap::new(),
+    };
+    build_docker_run_args_for_request(run, spec, container_name, job_id, deadline_unix_secs, &req)
+}
+
+/// Build the complete `docker` CLI argument vector for a full [`JobStartRequest`]
+/// (including `path_lists`, typed `options`, `--read-only`, `--tmpfs`, `--shm-size`,
+/// `workdir`, and `/repo` read-only mount from `run.state/run.json`).
+pub fn build_docker_run_args_for_request(
+    run: &Run,
+    spec: &JobSpec,
+    container_name: &str,
+    job_id: &str,
+    deadline_unix_secs: u64,
+    req: &JobStartRequest,
+) -> Result<Vec<String>, JobError> {
     spec.validate()?;
     validate_label_value("run.id", &run.id)?;
     validate_label_value("job_id", job_id)?;
-    validate_request_id(request_id)?;
+    validate_request_id(&req.request_id)?;
     validate_container_name(container_name)?;
 
     let clean_root = clean_host_path(&run.root).ok_or_else(|| {
@@ -809,8 +1469,41 @@ pub fn build_docker_run_args(
         ));
     }
 
-    let resolved_paths = resolve_job_paths(run, spec, req_paths)?;
-    let fp = request_fingerprint(&spec.name, req_paths);
+    let clean_repo = if spec.mount_repo_ro {
+        let repo_path = load_run_repo_dir(run)?.ok_or_else(|| {
+            JobError::InvalidConfig(format!(
+                "job '{}' requires repo_dir in run.state/run.json",
+                spec.name
+            ))
+        })?;
+        let cleaned = clean_host_path(&repo_path).ok_or_else(|| {
+            JobError::InvalidConfig("repo_dir is not valid UTF-8 or contains control characters".into())
+        })?;
+        if cleaned.is_empty() || cleaned.contains(',') {
+            return Err(JobError::InvalidConfig(
+                "repo_dir may not be empty or contain ',' for docker --mount".into(),
+            ));
+        }
+        if host_path_is_docker_socket(&repo_path) {
+            return Err(JobError::InvalidConfig(
+                "repo_dir may not reference a container runtime socket".into(),
+            ));
+        }
+        if paths_overlap(&repo_path, &run.state) {
+            return Err(JobError::InvalidConfig(
+                "repo_dir may not overlap run.state".into(),
+            ));
+        }
+        Some(cleaned)
+    } else {
+        None
+    };
+
+    let resolved_paths = resolve_job_paths(run, spec, &req.paths)?;
+    let resolved_lists = resolve_job_path_lists(run, spec, &req.path_lists)?;
+    let option_args = resolve_job_options(spec, &req.options)?;
+    let fp = request_fingerprint_req(req);
+    let eff_timeout = effective_timeout_secs(spec, req);
 
     let net = if spec.network { "bridge" } else { "none" };
     let mem = format!("{}m", spec.limits.memory_mb);
@@ -832,11 +1525,11 @@ pub fn build_docker_run_args(
         "--label".to_string(),
         format!("{LABEL_JOB_NAME}={}", spec.name),
         "--label".to_string(),
-        format!("{LABEL_REQUEST_ID}={request_id}"),
+        format!("{LABEL_REQUEST_ID}={}", req.request_id),
         "--label".to_string(),
         format!("{LABEL_REQUEST_FP}={fp}"),
         "--label".to_string(),
-        format!("{LABEL_TIMEOUT_SECS}={}", spec.limits.timeout_secs),
+        format!("{LABEL_TIMEOUT_SECS}={eff_timeout}"),
         "--label".to_string(),
         format!("{LABEL_DEADLINE_UNIX_SECS}={deadline_unix_secs}"),
         "--log-opt".to_string(),
@@ -861,6 +1554,18 @@ pub fn build_docker_run_args(
         "no-new-privileges:true".to_string(),
     ];
 
+    if spec.read_only_rootfs {
+        args.push("--read-only".to_string());
+    }
+    if let Some(shm_mb) = spec.limits.shm_size_mb {
+        args.push("--shm-size".to_string());
+        args.push(format!("{shm_mb}m"));
+    }
+    for t in &spec.tmpfs {
+        args.push("--tmpfs".to_string());
+        args.push(t.clone());
+    }
+
     if let Some(ref user) = spec.user {
         args.push("--user".to_string());
         args.push(user.clone());
@@ -878,6 +1583,11 @@ pub fn build_docker_run_args(
     args.push("--mount".to_string());
     args.push(format!("type=bind,source={clean_root},target=/work"));
 
+    if let Some(repo_host) = clean_repo {
+        args.push("--mount".to_string());
+        args.push(format!("type=bind,source={repo_host},target=/repo,readonly"));
+    }
+
     for m in &spec.read_only_mounts {
         let host = clean_host_path(&m.host_path).ok_or_else(|| {
             JobError::InvalidConfig(format!(
@@ -894,7 +1604,7 @@ pub fn build_docker_run_args(
     }
 
     args.push("-w".to_string());
-    args.push("/work".to_string());
+    args.push(spec.workdir.clone());
 
     // Comment (invariant): overriding ENTRYPOINT guarantees command[0] is execve'd directly even if the base image defines a shell entrypoint.
     args.push("--entrypoint".to_string());
@@ -929,6 +1639,19 @@ pub fn build_docker_run_args(
         }
     }
 
+    for param in &spec.path_list_params {
+        if let Some(items) = resolved_lists.get(&param.name) {
+            for cpath in items {
+                if let Some(ref flag) = param.flag {
+                    args.push(flag.clone());
+                }
+                args.push(cpath.clone());
+            }
+        }
+    }
+
+    args.extend(option_args);
+
     Ok(args)
 }
 
@@ -950,7 +1673,7 @@ pub fn job_start_with(
     now_secs: u64,
 ) -> Result<JobStartResponse, JobError> {
     validate_request_id(&req.request_id)?;
-    let fingerprint = request_fingerprint(&req.job, &req.paths);
+    let fingerprint = request_fingerprint_req(req);
     let job_id = derive_job_id(&run.id, &req.request_id);
     let container_name = derive_container_name(&run.id, &job_id);
 
@@ -979,15 +1702,15 @@ pub fn job_start_with(
         let spec = catalog
             .get(&req.job)
             .ok_or_else(|| JobError::UnknownJob(req.job.clone()))?;
-        let deadline_unix_secs = now_secs.saturating_add(spec.limits.timeout_secs);
-        let args = build_docker_run_args(
+        let eff_timeout = effective_timeout_secs(spec, req);
+        let deadline_unix_secs = now_secs.saturating_add(eff_timeout);
+        let args = build_docker_run_args_for_request(
             run,
             spec,
             &container_name,
             &job_id,
-            &req.request_id,
             deadline_unix_secs,
-            &req.paths,
+            req,
         )?;
 
         let existing_records = load_all_records(run)?;
@@ -1017,7 +1740,7 @@ pub fn job_start_with(
             job_name: spec.name.clone(),
             container_name: container_name.clone(),
             started_at_unix_secs: now_secs,
-            timeout_secs: spec.limits.timeout_secs,
+            timeout_secs: eff_timeout,
             deadline_unix_secs,
         };
         if !try_create_reservation(run, &reservation)? {
@@ -1045,7 +1768,7 @@ pub fn job_start_with(
             exit_code: None,
             started_at_unix_secs: now_secs,
             finished_at_unix_secs: None,
-            timeout_secs: spec.limits.timeout_secs,
+            timeout_secs: eff_timeout,
             deadline_unix_secs,
             error: None,
             output_truncated: false,
@@ -1053,6 +1776,7 @@ pub fn job_start_with(
             log_save_attempts: 0,
             container_removed: false,
             starting: true,
+            check_stdout_json_ok: spec.check_stdout_json_ok,
         };
         if let Err(e) = save_record(run, &initial_rec) {
             let _ = remove_reservation(run, &req.request_id);
@@ -1271,6 +1995,7 @@ pub fn recover_jobs_with(
             log_save_attempts: 0,
             container_removed: false,
             starting: false,
+            check_stdout_json_ok: false,
         };
         save_record(run, &rec)?;
     }
@@ -1403,6 +2128,19 @@ pub fn tools() -> Vec<serde_json::Value> {
                         "type": "object",
                         "description": "Named relative paths inside the run workspace (no absolute paths or '..').",
                         "additionalProperties": { "type": "string" }
+                    },
+                    "path_lists": {
+                        "type": "object",
+                        "description": "Named arrays of workspace-relative paths (e.g. extra_pages).",
+                        "additionalProperties": {
+                            "type": "array",
+                            "items": { "type": "string" }
+                        }
+                    },
+                    "options": {
+                        "type": "object",
+                        "description": "Typed optional parameters declared by the server catalog for this job.",
+                        "additionalProperties": true
                     }
                 },
                 "required": ["request_id", "job"],
@@ -1511,7 +2249,11 @@ fn call_job_start(
     runner: &dyn DockerRunner,
     now_secs: u64,
 ) -> Result<serde_json::Value, String> {
-    check_allowed_keys("job_start", args, &["request_id", "job", "paths"])?;
+    check_allowed_keys(
+        "job_start",
+        args,
+        &["request_id", "job", "paths", "path_lists", "options"],
+    )?;
     let req: JobStartRequest = serde_json::from_value(args.clone())
         .map_err(|e| format!("invalid job_start arguments: {e}"))?;
     let catalog = load_run_catalog(run).map_err(|e| e.to_string())?;
@@ -1616,6 +2358,16 @@ fn log_paths(run: &Run, job_id: &str) -> (PathBuf, PathBuf) {
 
 fn request_fingerprint(job: &str, paths: &BTreeMap<String, String>) -> String {
     let canonical = serde_json::to_string(&(job, paths)).unwrap_or_default();
+    sha256_hex(canonical.as_bytes())
+}
+
+fn request_fingerprint_req(req: &JobStartRequest) -> String {
+    if req.path_lists.is_empty() && req.options.is_empty() {
+        return request_fingerprint(&req.job, &req.paths);
+    }
+    let canonical =
+        serde_json::to_string(&(&req.job, &req.paths, &req.path_lists, &req.options))
+            .unwrap_or_default();
     sha256_hex(canonical.as_bytes())
 }
 
@@ -1764,6 +2516,7 @@ fn try_recover_reserved(
                 log_save_attempts: 0,
                 container_removed: false,
                 starting: false,
+                check_stdout_json_ok: false,
             };
             save_record(run, &rec)?;
             Ok(Some(reconcile_record(run, rec, runner, now_secs)?))
@@ -1776,9 +2529,18 @@ fn finalize_container_logs(run: &Run, rec: &mut JobRecord, runner: &dyn DockerRu
         return;
     }
     match snapshot_container_logs(run, &rec.job_id, &rec.container_name, runner) {
-        Ok(truncated) => {
+        Ok((truncated, stdout_bytes)) => {
             rec.logs_saved = true;
             rec.output_truncated = rec.output_truncated || truncated;
+            if rec.check_stdout_json_ok && rec.state == JobState::Succeeded {
+                if let Err(msg) = verify_stdout_json_ok(&stdout_bytes) {
+                    rec.state = JobState::Failed;
+                    rec.error = match rec.error.take() {
+                        Some(prev) => Some(format!("{prev}; {msg}")),
+                        None => Some(msg),
+                    };
+                }
+            }
             let _ = remove_container(runner, &rec.container_name);
             rec.container_removed = true;
         }
@@ -1987,12 +2749,28 @@ fn read_file_bounded(path: &Path, max_bytes: usize) -> Result<(Vec<u8>, bool), J
     }
 }
 
+fn verify_stdout_json_ok(stdout: &[u8]) -> Result<(), String> {
+    let parsed = serde_json::from_slice::<serde_json::Value>(stdout).ok().or_else(|| {
+        let text = std::str::from_utf8(stdout).ok()?;
+        text.lines()
+            .rev()
+            .map(str::trim)
+            .filter(|l| l.starts_with('{'))
+            .find_map(|l| serde_json::from_str::<serde_json::Value>(l).ok())
+    });
+    match parsed.and_then(|v| v.get("ok").and_then(|o| o.as_bool())) {
+        Some(true) => Ok(()),
+        Some(false) => Err("qa check reported ok=false in stdout JSON".to_string()),
+        None => Err("stdout JSON missing boolean 'ok' field".to_string()),
+    }
+}
+
 fn snapshot_container_logs(
     run: &Run,
     job_id: &str,
     container_name: &str,
     runner: &dyn DockerRunner,
-) -> Result<bool, JobError> {
+) -> Result<(bool, Vec<u8>), JobError> {
     let args = vec!["logs".to_string(), container_name.to_string()];
     let out = runner.run(&args, 30).map_err(JobError::Docker)?;
     if out.exit_code != Some(0) {
@@ -2005,7 +2783,7 @@ fn snapshot_container_logs(
     let (stdout_path, stderr_path) = log_paths(run, job_id);
     atomic_write(&stdout_path, so_slice)?;
     atomic_write(&stderr_path, se_slice)?;
-    Ok(so_trunc || se_trunc)
+    Ok((so_trunc || se_trunc, so_slice.to_vec()))
 }
 
 fn read_job_logs(
@@ -2293,8 +3071,11 @@ fn validate_ro_mount(
 
 fn strip_win_verbatim(p: &Path) -> PathBuf {
     let s = p.to_string_lossy();
-    if let Some(unc) = s.strip_prefix(r"\\?\UNC\") {
-        PathBuf::from(format!(r"\\{unc}"))
+    if s.len() >= 8
+        && s.as_bytes()[..4] == *br"\\?\"
+        && s.as_bytes()[4..8].eq_ignore_ascii_case(b"UNC\\")
+    {
+        PathBuf::from(format!(r"\\{}", &s[8..]))
     } else if let Some(rest) = s.strip_prefix(r"\\?\") {
         PathBuf::from(rest)
     } else {
