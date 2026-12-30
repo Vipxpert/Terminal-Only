@@ -480,6 +480,13 @@ pub fn create_session(reg: &mut Value, me: &str, kind: &str, arg: &str) {
                 reg[&name]["waiting"] = json!(moving);
             }
         }
+    } else {
+        // Comment (decision): a split that hands over no files still hands over its part, so this chat is told "don't do" for it too (docs/specs/duty-split.md)
+        let d = json!({"to": name, "paths": [], "task": aim, "time": crate::engine::common::now()});
+        match reg[me]["delegated"].as_array_mut() {
+            Some(a) => a.push(d),
+            None => reg[me]["delegated"] = json!([d]),
+        }
     }
     super::prefetch::prefetch_store(&name, &mut reg[&name]);
     let facts = handoff_facts(&reg[&name], me, &paths);

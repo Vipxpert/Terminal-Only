@@ -127,12 +127,30 @@ pub fn may_take(state: &Value, reg: &Value, me: &str, explicit: bool, now_ts: f6
     let idle = holder_idle(reg, &h, now_ts);
     if explicit || idle.is_some() {
         let quiet = match idle {
+            _ if truthy(vget(vget(reg, &h), "gone")) => ", a session this project no longer has".to_string(),
             Some(m) => format!(", quiet for {m}m"),
             None => String::new(),
         };
         return Take::Ask(format!("{me} asks for the git duty held by {h}{quiet}. Move it to {me}? [y/N]: "));
     }
-    Take::Refuse(format!("only the git holder runs this, and {h} holds the duty and is active; ask for it with '@DESK --git-holder {me}' (the owner answers one y), or let {h} do it"))
+    // Comment (decision): PM-824 (2026-12-30): a manual chat was told to send '@DESK --git-holder', which does nothing there
+    let way = if crate::engine::r1::stubs::agent_mode() { format!("@DESK --git-holder {me}") } else { "@GIT_HOLDER take".to_string() };
+    Take::Refuse(format!("only the git holder runs this, and {h} holds the duty and is active; ask for it with '{way}' (the owner answers one y), or let {h} do it"))
+}
+
+/// `reg` with the holder's record in it: this checkout's own, else the newest one of the project's other checkouts, else {"gone": true}.
+// Comment (decision): PM-824 (2026-12-30): a holder no checkout knows (its chat was renamed or removed) counted as active, so nobody could push the base branch any more and no question was asked; a holder that only another worktree knows is judged by its record there
+pub fn with_holder(state: &Value, reg: &Value, others: &dyn Fn() -> Vec<Value>) -> Value {
+    let mut out = if reg.is_object() { reg.clone() } else { json!({}) };
+    let Some(h) = holder(state).filter(|h| !vget(reg, h).is_object()) else { return out };
+    let found = others().iter().map(|r| vget(r, &h).clone()).filter(Value::is_object).max_by(|a, b| py_float(vget(a, "last_active")).total_cmp(&py_float(vget(b, "last_active"))));
+    out[h.as_str()] = found.unwrap_or_else(|| json!({"gone": true}));
+    out
+}
+
+/// The session lists of the project's checkouts.
+fn checkout_registries() -> Vec<Value> {
+    crate::engine::r3::messages::sibling_checkouts().into_iter().map(|(_, state)| load_json(&Path::new(&state).join("sessions.json"), json!({}))).collect()
 }
 
 /// Minutes the holder has been quiet when that is past IDLE_SECS (or unclaimed), else None; a holder this checkout's registry does not know counts as active.
@@ -140,6 +158,9 @@ pub fn holder_idle(reg: &Value, h: &str, now_ts: f64) -> Option<i64> {
     let r = vget(reg, h);
     if !r.is_object() {
         return None;
+    }
+    if truthy(vget(r, "gone")) {
+        return Some(0);
     }
     let last = py_float(vget(r, "last_active"));
     let quiet = now_ts - last;
@@ -258,14 +279,18 @@ pub fn apply_move(to: &str) -> bool {
 
 /// `me` asks for the duty: manual chat asks [y/N] at the terminal, auto-shell names the desk option; -> Ok(true) when it moved or is held.
 pub fn take(reg: &Value, me: &str, explicit: bool) -> Result<bool, String> {
-    match may_take(&load(), reg, me, explicit, now()) {
+    let st = load();
+    match may_take(&st, &with_holder(&st, reg, &checkout_registries), me, explicit, now()) {
         Take::Held => Ok(true),
         Take::Refuse(why) => Err(why),
         Take::Ask(q) => {
             if crate::engine::r1::stubs::agent_mode() {
                 return Err(format!("the owner moves the git duty: send '@DESK --git-holder {me}' (the user answers y in the desk tab)"));
             }
-            let ans = ask_line(&q).unwrap_or_default();
+            // Comment (constraint): a pasted script arrives on stdin, which has ended by now, so the answer must come from the keyboard itself (ask_console), never from ask_line
+            let Some(ans) = crate::engine::r1::journal::ask_console(&q, true) else {
+                return Err("nobody could be asked here, since this run has no terminal window of its own: run the script again in a terminal window and answer y there".into());
+            };
             if ans.trim().eq_ignore_ascii_case("y") || ans.trim().eq_ignore_ascii_case("yes") {
                 if apply_move(me) {
                     Ok(true)
@@ -565,7 +590,8 @@ pub fn guard_problem(action: &Shared, base: Option<&str>, state: &Value, reg: &V
 /// Before a holder-only action of `me`: Ok to go on (held, not holder-only, or the owner moved the duty with a y), Err(refusal) otherwise.
 pub fn guard(action: &Shared, me: &str, reg: &Value) -> Result<(), String> {
     let base = base_branch();
-    let Some((what, t)) = guard_problem(action, base.as_deref(), &load(), reg, me, now()) else { return Ok(()) };
+    let st = load();
+    let Some((what, t)) = guard_problem(action, base.as_deref(), &st, &with_holder(&st, reg, &checkout_registries), me, now()) else { return Ok(()) };
     match t {
         Take::Refuse(why) => Err(format!("{what}: {why}")),
         _ => take(reg, me, false).map(|_| ()).map_err(|e| format!("{what} is the git holder's: {e}")),
@@ -706,6 +732,23 @@ mod tests {
         assert!(matches!(t, Take::Refuse(r) if r.contains("h holds")));
         let (_, t) = guard_problem(&Shared::RestoreUnowned(2), base, &st, &busy, "w", 100.0 + IDLE_SECS + 1.0).unwrap();
         assert!(matches!(t, Take::Ask(_)));
+    }
+
+    #[test]
+    fn a_holder_no_checkout_knows_is_asked_about_and_one_in_another_worktree_is_not() {
+        let base = Some("main");
+        let st = json!({KEY: make("ghost", "first", 0.0)});
+        let mine = json!({"w": {"last_active": 100.0}});
+        let push = Shared::Push("main".into());
+        let gone = with_holder(&st, &mine, &|| vec![json!({"x": {}}), json!({})]);
+        let (_, t) = guard_problem(&push, base, &st, &gone, "w", 110.0).unwrap();
+        assert!(matches!(&t, Take::Ask(q) if q.contains("a session this project no longer has")));
+        let elsewhere = with_holder(&st, &mine, &|| vec![json!({"ghost": {"last_active": 1.0}}), json!({"ghost": {"last_active": 105.0}})]);
+        let (_, t) = guard_problem(&push, base, &st, &elsewhere, "w", 110.0).unwrap();
+        assert!(matches!(&t, Take::Refuse(r) if r.contains("ghost holds")));
+        let known = json!({"ghost": {"last_active": 105.0}});
+        assert_eq!(with_holder(&st, &known, &|| panic!("a holder of this checkout needs no look elsewhere")), known);
+        assert_eq!(with_holder(&json!({}), &mine, &|| vec![]), mine);
     }
 
     #[test]
