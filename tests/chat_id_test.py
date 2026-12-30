@@ -101,6 +101,9 @@ try:
     out = run(alpha, "hooks")
     check("a chat that works as several sessions gets the messages of each under its name", "[FOR qa, ALSO THIS CHAT]" in out and "for the qa side" in out, out)
     check("another session of the same chat is no other chat to point to", "[MESSAGE IN ANOTHER CHAT] a message waits for qa" not in out, out)
+    again = run(alpha, "hooks")
+    qa_left = [m["receipts"]["qa"].get("state") for d, _, fs in os.walk(alpha) if "messages.json" in fs for m in json.load(open(os.path.join(d, "messages.json"))).get("msgs", []) if m.get("text") == "for the qa side"]
+    check("it is shown to this chat once and still waits for qa itself, so it can follow qa into a worktree", "for the qa side" not in again and qa_left == ["queued"], (qa_left, again))
 
     reg = json.load(open(regp(alpha)))
     rec = reg.pop("pla")

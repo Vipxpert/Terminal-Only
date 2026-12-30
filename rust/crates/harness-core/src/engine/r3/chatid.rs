@@ -187,16 +187,15 @@ fn follow_on_bus(store: &mut Value, here: &str, olds: &[String], me: &str) -> Ve
     ids
 }
 
-/// The unread messages for session `name` of this folder, local and from the bus, as lines; each is marked delivered to `name`.
-fn show_for(name: &str, here: &str) -> Vec<String> {
+/// The unread messages for session `name` of this folder, local and from the bus, as (id, line); read only.
+// Comment (invariant): leader PM-793, tests/msg_redirect_test.py: a receipt stays `name`'s own, since `name` may yet run in another worktree, where the redirect moves what still waits for it; marking it delivered here left the redirect nothing to move
+fn show_for(name: &str, here: &str) -> Vec<(String, String)> {
     let store = load_json(Path::new(&messages_path()), serde_json::json!({"seq": 0, "msgs": []}));
     let local: Vec<&Value> = vget(&store, "msgs").as_array().into_iter().flatten().filter(|m| { let r = vget(vget(m, "receipts"), name); r["state"] == "queued" && !truthy(vget(r, "moved_to")) }).collect();
     let bus = load_json(Path::new(&super::peers::peer_messages_path()), serde_json::json!({"seq": 0, "msgs": []}));
     let peer: Vec<&Value> = vget(&bus, "msgs").as_array().into_iter().flatten().filter(|m| vget(vget(m, "receipt"), "state") == "queued" && _norm_ws(&vtext(vget(m, "to_ws"))) == _norm_ws(here) && vtext(vget(m, "to_session")).eq_ignore_ascii_case(name)).collect();
-    let mut lines: Vec<String> = local.iter().map(|m| format!("  [{}] from {}: {}", vtext(vget(m, "id")), vtext(vget(m, "from")), vtext(vget(m, "text")))).collect();
-    lines.extend(peer.iter().map(|m| format!("  [{}] from {}:{}: {}", vtext(vget(m, "id")), vtext(vget(m, "from_alias")), vtext(vget(m, "from_session")), vtext(vget(m, "text")))));
-    super::messages::mark_messages_delivered(name, &local.iter().map(|m| vtext(vget(m, "id"))).collect::<Vec<_>>());
-    super::peermsg::mark_peer_message_delivered(&peer.iter().map(|m| vtext(vget(m, "id"))).collect::<Vec<_>>());
+    let mut lines: Vec<(String, String)> = local.iter().map(|m| (vtext(vget(m, "id")), format!("  [{}] from {}: {}", vtext(vget(m, "id")), vtext(vget(m, "from")), vtext(vget(m, "text"))))).collect();
+    lines.extend(peer.iter().map(|m| (vtext(vget(m, "id")), format!("  [{}] from {}:{}: {}", vtext(vget(m, "id")), vtext(vget(m, "from_alias")), vtext(vget(m, "from_session")), vtext(vget(m, "text"))))));
     lines
 }
 
@@ -231,12 +230,32 @@ pub fn chat_mail(me: &str) -> Vec<String> {
     if !moved.is_empty() {
         out.push(format!("  [MAIL FOLLOWS THE CHAT] message(s) sent to {}, an older name of this chat, come to {me}: {}", olds.join(", "), moved.join("; ")));
     }
+    let mut items: Vec<(String, String, String)> = vec![];
     for name in same_chat_names(&reg, me) {
-        let lines = show_for(&name, &here);
-        if !lines.is_empty() {
-            out.push(format!("  [FOR {name}, ALSO THIS CHAT] this same chat works as {name} too; its message(s), marked delivered to {name}:"));
-            out.extend(lines);
+        items.extend(show_for(&name, &here).into_iter().map(|(id, line)| (name.clone(), format!("{name}|{id}"), line)));
+    }
+    let had = vget(&rec, "shown_for").as_array().map_or(false, |a| !a.is_empty());
+    if items.is_empty() && !had {
+        return out;
+    }
+    // Comment (decision): this chat sees each of those messages once, kept as marks on its own record like `pointed`, while the receipt stays queued for the name it was sent to
+    let keys: Vec<String> = items.iter().map(|(_, k, _)| k.clone()).collect();
+    let Ok(_lock) = state_lock("chat_mail") else { return out };
+    let mut reg = load_json(Path::new(&sessions_path()), serde_json::json!({}));
+    let Some(key) = reg.as_object().and_then(|o| o.keys().find(|k| k.eq_ignore_ascii_case(me)).cloned()) else { return out };
+    let (fresh, marks) = split_marks(vget(&reg[&key], "shown_for"), &keys);
+    reg[&key]["shown_for"] = marks;
+    let _ = save_json(Path::new(&sessions_path()), &reg);
+    let mut last = String::new();
+    for ((name, _, line), new) in items.into_iter().zip(fresh) {
+        if !new {
+            continue;
         }
+        if name != last {
+            out.push(format!("  [FOR {name}, ALSO THIS CHAT] this same chat works as {name} too; its message(s), shown here once and still waiting for {name} where it runs:"));
+            last = name;
+        }
+        out.push(line);
     }
     out
 }
