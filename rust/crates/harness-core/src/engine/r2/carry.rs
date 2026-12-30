@@ -59,7 +59,8 @@ pub fn facts_out(name: &str, rec: &Value, status: &str, redact: bool) -> Map<Str
 /// Put the facts of a portable file from another computer on the session's record here.
 pub fn facts_in(m: &Value, rec: &mut Value) {
     for k in FACTS {
-        if truthy(vget(m, k)) {
+        // Comment (decision): leader, PM-881: an ID never changes once a chat has it, so a record that already has a chat_id keeps it; a record the carry itself creates (sessions.rs builds it without one) takes the carried ID
+        if truthy(vget(m, k)) && !(k == "chat_id" && truthy(vget(rec, k))) {
             rec[k] = m[k].clone();
         }
     }
@@ -243,6 +244,24 @@ mod tests {
             facts_in(&out, &mut back);
             assert_eq!(back["chat_id"], "c0ffee");
         }
+    }
+
+    /// PM-881: a record that already has a chat ID keeps it; the carried one gives way.
+    #[test]
+    fn a_record_keeps_its_own_chat_id() {
+        let mut here = json!({"job": "qa", "chat_id": "mine"});
+        facts_in(&json!({"job": "dev", "chat_id": "carried"}), &mut here);
+        assert_eq!(here["chat_id"], "mine");
+        assert_eq!(here["job"], "dev", "the other facts still come in");
+    }
+
+    /// PM-881: a record the carry creates takes the carried ID, never a fresh one first (sessions.rs builds the new record with no chat_id, then calls facts_in).
+    #[test]
+    fn a_record_the_carry_creates_takes_the_carried_chat_id() {
+        let mut made = json!({"aim": "x", "portable": true, "unclaimed": true});
+        assert!(crate::engine::r3::chatid::chat_id(&made).is_none(), "the new record has no ID of its own yet");
+        facts_in(&json!({"chat_id": "carried", "status": "unclaimed"}), &mut made);
+        assert_eq!(made["chat_id"], "carried");
     }
 
     #[test]
