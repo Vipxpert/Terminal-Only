@@ -2,13 +2,14 @@
 //! Docker-free integration tests for `harness_mcp::jobs` using a stand-in `DockerRunner`.
 
 use harness_mcp::jobs::{
-    build_docker_run_args, build_docker_run_args_for_request, call_with, derive_container_name,
-    derive_job_id, effective_timeout_secs, job_start_with, job_status_with, job_stop_with,
-    recover_jobs_with, save_run_catalog, stop_all_jobs_with, sweep_expired_jobs_with, tools,
-    DockerOutput, DockerRunner, JobCatalog, JobError, JobStartRequest, JobState, JobStatusRequest,
-    JobStopRequest, ReadOnlyMount, LABEL_DEADLINE_UNIX_SECS, LABEL_JOB_ID, LABEL_JOB_NAME,
-    LABEL_REQUEST_FP, LABEL_REQUEST_ID, LABEL_RUN_ID, LABEL_TIMEOUT_SECS, MAX_LOG_BYTES,
-    MAX_LOG_SAVE_ATTEMPTS, MAX_STATUS_WAIT_MS,
+    brief_job_names, build_docker_run_args, build_docker_run_args_for_request, call_with,
+    derive_container_name, derive_job_id, effective_timeout_secs, job_start_with, job_status_with,
+    job_stop_with, recover_jobs_with, save_run_catalog, stop_all_jobs_with,
+    sweep_expired_jobs_with, tools, tools_for_catalog, tools_for_run, DockerOutput, DockerRunner,
+    JobCatalog, JobError, JobStartRequest, JobState, JobStatusRequest, JobStopRequest,
+    ReadOnlyMount, LABEL_DEADLINE_UNIX_SECS, LABEL_JOB_ID, LABEL_JOB_NAME, LABEL_REQUEST_FP,
+    LABEL_REQUEST_ID, LABEL_RUN_ID, LABEL_TIMEOUT_SECS, MAX_LOG_BYTES, MAX_LOG_SAVE_ATTEMPTS,
+    MAX_STATUS_WAIT_MS,
 };
 use harness_mcp::run::{Run, RunConfig};
 use serde_json::json;
@@ -1972,4 +1973,232 @@ fn check_stdout_json_ok_omitted_when_false_and_tools_expose_wait_ms() {
     let wait_prop = &status_tool["inputSchema"]["properties"]["wait_ms"];
     assert_eq!(wait_prop["minimum"], json!(0));
     assert_eq!(wait_prop["maximum"], json!(MAX_STATUS_WAIT_MS));
+}
+
+#[test]
+fn job_start_tools_brief_and_refusals_advertise_catalog_and_argument_schemas() {
+    let tmp = TempDir::new("advertise-catalog");
+    let run = make_run(&tmp.0, "run-adv");
+    fs::write(run.root.join("game.html"), "<html/>").unwrap();
+    let docker = FakeDocker::new();
+
+    // Before a catalog is installed, brief_job_names returns an empty list.
+    assert!(brief_job_names(&run).is_empty());
+
+    let catalog = JobCatalog::hala_pla_catalog("hala-pla-worker:latest");
+    save_run_catalog(&run, &catalog).unwrap();
+    assert_eq!(
+        brief_job_names(&run),
+        vec!["repo_build", "qa_browser", "package_networks"]
+    );
+
+    // tools_for_run tailors job_start's schema enum and description to the run's catalog.
+    let run_tools = tools_for_run(&run);
+    let start_tool = run_tools.iter().find(|t| t["name"] == "job_start").unwrap();
+    assert_eq!(
+        start_tool["inputSchema"]["properties"]["job"]["enum"],
+        json!(["repo_build", "qa_browser", "package_networks"])
+    );
+    let desc = start_tool["description"].as_str().unwrap();
+    for expected in [
+        "repo_build:",
+        "qa_browser:",
+        "package_networks:",
+        "plan (existing workspace-relative path, required",
+        "out_dir (workspace-relative output path, required",
+        "extra_pages (array of workspace-relative paths",
+        "ready_timeout_ms (integer (1000..=60000), optional, default 20000",
+        "networks (comma-separated from [meta, mraid, google, mintegral]",
+        "example:",
+    ] {
+        assert!(desc.contains(expected), "missing '{expected}' in job_start description:\n{desc}");
+    }
+
+    // Unknown job refusal lists every offered job and its usage.
+    let unk_err = call_with(
+        &run,
+        "job_start",
+        &json!({ "request_id": "r-unk", "job": "build_it" }),
+        &docker,
+        1000,
+    )
+    .unwrap()
+    .unwrap_err();
+    for expected in ["unknown job: build_it", "repo_build:", "qa_browser:", "package_networks:", "example:"] {
+        assert!(unk_err.contains(expected), "missing '{expected}' in refusal:\n{unk_err}");
+    }
+
+    // Missing required path param refusal includes the job's expected paths and example.
+    let miss_err = call_with(
+        &run,
+        "job_start",
+        &json!({ "request_id": "r-miss", "job": "repo_build", "paths": {} }),
+        &docker,
+        1001,
+    )
+    .unwrap()
+    .unwrap_err();
+    for expected in ["requires path parameter", "plan (", "out_dir (", "example:"] {
+        assert!(miss_err.contains(expected), "missing '{expected}' in refusal:\n{miss_err}");
+    }
+
+    // Invalid option refusal includes the job's option schema and example.
+    let opt_err = call_with(
+        &run,
+        "job_start",
+        &json!({
+            "request_id": "r-opt",
+            "job": "package_networks",
+            "paths": { "input": "game.html", "out_dir": "pkg" },
+            "options": { "orientation": "diagonal" }
+        }),
+        &docker,
+        1002,
+    )
+    .unwrap()
+    .unwrap_err();
+    for expected in ["invalid option 'orientation'", "enum [both, portrait, landscape]", "example:"] {
+        assert!(opt_err.contains(expected), "missing '{expected}' in refusal:\n{opt_err}");
+    }
+
+    // Wrong top-level argument refusal also guides the caller.
+    let key_err = call_with(
+        &run,
+        "job_start",
+        &json!({ "request_id": "r-key", "job": "qa_browser", "bogus": 1 }),
+        &docker,
+        1003,
+    )
+    .unwrap()
+    .unwrap_err();
+    assert!(key_err.contains("does not accept argument 'bogus'"));
+    assert!(key_err.contains("screenshot_dir"));
+}
+
+#[test]
+fn job_start_schema_brief_and_refusals_never_leak_image_mounts_host_paths_or_docker_options() {
+    let tmp = TempDir::new("no-leak");
+    let root = tmp.0.join("secret-run-root");
+    let state = tmp.0.join("state");
+    let repo_dir = tmp.0.join("secret-game-repo");
+    fs::create_dir_all(&root).unwrap();
+    fs::create_dir_all(&state).unwrap();
+    fs::create_dir_all(&repo_dir).unwrap();
+    fs::write(root.join("game.html"), "<html/>").unwrap();
+    let run = Run {
+        id: "run-noleak".to_string(),
+        root,
+        state,
+    };
+    RunConfig {
+        goal: None,
+        edit_scope: None,
+        adjustment_prompt: None,
+        layers_dir: None,
+        stack: None,
+        repo: true,
+        repo_dir: Some(repo_dir),
+        checks: BTreeMap::new(),
+    }
+    .save(&run)
+    .unwrap();
+
+    let mut catalog = JobCatalog::hala_pla_catalog("secret-registry.internal/corp/worker:9.9");
+    catalog.jobs[0].read_only_mounts.push(ReadOnlyMount {
+        host_path: PathBuf::from("/srv/secret-host-tools"),
+        container_path: "/secret-mount".into(),
+    });
+    catalog.jobs[0].command = vec![
+        "./secret-runner".into(),
+        "secret-internal-script.ts".into(),
+        "--secret-fixed-flag".into(),
+    ];
+    catalog.jobs[0]
+        .env
+        .insert("SECRET_ENV_KEY".into(), "SECRET_ENV_VAL".into());
+    catalog.jobs[0].workdir = "/secret-workdir".into();
+    catalog.jobs[0].tmpfs = vec!["/secret-tmpfs".into()];
+    catalog.jobs[0].path_params[0].flag = Some("--secret-plan-flag".into());
+    catalog.jobs[2].option_params[0].flag = "--secret-opt-flag".into();
+    catalog.validate().unwrap();
+    save_run_catalog(&run, &catalog).unwrap();
+
+    let docker = FakeDocker::new();
+    let surfaces = vec![
+        serde_json::to_string(&tools_for_run(&run)).unwrap(),
+        serde_json::to_string(&tools_for_catalog(&catalog)).unwrap(),
+        serde_json::to_string(&brief_job_names(&run)).unwrap(),
+        call_with(
+            &run,
+            "job_start",
+            &json!({ "request_id": "r1", "job": "nope" }),
+            &docker,
+            1000,
+        )
+        .unwrap()
+        .unwrap_err(),
+        call_with(
+            &run,
+            "job_start",
+            &json!({ "request_id": "r2", "job": "repo_build", "paths": {} }),
+            &docker,
+            1001,
+        )
+        .unwrap()
+        .unwrap_err(),
+        call_with(
+            &run,
+            "job_start",
+            &json!({
+                "request_id": "r3",
+                "job": "package_networks",
+                "paths": { "input": "game.html", "out_dir": "pkg" },
+                "options": { "networks": "tiktok" }
+            }),
+            &docker,
+            1002,
+        )
+        .unwrap()
+        .unwrap_err(),
+        call_with(
+            &run,
+            "job_start",
+            &json!({ "request_id": "r4", "job": "repo_build", "bad_arg": true }),
+            &docker,
+            1003,
+        )
+        .unwrap()
+        .unwrap_err(),
+    ];
+
+    let forbidden = [
+        "secret-registry.internal",
+        "worker:9.9",
+        "/srv/secret-host-tools",
+        "/secret-mount",
+        "secret-game-repo",
+        "secret-run-root",
+        "secret-runner",
+        "secret-internal-script.ts",
+        "--secret-fixed-flag",
+        "--secret-plan-flag",
+        "--secret-opt-flag",
+        "SECRET_ENV_KEY",
+        "SECRET_ENV_VAL",
+        "/secret-workdir",
+        "/secret-tmpfs",
+        "--read-only",
+        "--shm-size",
+        "--memory",
+        "--cap-drop",
+        "1000:1000",
+    ];
+    for surface in &surfaces {
+        for needle in forbidden {
+            assert!(
+                !surface.contains(needle),
+                "forbidden internal detail '{needle}' leaked in:\n{surface}"
+            );
+        }
+    }
 }
