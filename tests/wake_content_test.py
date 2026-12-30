@@ -9,7 +9,10 @@ import tempfile
 import time
 
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-HARNESS = os.path.abspath(sys.argv[1]) if len(sys.argv) > 1 else os.path.join(REPO_ROOT, "harness.py")
+# Comment (decision): harness.py moved to archive/ and is frozen (N035, f51d52d), so this test, written at home against REPO_ROOT/harness.py, found nothing to run in a checkout; it runs the Rust engine (argv[1], LLM_HARNESS_ENGINE or the debug build), and a path ending in .py still runs that Python harness
+ENGINE = next((p for p in ((sys.argv[1:] or [""])[0], os.environ.get("LLM_HARNESS_ENGINE", ""), "/tmp/cargo-target/debug/llm_harness_engine", os.path.join(REPO_ROOT, "rust", "target", "debug", "llm_harness_engine")) if p and os.path.isfile(p)), "")
+HARNESS = os.path.abspath(ENGINE) if ENGINE else os.path.join(REPO_ROOT, "archive", "harness.py")
+CALL = [sys.executable, HARNESS] if HARNESS.endswith(".py") else [HARNESS]
 RESULTS = []
 
 
@@ -48,6 +51,11 @@ def program():
     }
     home = tempfile.mkdtemp(prefix="wake-content-home-")
     base.update(LLM_HARNESS_HOME=home, LLM_HARNESS_PEER_DIR=home, LLM_SKIP_DOCKER="1")
+    if CALL == [HARNESS]:
+        inst = tempfile.mkdtemp(prefix="wake-content-install-")
+        open(os.path.join(inst, "harness.py"), "w").write("# the engine only takes the folder of this name\n")
+        open(os.path.join(inst, "workflow_commands.txt"), "w").write("- **L1 Rule - `[L1-Alpha]`:** `one rule`\n")
+        base.update(LLM_HARNESS_SELF=os.path.join(inst, "harness.py"), LLM_HARNESS_NO_COPY="1", LLM_HARNESS_FETCH="0")
     ws = tempfile.mkdtemp(prefix="wake-content-ws-")
     for args in (
         ["init", "-q"],
@@ -66,7 +74,7 @@ def program():
 
     def run(s, line, env):
         return subprocess.run(
-            [sys.executable, HARNESS],
+            CALL,
             input=text(s, line),
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
@@ -77,7 +85,7 @@ def program():
 
     def new_turn(env, event_id):
         return subprocess.run(
-            [sys.executable, HARNESS, "--workspace", ws, "--new-turn", event_id],
+            CALL + ["--workspace", ws, "--new-turn", event_id],
             stdin=subprocess.DEVNULL,
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
@@ -88,7 +96,7 @@ def program():
 
     def waiting(s, secs, during, extra="", env=None):
         p = subprocess.Popen(
-            [sys.executable, HARNESS],
+            CALL,
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
@@ -104,11 +112,13 @@ def program():
         return out
 
     # Bind worker-a and worker-b sessions.
-    run("worker-a", "@LIST_DIR /", chat("worker-a"))
+    first = run("worker-a", "@LIST_DIR /", chat("worker-a"))
     run("worker-b", "@LIST_DIR /", base)
     state_root = os.path.join(ws, ".git")
     sessions_file = find_file(state_root, "sessions.json")
-    check("sessions.json created under workspace git state", bool(sessions_file), state_root)
+    check("sessions.json created under workspace git state", bool(sessions_file), state_root + "\n" + first)
+    if not sessions_file:
+        return
     state_dir = os.path.dirname(sessions_file)
     msgs_file = os.path.join(state_dir, "messages.json")
     turn_file = find_file(state_root, "agent_turn.json")
@@ -444,7 +454,7 @@ def program():
 
     def bind_in(folder, s, hid):
         return subprocess.run(
-            [sys.executable, HARNESS],
+            CALL,
             input=("@WORKSPACE %s\n@SESSION %s | wake\n@LIST_DIR /\n" % (folder, s)).encode("utf-8"),
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
