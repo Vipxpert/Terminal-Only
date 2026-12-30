@@ -1093,7 +1093,8 @@ impl JobCatalog {
                 ),
                 image,
                 command: vec!["./node_modules/.bin/tsx".into(), "scripts/package-networks.ts".into()],
-                limits: JobLimits { memory_mb: 1024, cpus: 1.0, pids_limit: 128, timeout_secs: 30, shm_size_mb: None, repo_tmpfs_mb: None },
+                // Comment (decision): pla's live run needed 31 s for package_networks (PM-923)
+                limits: JobLimits { memory_mb: 1024, cpus: 1.0, pids_limit: 128, timeout_secs: 90, shm_size_mb: None, repo_tmpfs_mb: None },
                 network: false,
                 read_only_mounts: vec![],
                 path_params: vec![
