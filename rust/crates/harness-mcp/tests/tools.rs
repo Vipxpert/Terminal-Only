@@ -2,7 +2,9 @@
 //! Integration tests for `harness_mcp::reads` (`probe`, `grep`, `view`).
 
 use harness_mcp::journal::{sha256_hex, PAGE_CHAR_LIMIT};
-use harness_mcp::{reads, Run};
+use harness_mcp::run::RunConfig;
+use harness_mcp::{edits, reads, Run};
+use std::collections::BTreeMap;
 use serde_json::{json, Value};
 use std::fmt::Write as _;
 use std::fs;
@@ -66,7 +68,7 @@ fn tools_contract_and_unknown_dispatch() {
         .iter()
         .map(|s| s["name"].as_str().expect("tool name"))
         .collect();
-    assert_eq!(names, vec!["probe", "grep", "view"]);
+    assert_eq!(names, vec!["probe", "grep", "view", "find"]);
     for spec in &specs {
         assert!(spec["description"].as_str().is_some_and(|d| !d.is_empty()));
         assert!(spec["inputSchema"].is_object());
@@ -581,4 +583,185 @@ fn missing_file_is_refused_naming_path() {
     let v_err = call_err(&run, "view", json!({ "path": "shots/missing.png" }));
     assert!(v_err.contains("shots/missing.png"), "missing path not named: {v_err}");
     assert!(v_err.contains("not found"), "expected not-found refusal: {v_err}");
+}
+
+fn with_repo(run: &Run, repo: &Path) {
+    fs::create_dir_all(repo).unwrap();
+    RunConfig {
+        goal: None,
+        edit_scope: None,
+        adjustment_prompt: None,
+        layers_dir: None,
+        stack: None,
+        repo: true,
+        repo_dir: Some(repo.to_path_buf()),
+        checks: BTreeMap::new(),
+    }
+    .save(run)
+    .unwrap();
+}
+
+#[test]
+fn repo_folder_is_read_through_probe_grep_view_and_find() {
+    let tmp = TempDir::new("repo-read");
+    let run = make_run(&tmp.0, "run-1");
+    let repo = tmp.0.join("game-repo");
+    with_repo(&run, &repo);
+    fs::create_dir_all(repo.join("src/levels")).unwrap();
+    fs::write(repo.join("src/levels/one.js"), "var LEVEL = { goal: 7 };\n").unwrap();
+    fs::write(repo.join("README.md"), "# Game\n").unwrap();
+    fs::write(repo.join("icon.png"), [0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A, 0, 0, 0, 0]).unwrap();
+    fs::write(run.root.join("notes.txt"), "LEVEL notes\n").unwrap();
+
+    let v = call_ok(&run, "probe", json!({"path": "repo/src/levels/one.js"}));
+    assert!(v["text"].as_str().unwrap().contains("var LEVEL"), "{v}");
+    let v = call_ok(&run, "probe", json!({"path": "repo/src/levels/one.js", "symbol": "LEVEL"}));
+    assert_eq!((v["start_line"].clone(), v["end_line"].clone()), (json!(1), json!(1)), "{v}");
+    let t = call_ok(&run, "grep", json!({"pattern": "LEVEL"}))["text"].as_str().unwrap().to_string();
+    assert!(t.contains("repo/src/levels/one.js:1:") && t.contains("notes.txt:1:"), "{t}");
+    let t = call_ok(&run, "grep", json!({"pattern": "LEVEL", "path": "repo/src"}))["text"].as_str().unwrap().to_string();
+    assert!(t.contains("repo/src/levels/one.js:1:") && !t.contains("notes.txt"), "{t}");
+    assert_eq!(call_ok(&run, "view", json!({"path": "repo/icon.png"}))["image"]["mimeType"], "image/png");
+
+    let t = call_ok(&run, "find", json!({}))["text"].as_str().unwrap().to_string();
+    assert!(t.contains("repo/") && t.contains("notes.txt"), "the workspace root names repo/: {t}");
+    let t = call_ok(&run, "find", json!({"path": "repo"}))["text"].as_str().unwrap().to_string();
+    assert!(t.contains("dir   repo/src/") && t.contains("file  repo/README.md"), "{t}");
+    let t = call_ok(&run, "find", json!({"pattern": "*.js"}))["text"].as_str().unwrap().to_string();
+    assert!(t.contains("repo/src/levels/one.js"), "{t}");
+    let t = call_ok(&run, "find", json!({"pattern": "repo/src/**/*.js"}))["text"].as_str().unwrap().to_string();
+    assert!(t.contains("repo/src/levels/one.js") && !t.contains("README"), "{t}");
+
+    let v = call_ok(&run, "probe", json!({"path": "repo/src"}));
+    assert_eq!(v["suggested_tool"], "find", "probe on a folder names find: {v}");
+}
+
+#[test]
+fn a_run_without_a_repo_says_so() {
+    let tmp = TempDir::new("no-repo");
+    let run = make_run(&tmp.0, "run-1");
+    fs::write(run.root.join("a.txt"), "x\n").unwrap();
+    for (tool, args) in [
+        ("probe", json!({"path": "repo/a.txt"})),
+        ("view", json!({"path": "repo/a.png"})),
+        ("grep", json!({"pattern": "x", "path": "repo"})),
+        ("find", json!({"path": "repo"})),
+    ] {
+        let e = call_err(&run, tool, args);
+        assert!(e.contains("this run has no repo") && e.contains("--repo-dir"), "{tool}: {e}");
+    }
+    let t = call_ok(&run, "find", json!({}))["text"].as_str().unwrap().to_string();
+    assert!(t.contains("a.txt") && !t.contains("repo/"), "{t}");
+}
+
+#[test]
+fn a_repo_that_overlaps_the_run_state_is_refused() {
+    let tmp = TempDir::new("repo-overlap");
+    let run = make_run(&tmp.0, "run-1");
+    with_repo(&run, &run.state.join("inner"));
+    let e = call_err(&run, "probe", json!({"path": "repo/run.json"}));
+    assert!(e.contains("overlap"), "{e}");
+}
+
+#[test]
+fn secret_files_are_never_read_listed_or_searched() {
+    let tmp = TempDir::new("secrets");
+    let run = make_run(&tmp.0, "run-1");
+    let repo = tmp.0.join("game-repo");
+    with_repo(&run, &repo);
+    fs::create_dir_all(repo.join("keys")).unwrap();
+    fs::create_dir_all(repo.join(".git")).unwrap();
+    for (p, text) in [(".env", "TOKEN=abc"), ("keys/server.pem", "TOKEN"), (".git/config", "TOKEN"), (".env.example", "TOKEN="), ("app.js", "TOKEN")] {
+        fs::write(repo.join(p), text).unwrap();
+    }
+    fs::write(run.root.join(".env"), "TOKEN=ws").unwrap();
+    fs::write(run.root.join("id_rsa"), "TOKEN").unwrap();
+    for p in ["repo/.env", "repo/keys/server.pem", "repo/.git/config", "repo/.git", ".env", "id_rsa", "REPO/../.env"] {
+        let e = call_err(&run, "probe", json!({"path": p}));
+        assert!(e.contains("secret") || e.contains(".."), "{p}: {e}");
+    }
+    assert!(call_err(&run, "view", json!({"path": "repo/keys/server.pem"})).contains("secret"));
+    assert!(call_err(&run, "find", json!({"path": "repo/.git"})).contains("secret"));
+
+    let v = call_ok(&run, "grep", json!({"pattern": "TOKEN"}));
+    let t = v["text"].as_str().unwrap();
+    assert!(t.contains("repo/app.js:1:") && t.contains("repo/.env.example:1:"), "{t}");
+    assert!(!t.contains("repo/.env:") && !t.contains("server.pem") && !t.contains(".git/") && !t.contains("id_rsa"), "{t}");
+    assert!(!t.lines().any(|l| l.starts_with(".env:")), "{t}");
+    assert!(v["skipped_secret_files"].as_u64().unwrap() >= 3, "{v}");
+
+    let t = call_ok(&run, "find", json!({"path": "repo", "max_depth": 5}))["text"].as_str().unwrap().to_string();
+    assert!(t.contains("repo/.env.example") && t.contains("repo/app.js"), "{t}");
+    assert!(!t.contains("repo/.env  ") && !t.contains("server.pem") && !t.contains("repo/.git"), "{t}");
+    assert!(t.contains("2 secret file(s)"), "{t}");
+    let t = call_ok(&run, "find", json!({}))["text"].as_str().unwrap().to_string();
+    assert!(!t.contains("id_rsa") && !t.contains("file  .env"), "{t}");
+}
+
+#[cfg(unix)]
+#[test]
+fn links_out_of_the_repo_are_never_followed() {
+    use std::os::unix::fs::symlink;
+    let tmp = TempDir::new("repo-links");
+    let run = make_run(&tmp.0, "run-1");
+    let repo = tmp.0.join("game-repo");
+    with_repo(&run, &repo);
+    let outside = tmp.0.join("outside");
+    fs::create_dir_all(&outside).unwrap();
+    fs::write(outside.join("private.txt"), "top secret").unwrap();
+    symlink(&outside, repo.join("out")).unwrap();
+    symlink(outside.join("private.txt"), repo.join("p.txt")).unwrap();
+    for p in ["repo/p.txt", "repo/out/private.txt"] {
+        call_err(&run, "probe", json!({"path": p}));
+        call_err(&run, "view", json!({"path": p}));
+    }
+    let v = call_ok(&run, "grep", json!({"pattern": "top secret"}));
+    assert_eq!(v["total_matches"], 0, "{v}");
+    let e = call_err(&run, "find", json!({"path": "repo/out"}));
+    assert!(!e.contains("private"), "{e}");
+    let t = call_ok(&run, "find", json!({"path": "repo", "max_depth": 3}))["text"].as_str().unwrap().to_string();
+    assert!(t.contains("link  repo/out  (not followed)") && !t.contains("private.txt"), "{t}");
+}
+
+#[test]
+fn find_caps_depth_and_entries_and_says_so() {
+    let tmp = TempDir::new("find-caps");
+    let run = make_run(&tmp.0, "run-1");
+    for i in 0..30 {
+        fs::write(run.root.join(format!("f{i:02}.txt")), "x").unwrap();
+    }
+    fs::create_dir_all(run.root.join("a/b/c/d")).unwrap();
+    fs::write(run.root.join("a/b/c/d/deep.txt"), "x").unwrap();
+
+    let v = call_ok(&run, "find", json!({"max_entries": 10}));
+    assert_eq!((v["entries"].clone(), v["truncated"].clone()), (json!(10), json!(true)), "{v}");
+    assert!(v["text"].as_str().unwrap().contains("max_entries"), "{v}");
+    let v = call_ok(&run, "find", json!({"path": "a"}));
+    let t = v["text"].as_str().unwrap();
+    assert!(t.contains("dir   a/b/") && t.contains("not opened"), "{t}");
+    assert!(call_ok(&run, "find", json!({"pattern": "deep.txt"}))["text"].as_str().unwrap().contains("a/b/c/d/deep.txt"));
+    assert_eq!(call_ok(&run, "find", json!({"pattern": "deep.txt", "max_depth": 2}))["entries"], 0);
+    assert!(call_err(&run, "find", json!({"max_depth": 0})).contains("at least 1"));
+    assert!(call_err(&run, "find", json!({"path": "f00.txt"})).contains("is a file"));
+    assert!(call_err(&run, "find", json!({"path": "../x"})).contains(".."));
+}
+
+#[test]
+fn edits_under_repo_are_refused() {
+    let tmp = TempDir::new("repo-edit");
+    let run = make_run(&tmp.0, "run-1");
+    let repo = tmp.0.join("game-repo");
+    with_repo(&run, &repo);
+    fs::write(repo.join("a.txt"), "one\n").unwrap();
+    for path in ["repo/a.txt", "./Repo/new.txt", "repo\\b.txt"] {
+        let r = edits::call(
+            &run,
+            "scoped_edit",
+            &json!({"request_id": format!("q-{path}"), "edits": [{"path": path, "create": true, "new": "x\n"}]}),
+        );
+        let s = format!("{r:?}");
+        assert!(s.contains("read only"), "{path}: {s}");
+    }
+    assert_eq!(fs::read_to_string(repo.join("a.txt")).unwrap(), "one\n");
+    assert!(!run.root.join("repo").exists() && !run.root.join("Repo").exists() && !repo.join("new.txt").exists());
 }

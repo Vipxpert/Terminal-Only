@@ -65,13 +65,10 @@ fn normalize_rel_segments(rel: &str) -> Result<Vec<&str>, String> {
 /// Build a read-only `Run` view rooted at `RunConfig.repo_dir`, enforcing non-overlap with `run.state`.
 fn open_repo_run(run: &Run) -> Result<Run, String> {
     let cfg = run.load_config()?;
-    let repo_dir = cfg
-        .repo_dir
-        .ok_or_else(|| "this run has no repo".to_string())?;
-    let canon_repo = fs::canonicalize(&repo_dir)
-        .map_err(|e| format!("cannot canonicalize run repo_dir '{}': {e}", repo_dir.display()))?;
+    let repo_dir = cfg.repo_dir.ok_or_else(|| NO_REPO.to_string())?;
+    let canon_repo = fs::canonicalize(&repo_dir).map_err(|_| format!("{NO_REPO} (its project folder can not be opened)"))?;
     if !canon_repo.is_dir() {
-        return Err("this run has no repo".to_string());
+        return Err(format!("{NO_REPO} (its project folder is not a folder)"));
     }
     // Comment (invariant): repo_dir must never overlap run.state so state/run.json stays unreachable through repo/.
     if let Ok(canon_state) = fs::canonicalize(&run.state) {
@@ -97,6 +94,9 @@ fn optional_repo_run(run: &Run) -> Result<Option<Run>, String> {
 /// Route `repo` / `repo/...` paths to the read-only repo_dir and all other paths to `run.root`.
 fn resolve_read_target(run: &Run, rel: &str) -> Result<ReadTarget, String> {
     let segments = normalize_rel_segments(rel)?;
+    if is_secret_path(rel) {
+        return Err(format!("'{rel}' is a secret file (keys, tokens or .git): it is never read, listed or searched"));
+    }
     if segments.first().copied() == Some("repo") {
         let target_run = open_repo_run(run)?;
         let inner_rel = if segments.len() == 1 {
@@ -127,6 +127,26 @@ fn glob_targets_repo(pattern: &str) -> bool {
         .split(['/', '\\'])
         .find(|seg| !seg.is_empty() && *seg != ".")
         == Some("repo")
+}
+
+const NO_REPO: &str = "this run has no repo: it was made without a project folder (--repo-dir), so there is no repo/ to read";
+
+// Comment (decision): files that commonly hold keys or tokens are never read, listed or searched, in the workspace and in repo/ alike; .git goes as a whole, since its config can hold a token; example env files stay readable
+fn is_secret_name(name: &str) -> bool {
+    let n = name.to_ascii_lowercase();
+    if matches!(n.as_str(), ".env.example" | ".env.sample" | ".env.template") {
+        return false;
+    }
+    n == ".env"
+        || n.starts_with(".env.")
+        || matches!(n.as_str(), ".git-credentials" | ".netrc" | "_netrc" | ".npmrc" | ".pypirc" | ".pgpass" | "credentials.json")
+        || ["id_rsa", "id_dsa", "id_ecdsa", "id_ed25519"].iter().any(|k| n.starts_with(k))
+        || [".pem", ".key", ".p12", ".pfx", ".keystore", ".jks"].iter().any(|e| n.ends_with(e))
+}
+
+fn is_secret_path(rel: &str) -> bool {
+    rel.split(['/', '\\']).any(|s| s.eq_ignore_ascii_case(".git"))
+        || rel.rsplit(['/', '\\']).next().is_some_and(is_secret_name)
 }
 
 enum ReadMaxError {
@@ -761,6 +781,7 @@ fn call_grep(run: &Run, args: &Value) -> Result<Value, String> {
     let mut binary_files = Vec::new();
     let mut binary_files_total = 0usize;
     let mut skipped_large_files = 0usize;
+    let mut skipped_secret_files = 0usize;
     let mut files_searched = 0usize;
     let mut collected_bytes = 0usize;
     let mut truncated = false;
@@ -793,6 +814,10 @@ fn call_grep(run: &Run, args: &Value) -> Result<Value, String> {
                 if !gs.is_match(&display_rel) {
                     continue;
                 }
+            }
+            if is_secret_path(&inner_rel) {
+                skipped_secret_files += 1;
+                continue;
             }
             let bytes = match read_file_max(target_run, &inner_rel, MAX_GREP_FILE_BYTES) {
                 Ok(b) => b,
@@ -848,6 +873,9 @@ fn call_grep(run: &Run, args: &Value) -> Result<Value, String> {
             "skipped {skipped_large_files} file(s) larger than 2 MB ({MAX_GREP_FILE_BYTES} bytes)"
         ));
     }
+    if skipped_secret_files > 0 {
+        notices.push(format!("skipped {skipped_secret_files} secret file(s) (keys, tokens), which are never searched"));
+    }
     if let Some(reason) = &truncation_reason {
         notices.push(reason.clone());
     }
@@ -871,11 +899,153 @@ fn call_grep(run: &Run, args: &Value) -> Result<Value, String> {
         "total_matches": total_matches,
         "files_searched": files_searched,
         "skipped_large_files": skipped_large_files,
+        "skipped_secret_files": skipped_secret_files,
         "truncated": truncated,
         "truncation_reason": truncation_reason,
         "binary_files": binary_files,
         "binary_files_total": binary_files_total,
         "binary_files_truncated": binary_files_total > MAX_BINARY_NAMES,
+        "notices": notices,
+        "text": page.text,
+        "total_chars": page.total_chars,
+        "part": page.part,
+        "total_parts": page.total_parts,
+        "cursor": page.next_cursor
+    }))
+}
+
+/// List a folder, or find entries by name or relative-path glob, in the workspace or the read-only repo/; links are named, never followed.
+fn call_find(run: &Run, args: &Value) -> Result<Value, String> {
+    let map = args_object(args)?;
+    let path = opt_str(map, "path")?;
+    let pattern = opt_str(map, "pattern")?.map(str::trim).filter(|s| !s.is_empty());
+    let depth_arg = opt_usize(map, "max_depth")?;
+    let entries_arg = opt_usize(map, "max_entries")?;
+    if let Some(cur) = opt_str(map, "cursor")?.filter(|c| !c.is_empty()) {
+        let page = read_cursor(run, cur)?;
+        return Ok(json!({
+            "text": page.text,
+            "total_chars": page.total_chars,
+            "part": page.part,
+            "total_parts": page.total_parts,
+            "cursor": page.next_cursor
+        }));
+    }
+    if depth_arg == Some(0) || entries_arg == Some(0) {
+        return Err("find 'max_depth' and 'max_entries' must be at least 1".to_string());
+    }
+    let max_depth = depth_arg
+        .unwrap_or(if pattern.is_some() { DEFAULT_FIND_SEARCH_DEPTH } else { DEFAULT_FIND_LIST_DEPTH })
+        .min(MAX_FIND_DEPTH);
+    let max_entries = entries_arg.unwrap_or(DEFAULT_FIND_ENTRIES).min(MAX_FIND_ENTRIES);
+    let matcher: Option<(GlobMatcher, bool)> = match pattern {
+        Some(p) => {
+            validate_glob(p)?;
+            let m = Glob::new(p).map_err(|e| format!("invalid glob '{p}': {e}"))?.compile_matcher();
+            Some((m, p.contains('/') || p.contains('\\')))
+        }
+        None => None,
+    };
+    let include_nm = path.is_some_and(|p| path_mentions(p, "node_modules")) || pattern.is_some_and(|p| p.contains("node_modules"));
+
+    // (run, canonical root, start folder, display prefix, depth below the start, hide a workspace folder named repo)
+    let mut roots: Vec<(Run, PathBuf, PathBuf, String, usize, bool)> = Vec::new();
+    let mut lines: Vec<String> = Vec::new();
+    let shown = path.map(str::trim).filter(|s| !s.is_empty() && *s != "." && *s != "./");
+    match shown {
+        Some(p) => {
+            let target = resolve_read_target(run, p)?;
+            let canon = target.target_run.resolve(".")?;
+            let start = target.target_run.resolve(&target.inner_rel)?;
+            let meta = fs::symlink_metadata(&start).map_err(|_| format!("path not found: '{p}'"))?;
+            if meta.file_type().is_symlink() {
+                return Err(format!("'{p}' is a link; find never follows links"));
+            }
+            if !meta.is_dir() {
+                return Err(format!("'{p}' is a file, not a folder; read it with probe"));
+            }
+            let prefix = if target.is_repo { "repo".to_string() } else { String::new() };
+            roots.push((target.target_run, canon, start, prefix, max_depth, false));
+        }
+        None => {
+            let canon = run.resolve(".")?;
+            let repo = optional_repo_run(run)?;
+            roots.push((run.clone(), canon.clone(), canon, String::new(), max_depth, repo.is_some()));
+            if let Some(rr) = repo {
+                // Comment (decision): the read-only project folder shows as repo/ at the top of the workspace, so a worker can find what to read there
+                if matcher.as_ref().map_or(true, |(m, _)| m.is_match("repo")) {
+                    lines.push("dir   repo/  (the project, read only)".to_string());
+                }
+                if max_depth > 1 {
+                    let canon_repo = rr.resolve(".")?;
+                    roots.push((rr, canon_repo.clone(), canon_repo, "repo".to_string(), max_depth - 1, false));
+                }
+            }
+        }
+    }
+
+    let (mut truncated, mut secret, mut deeper) = (false, 0usize, 0usize);
+    'walk: for (_target, canon, start, prefix, depth, hide_repo) in &roots {
+        for entry in WalkDir::new(start)
+            .min_depth(1)
+            .max_depth(*depth)
+            .follow_links(false)
+            .sort_by_file_name()
+            .into_iter()
+            .filter_entry(|e| !should_skip_dir(e, false, include_nm, *hide_repo))
+            .flatten()
+        {
+            let Some(inner) = rel_path_string(canon, entry.path()) else { continue };
+            if is_secret_path(&inner) {
+                secret += 1;
+                continue;
+            }
+            let shown_rel = if prefix.is_empty() { inner } else { format!("{prefix}/{inner}") };
+            let kind = entry.file_type();
+            if kind.is_dir() && entry.depth() == *depth {
+                deeper += 1;
+            }
+            if let Some((m, by_path)) = &matcher {
+                let name = entry.file_name().to_string_lossy();
+                if !(if *by_path { m.is_match(&shown_rel) } else { m.is_match(name.as_ref()) }) {
+                    continue;
+                }
+            }
+            if lines.len() >= max_entries {
+                truncated = true;
+                break 'walk;
+            }
+            lines.push(if kind.is_symlink() {
+                format!("link  {shown_rel}  (not followed)")
+            } else if kind.is_dir() {
+                format!("dir   {shown_rel}/")
+            } else {
+                let size = entry.metadata().map(|m| m.len()).unwrap_or(0);
+                format!("file  {shown_rel}  ({size} bytes)")
+            });
+        }
+    }
+
+    let mut notices = Vec::new();
+    if truncated {
+        notices.push(format!("stopped at {max_entries} entries (max_entries); narrow the path or the pattern, or raise max_entries up to {MAX_FIND_ENTRIES}"));
+    }
+    if deeper > 0 {
+        notices.push(format!("{deeper} folder(s) at depth {max_depth} were not opened; raise max_depth (up to {MAX_FIND_DEPTH}) or find inside one of them"));
+    }
+    if secret > 0 {
+        notices.push(format!("{secret} secret file(s) or .git folder(s) left out; they are never read"));
+    }
+    let entries = lines.len();
+    let mut text = lines.join("\n");
+    for n in &notices {
+        let _ = write!(text, "\n[{n}]");
+    }
+    let page = paginate_text(run, &text)?;
+    Ok(json!({
+        "path": shown.unwrap_or("."),
+        "entries": entries,
+        "truncated": truncated,
         "notices": notices,
         "text": page.text,
         "total_chars": page.total_chars,
