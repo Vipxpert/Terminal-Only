@@ -16,6 +16,11 @@ What is known to be missing, deferred, unverified or worth doing, so that nothin
 - friction: a rename answered at the desk while a run of the same chat is going leaves a second record under the old name, with no trust, role or files (2026-12-29: the next script was taken for that one and asked the owner for a key). Built: the chat goes on under its new name, and on 2026-12-30 its next script removes the leftover when it is the same chat's and holds no scope or uncommitted files (another chat's record, or one with work, stays; tests/rename_carry_test.py). Still open: the going run should not write the old record at all.
 - friction: a @RUN stopped at its time limit (about 600 s) ends as a success for the host, so half a test run reads as a finished one (2026-12-28, 213 of 388 suites). Fix, NOT BUILT: end with a failing exit code and say on the last line that it was cut off.
 
+## Found when the owner came back to the work computer (2026-12-30)
+
+- friction: '@GIT_PULL' on a trust checkpoint said "already up to date with origin/main" while origin/cli-redesign, the branch the checkpoint started from, had 68 first-parent commits (110 in all) pushed from home. The fetch did bring them, and only the PARKED line of the next run named them, as "likely unfinished work". A chat that trusts the pull goes on from old work. Fix, NOT BUILT: on a checkpoint the pull compares with the upstream of its base branch, brings that in, and says which branch it looked at. Done when: a test with a checkpoint from a branch other than main pulls that branch's new commits.
+- friction: after the hand-over the other computer went on under the name cli-leader-developer, while harness-leader stood waiting there; back here the old chat holds harness-leader again, so two leaders of the same work exist and the notes belong to the other name. Belongs to sessions in sync between computers (HALF BUILT).
+
 ## Found by team claude-swarm-2 (2026-12-30)
 
 - gap: a leader with no file rights can not open a worker with files: its @SPLIT is refused, so the owner's approved files never reach the worker; they should go to it directly from the approval.
