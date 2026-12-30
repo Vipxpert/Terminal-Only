@@ -112,6 +112,14 @@ pub fn drop_had(carried: &str, here: &str, seen: &HashSet<String>, all_seen: boo
     out
 }
 
+/// Counts the parts of an output the chat is known to have read as printed, for drop_had's seen; a full rules print starts the count again, since what came before it may be gone from the chat.
+// Comment (constraint): leader, PM-818: a run's own end never calls this, since the chat sees only that a run the host moved to the background ended (the listener's '@WAIT_MSG inbox' runs there nearly every turn); only a caller that knows the chat got the output, such as a host hook handed the tool's result, may
+pub fn note_printed(data: &mut Value, output: &str) {
+    let mut seen = if output.contains(FULL_PRINT) { HashSet::new() } else { seen_parts(data) };
+    seen.extend(parts(output).into_iter().filter(|p| !is_wrap(p) && !p.trim().is_empty()).map(part_key));
+    data["seen"] = json!(seen.iter().collect::<Vec<_>>());
+}
+
 /// The try body of _page: page the text against the spool, cut the results, note unread ones, and save what waits.
 fn page_spool(text: &str, budget: usize, force: bool, part: bool) -> String {
     // Comment (decision): PM-454 (2026-12-24): split_footer_rules moves the LAST lines of the L1 CONTRACT, and those are this session's own: the given-back items, its expanded rules, the layered rules with its skill's layer, the compaction anchor and the syntax line, so once the plain mode was paged a refresh lost exactly what it is for; only the project-wide standing rules wait for the next run, taken from the end, and every other line stays where it is
@@ -161,12 +169,8 @@ fn page_spool(text: &str, budget: usize, force: bool, part: bool) -> String {
     let spool = data.get("text").and_then(Value::as_str).unwrap_or("").to_string();
     // Comment (decision): PM-461: a run that only waits (the listener) pages against nothing, keeps the spool ahead of what it moves itself, and says nothing of unread results, so all of it reaches the chat's next ordinary run in order
     let quiet = crate::engine::r4b::mainrun::WAIT_ONLY.load(std::sync::atomic::Ordering::SeqCst);
-    // Comment (decision): owner, 2026-12-30 (S-12485 to S-12493): right after a compaction the notes and the session lists came whole twice in a row, since parts moved on were put in front of the next output, whose own footer prints them again; a carried part the chat already has is left out, and a full rules print starts the count again, since what came before it may be gone from the chat
-    let full = text.contains(FULL_PRINT);
-    let mut seen = if full { HashSet::new() } else { seen_parts(&data) };
     let raw = spool.clone();
-    // Comment (constraint): a forced output is not paged and may pass the host's limit, so nothing in it can stand in for a carried part
-    let (spool, held_back) = if quiet { (String::new(), spool) } else if force { (spool, String::new()) } else { (drop_had(&spool, text, &seen, false), String::new()) };
+    let (spool, held_back) = if quiet { (String::new(), spool) } else { (spool, String::new()) };
     // Comment (constraint): PM-458 (2026-12-24): the host counts the output's bytes as well, and page_output, cut_results and split_footer_rules count characters; text past ASCII takes up to three bytes each, so their budget is scaled to this text's bytes per character, and the guard below measures bytes
     let cb = if text.is_empty() { budget } else { (budget as u128 * text.chars().count() as u128 / text.len() as u128) as usize };
     let (shown, mut rest) = page_output(text, &spool, Some(cb), force, part);
@@ -224,16 +228,8 @@ fn page_spool(text: &str, budget: usize, force: bool, part: bool) -> String {
         }
     }
     let (rest, _) = if quiet { (held_back.clone() + &rest, held_back) } else { (rest, spool) };
-    // Comment (invariant): never count as printed what was cut off: only an output under the host's limit reaches the chat whole, and its cut results, rules and footer lines moved on are not in it
-    let before = seen.len();
-    if !quiet && shown.len() <= budget {
-        seen.extend(parts(&shown).into_iter().filter(|p| !is_wrap(p) && !p.trim().is_empty()).map(part_key));
-    }
-    let seen_changed = seen.len() != before || (full && !seen_parts(&data).is_empty());
-    if seen_changed {
-        data["seen"] = json!(seen.iter().collect::<Vec<_>>());
-    }
-    if rest != raw || more.is_some() || tell || seen_changed {
+    // Comment (constraint): leader, PM-818: a run's own end counts nothing as printed (see note_printed): the chat sees only that a run the host moved to the background ended, so in doubt the part prints again
+    if rest != raw || more.is_some() || tell {
         if tell {
             data["told"] = json!(waits);
         }
@@ -627,7 +623,8 @@ mod tests {
     fn small_results_come_through_whole_ahead_of_a_footer_no_rule_can_leave() {
         let note = format!("=== NOTE N001 (the user's): {} ===\n", "word ".repeat(60));
         let text = format!("=== GREP ===\n  the needle\n=== THIS SESSION: s1 | aim: refresh ===\n{}", note.repeat(60));
-        let shown = page_held(&text, 7000, false, false);
+        // Comment (workaround): page_held writes the spool, so outside its own home this test raced the other spool tests and took their held parts (a note lost in a parallel run, CR-12766)
+        let shown = in_home("tee_small", || page_held(&text, 7000, false, false));
         assert!(shown.contains("the needle") && !shown.contains("OUTPUT CUT"), "{}", &shown[..400]);
         assert!(shown.contains("=== FOOTER CONTINUED") && shown.len() <= 7000, "{}", shown.len());
     }
@@ -856,38 +853,64 @@ mod tests {
         assert!(b.contains(notes[7].as_str()) && b.contains(now[7].as_str()), "the carried note and the changed one both print");
     }
 
-    // 2026-12-30: one @MORE gave PM-631 whole several times, and 385814 characters of old cut results waited while the rules the chat needed stayed behind them
+    // 2026-12-30: one @MORE gave PM-631 whole several times, while the rules the chat needed stayed behind old cut results
     #[test]
-    fn more_gives_the_held_rules_first_and_leaves_out_what_was_printed_whole() {
+    fn more_gives_the_held_rules_first_and_a_part_once() {
         let msg = "=== PEER MESSAGES FOR THIS SESSION ===\n  [PM-631] from x: the same message\n";
-        let (shown, part) = in_home("tee_more", || {
-            let shown = page_held(&format!("=== GREP: a ===\n  hit\n{msg}=== THIS SESSION: s1 | aim: x ===\n"), OUTPUT_BUDGET, false, true);
+        let part = in_home("tee_more", || {
             let cut = format!("{msg}=== GREP: b ===\n  only the cut holds this\n{msg}=== (cut results of S-1, an earlier run of this prompt, not read yet) ===\n{msg}");
-            (shown, more_with(&cut, "=== STANDING RULES, CONTINUED (the rest of the L1 CONTRACT above) ===\n[L1-Late] a rule that did not fit\n"))
+            more_with(&cut, "=== STANDING RULES, CONTINUED (the rest of the L1 CONTRACT above) ===\n[L1-Late] a rule that did not fit\n")
         });
-        assert!(shown.contains("[PM-631]"));
-        assert!(!part.contains("[PM-631]"), "a message printed whole since the last full rules print is not printed again: {part}");
+        assert_eq!(part.matches("[PM-631]").count(), 1, "a part comes once in one @MORE: {part}");
         assert!(part.contains("only the cut holds this"), "a cut result keeps what only it holds: {part}");
         let (rule, cut) = (part.find("[L1-Late]"), part.find("only the cut holds this"));
         assert!(rule.is_some() && rule < cut, "the held rules come before the cut results: {part}");
     }
 
-    // never count something as printed that was cut off, and what came before a full rules print may be gone from the chat
+    // leader, PM-818 (2): a chat never sees the output of a run the host moved to the background, so a run's own end counts nothing as printed; only a caller that knows the chat read an output may
     #[test]
-    fn nothing_counts_as_printed_past_the_limit_or_before_a_full_rules_print() {
+    fn a_part_counts_as_printed_only_when_the_chat_is_known_to_have_read_it() {
         let msg = "=== PEER MESSAGES FOR THIS SESSION ===\n  [PM-632] from x: a message\n";
+        let again = format!("{msg}=== GREP: c ===\n  x\n");
         let (a, b, c) = in_home("tee_seen", || {
-            let pad = format!("=== GREP: big ===\n{}", "  line\n".repeat(5000));
-            page_held(&format!("{pad}{msg}=== THIS SESSION: s1 | aim: x ===\n"), 20000, true, false);
-            let a = more_with(&format!("{msg}=== GREP: c ===\n  x\n"), "");
             page_held(&format!("=== GREP: d ===\n{msg}=== THIS SESSION: s1 | aim: x ===\n"), OUTPUT_BUDGET, false, true);
-            let b = more_with(&format!("{msg}=== GREP: c ===\n  x\n"), "");
-            page_held("=== THIS SESSION: s1 | aim: x ===\n[L1-Compact] full L1 printed (reason: refresh)\n", OUTPUT_BUDGET, false, true);
-            let c = more_with(&format!("{msg}=== GREP: c ===\n  x\n"), "");
+            let a = more_with(&again, "");
+            let note = |out: &str| {
+                let path = spool_path();
+                let mut d = load_json(&path, json!({}));
+                note_printed(&mut d, out);
+                let _ = save_json(&path, &d);
+            };
+            note(&format!("=== GREP: d ===\n{msg}"));
+            let b = more_with(&again, "");
+            note("[L1-Compact] full L1 printed (reason: refresh)\n");
+            let c = more_with(&again, "");
             (a, b, c)
         });
-        assert!(a.contains("[PM-632]"), "an output past the limit counts as not printed: {a}");
-        assert!(!b.contains("[PM-632]"), "printed whole under the limit, it is not printed again: {b}");
+        assert!(a.contains("[PM-632]"), "a run's own end does not count its output as read: {a}");
+        assert!(!b.contains("[PM-632]"), "known to be read, it is not printed again: {b}");
         assert!(c.contains("[PM-632]"), "after a full rules print it prints again: {c}");
+    }
+
+    // leader, PM-818 (1): a script that only waits (@WAIT_MSG, often in the host's background) takes no held part with it and counts nothing as printed
+    #[test]
+    fn the_listener_takes_no_held_part_and_counts_nothing() {
+        use std::sync::atomic::Ordering::SeqCst;
+        let wait = &crate::engine::r4b::mainrun::WAIT_ONLY;
+        let note = "=== NOTE N009 (the user's): held for the chat ===\n";
+        let msg = "=== PEER MESSAGES FOR THIS SESSION ===\n  [PM-633] from x: woke the listener\n";
+        let (shown, held, more) = in_home("tee_wait", || {
+            let path = spool_path();
+            let mut d = load_json(&path, json!({}));
+            d["text"] = json!(format!("=== FOOTER, CONTINUED (the end of the footer above) ===\n{note}"));
+            let _ = save_json(&path, &d);
+            wait.store(true, SeqCst);
+            let shown = page_held(&format!("=== WAIT ===\n{msg}=== THIS SESSION: s1 | aim: x ===\n"), OUTPUT_BUDGET, false, true);
+            wait.store(false, SeqCst);
+            let held = load_json(&path, json!({}))["text"].as_str().unwrap_or("").to_string();
+            (shown, held.clone(), more_with(msg, &held))
+        });
+        assert!(!shown.contains("N009") && held.contains(note), "the held note waits for a run the chat reads: {shown} | {held}");
+        assert!(more.contains("[PM-633]") && more.contains("N009"), "what the listener printed still counts as not read: {more}");
     }
 }
