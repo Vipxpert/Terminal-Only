@@ -2,14 +2,15 @@
 //! Docker-free integration tests for `harness_mcp::jobs` using a stand-in `DockerRunner`.
 
 use harness_mcp::jobs::{
-    build_docker_run_args, call_with, derive_container_name, derive_job_id, job_start_with,
-    job_status_with, job_stop_with, recover_jobs_with, save_run_catalog, stop_all_jobs_with, sweep_expired_jobs_with,
-    tools, DockerOutput, DockerRunner, JobCatalog, JobError, JobStartRequest, JobState,
-    JobStatusRequest, JobStopRequest, ReadOnlyMount, LABEL_DEADLINE_UNIX_SECS, LABEL_JOB_ID,
-    LABEL_JOB_NAME, LABEL_REQUEST_FP, LABEL_REQUEST_ID, LABEL_RUN_ID, LABEL_TIMEOUT_SECS,
-    MAX_LOG_BYTES, MAX_LOG_SAVE_ATTEMPTS,
+    build_docker_run_args, build_docker_run_args_for_request, call_with, derive_container_name,
+    derive_job_id, effective_timeout_secs, job_start_with, job_status_with, job_stop_with,
+    recover_jobs_with, save_run_catalog, stop_all_jobs_with, sweep_expired_jobs_with, tools,
+    DockerOutput, DockerRunner, JobCatalog, JobError, JobStartRequest, JobState, JobStatusRequest,
+    JobStopRequest, ReadOnlyMount, LABEL_DEADLINE_UNIX_SECS, LABEL_JOB_ID, LABEL_JOB_NAME,
+    LABEL_REQUEST_FP, LABEL_REQUEST_ID, LABEL_RUN_ID, LABEL_TIMEOUT_SECS, MAX_LOG_BYTES,
+    MAX_LOG_SAVE_ATTEMPTS,
 };
-use harness_mcp::run::Run;
+use harness_mcp::run::{Run, RunConfig};
 use serde_json::json;
 use std::collections::{BTreeMap, HashMap};
 use std::fs;
@@ -417,6 +418,7 @@ fn same_request_id_never_starts_second_job_and_conflicts_on_change() {
         request_id: "req-42".into(),
         job: "repo_build".into(),
         paths: BTreeMap::new(),
+        ..Default::default()
     };
     let first = job_start_with(&run, &catalog, &req, &docker, 2000).unwrap();
     assert!(!first.deduplicated);
@@ -432,6 +434,7 @@ fn same_request_id_never_starts_second_job_and_conflicts_on_change() {
         request_id: "req-42".into(),
         job: "package_networks".into(),
         paths: BTreeMap::new(),
+        ..Default::default()
     };
     let err = job_start_with(&run, &catalog, &conflict_req, &docker, 2010).unwrap_err();
     assert_eq!(
@@ -456,6 +459,7 @@ fn only_listed_job_starts_and_shells_are_rejected() {
             request_id: format!("req-{name}"),
             job: name.into(),
             paths: BTreeMap::new(),
+            ..Default::default()
         };
         assert_eq!(
             job_start_with(&run, &catalog, &req, &docker, 1000).unwrap_err(),
@@ -610,6 +614,7 @@ fn path_escape_is_refused_before_docker_runs() {
             request_id: format!("req-bad-{}", bad.len()),
             job: "fingerprint".into(),
             paths,
+            ..Default::default()
         };
         assert!(matches!(
             job_start_with(&run, &catalog, &req, &docker, 1000),
@@ -624,7 +629,7 @@ fn path_escape_is_refused_before_docker_runs() {
         job_start_with(
             &run,
             &catalog,
-            &JobStartRequest { request_id: "req-extra".into(), job: "repo_build".into(), paths: extra },
+            &JobStartRequest { request_id: "req-extra".into(), job: "repo_build".into(), paths: extra, ..Default::default() },
             &docker,
             1000
         ),
@@ -634,7 +639,7 @@ fn path_escape_is_refused_before_docker_runs() {
         job_start_with(
             &run,
             &catalog,
-            &JobStartRequest { request_id: "req-miss".into(), job: "fingerprint".into(), paths: BTreeMap::new() },
+            &JobStartRequest { request_id: "req-miss".into(), job: "fingerprint".into(), paths: BTreeMap::new(), ..Default::default() },
             &docker,
             1000
         ),
@@ -651,7 +656,7 @@ fn path_escape_is_refused_before_docker_runs() {
             job_start_with(
                 &run,
                 &catalog,
-                &JobStartRequest { request_id: "req-sym".into(), job: "fingerprint".into(), paths },
+                &JobStartRequest { request_id: "req-sym".into(), job: "fingerprint".into(), paths, ..Default::default() },
                 &docker,
                 1000
             ),
@@ -676,6 +681,7 @@ fn output_by_cursor_loses_nothing_and_truncates_over_max_log_bytes() {
             request_id: "req-stream".into(),
             job: "repo_build".into(),
             paths: BTreeMap::new(),
+            ..Default::default()
         },
         &docker,
         1000,
@@ -743,6 +749,7 @@ fn output_by_cursor_loses_nothing_and_truncates_over_max_log_bytes() {
             request_id: "req-big".into(),
             job: "repo_build".into(),
             paths: BTreeMap::new(),
+            ..Default::default()
         },
         &docker,
         2000,
@@ -770,7 +777,7 @@ fn an_ended_run_leaves_no_job_running_and_an_id_can_not_shift_the_recovery_colum
     let catalog = make_catalog(&tmp.0);
     let docker = FakeDocker::new();
     let start = |id: &str, now: u64| {
-        let req = JobStartRequest { request_id: id.into(), job: "package_networks".into(), paths: BTreeMap::new() };
+        let req = JobStartRequest { request_id: id.into(), job: "package_networks".into(), paths: BTreeMap::new(), ..Default::default() };
         job_start_with(&run, &catalog, &req, &docker, now)
     };
 
@@ -806,7 +813,7 @@ fn stopped_and_expired_jobs_end_and_preserve_logs() {
     let s1 = job_start_with(
         &run,
         &catalog,
-        &JobStartRequest { request_id: "req-stop".into(), job: "repo_build".into(), paths: BTreeMap::new() },
+        &JobStartRequest { request_id: "req-stop".into(), job: "repo_build".into(), paths: BTreeMap::new(), ..Default::default() },
         &docker,
         1000,
     )
@@ -837,7 +844,7 @@ fn stopped_and_expired_jobs_end_and_preserve_logs() {
     let s2 = job_start_with(
         &run,
         &catalog,
-        &JobStartRequest { request_id: "req-exp-status".into(), job: "package_networks".into(), paths: BTreeMap::new() },
+        &JobStartRequest { request_id: "req-exp-status".into(), job: "package_networks".into(), paths: BTreeMap::new(), ..Default::default() },
         &docker,
         2000,
     )
@@ -857,7 +864,7 @@ fn stopped_and_expired_jobs_end_and_preserve_logs() {
     let s3 = job_start_with(
         &run,
         &catalog,
-        &JobStartRequest { request_id: "req-exp-sweep".into(), job: "package_networks".into(), paths: BTreeMap::new() },
+        &JobStartRequest { request_id: "req-exp-sweep".into(), job: "package_networks".into(), paths: BTreeMap::new(), ..Default::default() },
         &docker,
         3000,
     )
@@ -884,7 +891,7 @@ fn restart_recovers_running_and_orphaned_jobs_preserving_fingerprint() {
     let started = job_start_with(
         &run,
         &catalog,
-        &JobStartRequest { request_id: "req-live".into(), job: "fingerprint".into(), paths: paths.clone() },
+        &JobStartRequest { request_id: "req-live".into(), job: "fingerprint".into(), paths: paths.clone(), ..Default::default() },
         &docker,
         1000,
     )
@@ -969,7 +976,7 @@ fn restart_recovers_running_and_orphaned_jobs_preserving_fingerprint() {
     let honest = job_start_with(
         &run_restarted,
         &catalog,
-        &JobStartRequest { request_id: orphan_req_id.into(), job: "fingerprint".into(), paths },
+        &JobStartRequest { request_id: orphan_req_id.into(), job: "fingerprint".into(), paths, ..Default::default() },
         &docker,
         2006,
     )
@@ -984,7 +991,7 @@ fn restart_recovers_running_and_orphaned_jobs_preserving_fingerprint() {
     let conflict = job_start_with(
         &run_restarted,
         &catalog,
-        &JobStartRequest { request_id: orphan_req_id.into(), job: "fingerprint".into(), paths: other_paths },
+        &JobStartRequest { request_id: orphan_req_id.into(), job: "fingerprint".into(), paths: other_paths, ..Default::default() },
         &docker,
         2007,
     )
@@ -1004,6 +1011,7 @@ fn two_runs_never_see_each_others_jobs() {
         request_id: "req-shared".into(),
         job: "repo_build".into(),
         paths: BTreeMap::new(),
+        ..Default::default()
     };
     let a = job_start_with(&run_a, &catalog, &req, &docker, 1000).unwrap();
     let b = job_start_with(&run_b, &catalog, &req, &docker, 1000).unwrap();
@@ -1053,6 +1061,7 @@ fn docker_run_timeout_adopts_started_container_and_clean_failure_frees_reservati
         request_id: "req-adopt".into(),
         job: "repo_build".into(),
         paths: BTreeMap::new(),
+        ..Default::default()
     };
     let adopted = job_start_with(&run, &catalog, &req1, &docker, 1000).unwrap();
     assert!(!adopted.deduplicated);
@@ -1071,6 +1080,7 @@ fn docker_run_timeout_adopts_started_container_and_clean_failure_frees_reservati
         request_id: "req-retry-ok".into(),
         job: "package_networks".into(),
         paths: BTreeMap::new(),
+        ..Default::default()
     };
     assert!(matches!(
         job_start_with(&run, &catalog, &req2, &docker, 1010),
@@ -1097,7 +1107,7 @@ fn concurrent_job_starts_respect_max_running_jobs_under_run_lock() {
         job_start_with(
             &r1,
             &c1,
-            &JobStartRequest { request_id: "req-t1".into(), job: "repo_build".into(), paths: BTreeMap::new() },
+            &JobStartRequest { request_id: "req-t1".into(), job: "repo_build".into(), paths: BTreeMap::new(), ..Default::default() },
             &d1,
             1000,
         )
@@ -1106,7 +1116,7 @@ fn concurrent_job_starts_respect_max_running_jobs_under_run_lock() {
         job_start_with(
             &r2,
             &c2,
-            &JobStartRequest { request_id: "req-t2".into(), job: "repo_build".into(), paths: BTreeMap::new() },
+            &JobStartRequest { request_id: "req-t2".into(), job: "repo_build".into(), paths: BTreeMap::new(), ..Default::default() },
             &d2,
             1000,
         )
@@ -1134,7 +1144,7 @@ fn log_save_failure_keeps_container_until_retry_succeeds_or_cap_reached() {
     let s1 = job_start_with(
         &run,
         &catalog,
-        &JobStartRequest { request_id: "req-transient".into(), job: "repo_build".into(), paths: BTreeMap::new() },
+        &JobStartRequest { request_id: "req-transient".into(), job: "repo_build".into(), paths: BTreeMap::new(), ..Default::default() },
         &docker,
         1000,
     )
@@ -1169,7 +1179,7 @@ fn log_save_failure_keeps_container_until_retry_succeeds_or_cap_reached() {
     let s2 = job_start_with(
         &run,
         &catalog,
-        &JobStartRequest { request_id: "req-persistent".into(), job: "repo_build".into(), paths: BTreeMap::new() },
+        &JobStartRequest { request_id: "req-persistent".into(), job: "repo_build".into(), paths: BTreeMap::new(), ..Default::default() },
         &docker,
         2000,
     )
@@ -1215,6 +1225,7 @@ fn two_concurrent_job_stops_serialize_under_run_lock_and_save_logs_once() {
             request_id: "req-2stops".into(),
             job: "repo_build".into(),
             paths: BTreeMap::new(),
+            ..Default::default()
         },
         &docker,
         1000,
@@ -1278,6 +1289,7 @@ fn status_call_during_slow_start_answers_within_one_second() {
             request_id: "req-fast".into(),
             job: "repo_build".into(),
             paths: BTreeMap::new(),
+            ..Default::default()
         },
         &docker,
         1000,
@@ -1296,6 +1308,7 @@ fn status_call_during_slow_start_answers_within_one_second() {
                 request_id: "req-slow".into(),
                 job: "package_networks".into(),
                 paths: BTreeMap::new(),
+                ..Default::default()
             },
             &d_bg,
             1005,
@@ -1340,4 +1353,376 @@ fn status_call_during_slow_start_answers_within_one_second() {
     assert_eq!(started2.job.job_id, slow_jid);
     assert_eq!(started2.job.state, JobState::Running);
     assert!(started2.job.container_id.is_some());
+}
+
+#[test]
+fn windows_verbatim_and_unc_prefixes_stripped_from_all_docker_mounts() {
+    let tmp = TempDir::new("win-verbatim");
+    let state = tmp.0.join("state");
+    fs::create_dir_all(&state).unwrap();
+    let run = Run {
+        id: "run-win".to_string(),
+        root: PathBuf::from(r"\\?\C:\runs\r1\workspace"),
+        state,
+    };
+    fs::write(
+        run.state.join("run.json"),
+        serde_json::to_vec(&json!({
+            "repo": true,
+            "repo_dir": r"\\?\UNC\fileserver\share\game-repo"
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+
+    let catalog = make_catalog(&tmp.0);
+    let mut spec = catalog.get("repo_build").unwrap().clone();
+    spec.mount_repo_ro = true;
+    spec.read_only_mounts = vec![
+        ReadOnlyMount {
+            host_path: PathBuf::from(r"\\?\unc\toolsrv\share\tools"),
+            container_path: "/t1".into(),
+        },
+        ReadOnlyMount {
+            host_path: PathBuf::from(r"\\?\D:\tools"),
+            container_path: "/t2".into(),
+        },
+    ];
+
+    let req = JobStartRequest {
+        request_id: "req-win".into(),
+        job: "repo_build".into(),
+        ..Default::default()
+    };
+    let args =
+        build_docker_run_args_for_request(&run, &spec, "hmcp-win-1", "job-win", 5000, &req)
+            .unwrap();
+
+    assert!(
+        !args.iter().any(|a| a.contains(r"\\?\")),
+        "verbatim prefix leaked into docker args: {args:?}"
+    );
+    let mounts: Vec<&str> = args
+        .windows(2)
+        .filter(|w| w[0] == "--mount")
+        .map(|w| w[1].as_str())
+        .collect();
+    assert!(mounts.contains(&r"type=bind,source=C:\runs\r1\workspace,target=/work"), "{mounts:?}");
+    assert!(
+        mounts.contains(&r"type=bind,source=\\fileserver\share\game-repo,target=/repo,readonly"),
+        "{mounts:?}"
+    );
+    assert!(
+        mounts.contains(&r"type=bind,source=\\toolsrv\share\tools,target=/t1,readonly"),
+        "{mounts:?}"
+    );
+    assert!(mounts.contains(&r"type=bind,source=D:\tools,target=/t2,readonly"), "{mounts:?}");
+}
+
+#[test]
+fn hala_pla_catalog_repo_build_qa_browser_and_package_networks_args_and_guards() {
+    let tmp = TempDir::new("hala-pla");
+    let run = make_run(&tmp.0, "run-pla");
+    let repo_dir = tmp.0.join("game-repo");
+    fs::create_dir_all(&repo_dir).unwrap();
+    fs::write(run.root.join("introspection_plan.json"), "{}").unwrap();
+    fs::create_dir_all(run.root.join("dist")).unwrap();
+    fs::write(run.root.join("dist/index.html"), "<html/>").unwrap();
+    fs::write(run.root.join("dist/level2.html"), "<html/>").unwrap();
+    fs::write(run.root.join("dist/game.html"), "<html/>").unwrap();
+
+    let catalog = JobCatalog::hala_pla_catalog("hala-pla-worker:latest");
+    catalog.validate().unwrap();
+
+    // 1. repo_build: requires repo_dir in run.state/run.json and refuses unsafe repo_dir.
+    let rb_spec = catalog.get("repo_build").unwrap();
+    let mut rb_paths = BTreeMap::new();
+    rb_paths.insert("plan".into(), "introspection_plan.json".into());
+    rb_paths.insert("out_dir".into(), "out".into());
+    rb_paths.insert("out_html".into(), "out/game.html".into());
+    rb_paths.insert("manifest".into(), "out/manifest.json".into());
+    let rb_req = JobStartRequest {
+        request_id: "req-rb".into(),
+        job: "repo_build".into(),
+        paths: rb_paths,
+        ..Default::default()
+    };
+    assert!(matches!(
+        build_docker_run_args_for_request(&run, rb_spec, "hmcp-rb-1", "job-rb", 5000, &rb_req),
+        Err(JobError::InvalidConfig(_))
+    ));
+
+    let save_repo = |dir: PathBuf| {
+        RunConfig {
+            goal: None,
+            edit_scope: None,
+            adjustment_prompt: None,
+            layers_dir: None,
+            stack: None,
+            repo: true,
+            repo_dir: Some(dir),
+            checks: BTreeMap::new(),
+        }
+        .save(&run)
+        .unwrap();
+    };
+    save_repo(repo_dir.clone());
+    let rb_args =
+        build_docker_run_args_for_request(&run, rb_spec, "hmcp-rb-1", "job-rb", 5000, &rb_req)
+            .unwrap();
+    assert!(has_flag_pair(&rb_args, "--network", "none"));
+    assert!(rb_args.iter().any(|a| a == "--read-only"));
+    assert!(has_flag_pair(&rb_args, "--tmpfs", "/tmp"));
+    assert!(has_flag_pair(&rb_args, "--tmpfs", "/home/node"));
+    assert!(has_flag_pair(&rb_args, "-w", "/app"));
+    assert!(has_flag_pair(&rb_args, "--user", "1000:1000"));
+    assert!(has_flag_pair(&rb_args, "-e", "HOME=/home/node"));
+    assert!(has_flag_pair(&rb_args, "--entrypoint", "./node_modules/.bin/tsx"));
+    assert!(rb_args.iter().any(|a| a.ends_with(",target=/repo,readonly")));
+    assert!(has_flag_pair(&rb_args, "--repo", "/repo"));
+    assert!(has_flag_pair(&rb_args, "--cache-dir", "/tmp/vite-cache"));
+    assert!(has_flag_pair(&rb_args, "--plan", "/work/introspection_plan.json"));
+    assert!(has_flag_pair(&rb_args, "--out-dir", "/work/out"));
+    assert!(has_flag_pair(&rb_args, "--out-html", "/work/out/game.html"));
+    assert!(has_flag_pair(&rb_args, "--manifest", "/work/out/manifest.json"));
+
+    for bad_repo in [
+        tmp.0.clone(),
+        run.state.join("nested"),
+        PathBuf::from("/var/run/docker.sock"),
+    ] {
+        save_repo(bad_repo);
+        assert!(matches!(
+            build_docker_run_args_for_request(&run, rb_spec, "hmcp-rb-bad", "job-rb", 5000, &rb_req),
+            Err(JobError::InvalidConfig(_))
+        ));
+    }
+
+    // 2. qa_browser: shm-size, timeouts, extra_pages, float/bool options, and bounds.
+    let qa_spec = catalog.get("qa_browser").unwrap();
+    let mut qa_paths = BTreeMap::new();
+    qa_paths.insert("page".into(), "dist/index.html".into());
+    qa_paths.insert("screenshot_dir".into(), "shots".into());
+    let qa_default_req = JobStartRequest {
+        request_id: "req-qa-def".into(),
+        job: "qa_browser".into(),
+        paths: qa_paths.clone(),
+        ..Default::default()
+    };
+    let qa_def_args = build_docker_run_args_for_request(
+        &run,
+        qa_spec,
+        "hmcp-qa-1",
+        "job-qa-1",
+        5000,
+        &qa_default_req,
+    )
+    .unwrap();
+    assert!(has_flag_pair(&qa_def_args, "--shm-size", "256m"));
+    assert!(has_flag_pair(&qa_def_args, "--memory", "2048m"));
+    assert!(has_flag_pair(&qa_def_args, "--pids-limit", "256"));
+    assert!(qa_def_args.iter().any(|a| a == "--read-only"));
+    assert!(has_flag_pair(&qa_def_args, "--network", "none"));
+    assert!(has_flag_pair(&qa_def_args, "-w", "/app"));
+    assert!(has_flag_pair(&qa_def_args, "--entrypoint", "/opt/venv/bin/python"));
+    assert!(qa_def_args.iter().any(|a| a == "/work/dist/index.html"));
+    assert!(has_flag_pair(&qa_def_args, "--screenshot-dir", "/work/shots"));
+    assert!(has_flag_pair(&qa_def_args, "--ready-timeout-ms", "20000"));
+    assert!(has_flag_pair(&qa_def_args, "--bot-timeout-ms", "25000"));
+
+    let mut qa_lists = BTreeMap::new();
+    qa_lists.insert("extra_pages".into(), vec!["dist/level2.html".into()]);
+    let mut qa_opts = BTreeMap::new();
+    qa_opts.insert("ready_timeout_ms".into(), json!(45_000));
+    qa_opts.insert("bot_timeout_ms".into(), json!(50_000));
+    qa_opts.insert("min_fps_block".into(), json!(15.5));
+    qa_opts.insert("prefer_gpu".into(), json!(true));
+    let qa_custom_req = JobStartRequest {
+        request_id: "req-qa-cust".into(),
+        job: "qa_browser".into(),
+        paths: qa_paths.clone(),
+        path_lists: qa_lists,
+        options: qa_opts,
+    };
+    let qa_cust_args = build_docker_run_args_for_request(
+        &run,
+        qa_spec,
+        "hmcp-qa-2",
+        "job-qa-2",
+        5000,
+        &qa_custom_req,
+    )
+    .unwrap();
+    assert!(qa_cust_args.iter().any(|a| a == "/work/dist/level2.html"));
+    assert!(has_flag_pair(&qa_cust_args, "--ready-timeout-ms", "45000"));
+    assert!(has_flag_pair(&qa_cust_args, "--bot-timeout-ms", "50000"));
+    assert!(has_flag_pair(&qa_cust_args, "--min-fps-block", "15.5"));
+    assert!(qa_cust_args.iter().any(|a| a == "--prefer-gpu"));
+    assert!(effective_timeout_secs(qa_spec, &qa_custom_req) > (45_000 + 50_000) * 2 / 1000);
+
+    for (k, v) in [
+        ("ready_timeout_ms", json!(1500.5)),
+        ("ready_timeout_ms", json!(500)),
+        ("bot_timeout_ms", json!(70_000)),
+        ("min_fps_block", json!(-1.0)),
+    ] {
+        let mut opts = BTreeMap::new();
+        opts.insert(k.into(), v);
+        let bad_req = JobStartRequest {
+            request_id: "req-qa-bad".into(),
+            job: "qa_browser".into(),
+            paths: qa_paths.clone(),
+            options: opts,
+            ..Default::default()
+        };
+        assert!(matches!(
+            build_docker_run_args_for_request(&run, qa_spec, "hmcp-qa-bad", "job-bad", 5000, &bad_req),
+            Err(JobError::InvalidOption { .. })
+        ));
+    }
+    let mut unknown_opts = BTreeMap::new();
+    unknown_opts.insert("shell_cmd".into(), json!("id"));
+    assert!(matches!(
+        build_docker_run_args_for_request(
+            &run,
+            qa_spec,
+            "hmcp-qa-unk",
+            "job-unk",
+            5000,
+            &JobStartRequest {
+                request_id: "req-qa-unk".into(),
+                job: "qa_browser".into(),
+                paths: qa_paths,
+                options: unknown_opts,
+                ..Default::default()
+            }
+        ),
+        Err(JobError::UnknownOption { .. })
+    ));
+
+    // 3. package_networks: csv enum allowlist, http url, enum orientation, bool flag.
+    let pkg_spec = catalog.get("package_networks").unwrap();
+    let mut pkg_paths = BTreeMap::new();
+    pkg_paths.insert("input".into(), "dist/game.html".into());
+    pkg_paths.insert("out_dir".into(), "pkg".into());
+    let pkg_def_args = build_docker_run_args_for_request(
+        &run,
+        pkg_spec,
+        "hmcp-pkg-1",
+        "job-pkg-1",
+        5000,
+        &JobStartRequest {
+            request_id: "req-pkg-def".into(),
+            job: "package_networks".into(),
+            paths: pkg_paths.clone(),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    assert!(has_flag_pair(&pkg_def_args, "--input", "/work/dist/game.html"));
+    assert!(has_flag_pair(&pkg_def_args, "--out-dir", "/work/pkg"));
+    assert!(has_flag_pair(&pkg_def_args, "--networks", "meta,mraid,google,mintegral"));
+
+    let mut pkg_opts = BTreeMap::new();
+    pkg_opts.insert("networks".into(), json!("meta,google"));
+    pkg_opts.insert("store_url".into(), json!("https://example.com/app"));
+    pkg_opts.insert("orientation".into(), json!("portrait"));
+    pkg_opts.insert("strict_recommended".into(), json!(true));
+    let pkg_cust_args = build_docker_run_args_for_request(
+        &run,
+        pkg_spec,
+        "hmcp-pkg-2",
+        "job-pkg-2",
+        5000,
+        &JobStartRequest {
+            request_id: "req-pkg-cust".into(),
+            job: "package_networks".into(),
+            paths: pkg_paths.clone(),
+            options: pkg_opts,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    assert!(has_flag_pair(&pkg_cust_args, "--networks", "meta,google"));
+    assert!(has_flag_pair(&pkg_cust_args, "--store-url", "https://example.com/app"));
+    assert!(has_flag_pair(&pkg_cust_args, "--orientation", "portrait"));
+    assert!(pkg_cust_args.iter().any(|a| a == "--strict-recommended"));
+
+    for (k, v) in [
+        ("networks", json!("meta,tiktok")),
+        ("store_url", json!("javascript:alert(1)")),
+        ("orientation", json!("diagonal")),
+    ] {
+        let mut opts = BTreeMap::new();
+        opts.insert(k.into(), v);
+        assert!(matches!(
+            build_docker_run_args_for_request(
+                &run,
+                pkg_spec,
+                "hmcp-pkg-bad",
+                "job-pkg-bad",
+                5000,
+                &JobStartRequest {
+                    request_id: "req-pkg-bad".into(),
+                    job: "package_networks".into(),
+                    paths: pkg_paths.clone(),
+                    options: opts,
+                    ..Default::default()
+                }
+            ),
+            Err(JobError::InvalidOption { .. })
+        ));
+    }
+}
+
+#[test]
+fn qa_browser_exit_zero_uses_stdout_json_ok_field() {
+    let tmp = TempDir::new("qa-json-ok");
+    let run = make_run(&tmp.0, "run-qa-ok");
+    fs::create_dir_all(run.root.join("dist")).unwrap();
+    fs::write(run.root.join("dist/index.html"), "<html/>").unwrap();
+    let catalog = JobCatalog::hala_pla_catalog("hala-pla-worker:latest");
+    let docker = FakeDocker::new();
+
+    let run_case = |req_id: &str, stdout: &[u8], now: u64| {
+        let mut paths = BTreeMap::new();
+        paths.insert("page".into(), "dist/index.html".into());
+        paths.insert("screenshot_dir".into(), "shots".into());
+        let started = job_start_with(
+            &run,
+            &catalog,
+            &JobStartRequest {
+                request_id: req_id.into(),
+                job: "qa_browser".into(),
+                paths,
+                ..Default::default()
+            },
+            &docker,
+            now,
+        )
+        .unwrap();
+        docker.append_output(&started.job.container_name, stdout, b"");
+        docker.finish_container(&started.job.container_name, 0);
+        job_status_with(
+            &run,
+            &JobStatusRequest { job_id: started.job.job_id, cursor: None, max_bytes: None },
+            &docker,
+            now + 5,
+        )
+        .unwrap()
+    };
+
+    let ok_st = run_case("req-ok-true", br#"{"ok": true, "fps": 60}"#, 1000);
+    assert_eq!(ok_st.state, JobState::Succeeded);
+    assert_eq!(ok_st.exit_code, Some(0));
+
+    let fail_st = run_case("req-ok-false", br#"{"ok": false, "reason": "black screen"}"#, 2000);
+    assert_eq!(fail_st.state, JobState::Failed);
+    assert_eq!(fail_st.exit_code, Some(0));
+    assert!(fail_st.error.as_deref().is_some_and(|e| e.contains("ok")));
+
+    let missing_st = run_case("req-ok-missing", br#"{"pages": []}"#, 3000);
+    assert_eq!(missing_st.state, JobState::Failed);
+    assert_eq!(missing_st.exit_code, Some(0));
+    assert!(missing_st.error.as_deref().is_some_and(|e| e.contains("ok")));
 }
