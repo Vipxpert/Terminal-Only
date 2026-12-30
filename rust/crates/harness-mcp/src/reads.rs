@@ -7,7 +7,7 @@
 
 use crate::journal::{paginate_text, read_cursor, sha256_hex};
 use crate::run::Run;
-use globset::{Glob, GlobSetBuilder};
+use globset::{Glob, GlobMatcher, GlobSetBuilder};
 use regex::RegexBuilder;
 use scoped_edit::hunk::write_atomic;
 use scoped_edit::scope::resolve_scope;
@@ -26,6 +26,108 @@ const MAX_GREP_OUTPUT_BYTES: usize = 2 * 1024 * 1024;
 const MAX_BINARY_NAMES: usize = 50;
 const MAX_VIEW_BYTES: usize = 10 * 1024 * 1024;
 const BINARY_SNIFF_LEN: usize = 8192;
+const DEFAULT_FIND_LIST_DEPTH: usize = 1;
+const DEFAULT_FIND_SEARCH_DEPTH: usize = 8;
+const MAX_FIND_DEPTH: usize = 20;
+const DEFAULT_FIND_ENTRIES: usize = 200;
+const MAX_FIND_ENTRIES: usize = 1_000;
+
+struct ReadTarget {
+    target_run: Run,
+    inner_rel: String,
+    is_repo: bool,
+}
+
+fn normalize_rel_segments(rel: &str) -> Result<Vec<&str>, String> {
+    if rel.contains('\0') {
+        return Err("path contains NUL byte".to_string());
+    }
+    if rel.starts_with('/')
+        || rel.starts_with('\\')
+        || (rel.len() >= 2 && rel.as_bytes()[1] == b':')
+        || Path::new(rel).is_absolute()
+    {
+        return Err(format!("absolute path is not allowed: {rel}"));
+    }
+    let mut segments = Vec::new();
+    for seg in rel.split(['/', '\\']) {
+        if seg.is_empty() || seg == "." {
+            continue;
+        }
+        if seg == ".." {
+            return Err(format!("parent traversal '..' is not allowed: {rel}"));
+        }
+        segments.push(seg);
+    }
+    Ok(segments)
+}
+
+/// Build a read-only `Run` view rooted at `RunConfig.repo_dir`, enforcing non-overlap with `run.state`.
+fn open_repo_run(run: &Run) -> Result<Run, String> {
+    let cfg = run.load_config()?;
+    let repo_dir = cfg
+        .repo_dir
+        .ok_or_else(|| "this run has no repo".to_string())?;
+    let canon_repo = fs::canonicalize(&repo_dir)
+        .map_err(|e| format!("cannot canonicalize run repo_dir '{}': {e}", repo_dir.display()))?;
+    if !canon_repo.is_dir() {
+        return Err("this run has no repo".to_string());
+    }
+    // Comment (invariant): repo_dir must never overlap run.state so state/run.json stays unreachable through repo/.
+    if let Ok(canon_state) = fs::canonicalize(&run.state) {
+        if canon_repo.starts_with(&canon_state) || canon_state.starts_with(&canon_repo) {
+            return Err("run repo_dir must not overlap run state".to_string());
+        }
+    }
+    Ok(Run {
+        id: run.id.clone(),
+        root: canon_repo,
+        state: run.state.clone(),
+    })
+}
+
+fn optional_repo_run(run: &Run) -> Result<Option<Run>, String> {
+    let cfg = run.load_config()?;
+    if cfg.repo_dir.is_none() {
+        return Ok(None);
+    }
+    open_repo_run(run).map(Some)
+}
+
+/// Route `repo` / `repo/...` paths to the read-only repo_dir and all other paths to `run.root`.
+fn resolve_read_target(run: &Run, rel: &str) -> Result<ReadTarget, String> {
+    let segments = normalize_rel_segments(rel)?;
+    if segments.first().copied() == Some("repo") {
+        let target_run = open_repo_run(run)?;
+        let inner_rel = if segments.len() == 1 {
+            ".".to_string()
+        } else {
+            segments[1..].join("/")
+        };
+        return Ok(ReadTarget {
+            target_run,
+            inner_rel,
+            is_repo: true,
+        });
+    }
+    Ok(ReadTarget {
+        target_run: run.clone(),
+        inner_rel: rel.to_string(),
+        is_repo: false,
+    })
+}
+
+fn path_mentions(raw: &str, name: &str) -> bool {
+    raw.split(['/', '\\']).any(|seg| seg == name)
+}
+
+fn glob_targets_repo(pattern: &str) -> bool {
+    pattern
+        .trim()
+        .split(['/', '\\'])
+        .find(|seg| !seg.is_empty() && *seg != ".")
+        == Some("repo")
+}
 
 enum ReadMaxError {
     NotFound,
@@ -108,18 +210,18 @@ fn read_file_max(run: &Run, rel: &str, max: usize) -> Result<Vec<u8>, ReadMaxErr
     }
 }
 
-/// Tool definitions exposed by the reading module (`probe`, `grep`, `view`).
+/// Tool definitions exposed by the reading module (`probe`, `grep`, `view`, `find`).
 pub fn tools() -> Vec<Value> {
     vec![
         json!({
             "name": "probe",
-            "description": "Read a workspace file by line range, symbol/scope, or whole file with line numbers and SHA-256 hash. Results past 40,000 characters return in parts with a cursor; binary files are named without dumping raw bytes.",
+            "description": "Read a workspace or read-only repo/ file by line range, symbol/scope, or whole file with line numbers and SHA-256 hash. Results past 40,000 characters return in parts with a cursor; binary files are named without dumping raw bytes; directories point to the find tool.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
                     "path": {
                         "type": "string",
-                        "description": "Workspace-relative file path (required unless continuing with cursor)."
+                        "description": "Workspace-relative or repo/-prefixed file path (required unless continuing with cursor)."
                     },
                     "symbol": {
                         "type": "string",
@@ -149,7 +251,7 @@ pub fn tools() -> Vec<Value> {
         }),
         json!({
             "name": "grep",
-            "description": "Search UTF-8 files inside the run workspace with a regex pattern and optional relative globs. Never follows symlinks outside the run root; results past 40,000 characters return in parts with a cursor.",
+            "description": "Search UTF-8 files inside the run workspace and read-only repo/ folder with a regex pattern and optional path or relative globs. Never follows symlinks outside the run or repo root; results past 40,000 characters return in parts with a cursor.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -157,10 +259,14 @@ pub fn tools() -> Vec<Value> {
                         "type": "string",
                         "description": "Regular expression pattern to match against each line (required unless continuing with cursor)."
                     },
+                    "path": {
+                        "type": "string",
+                        "description": "Optional workspace-relative or repo/-prefixed folder/file to restrict the search."
+                    },
                     "globs": {
                         "type": "array",
                         "items": { "type": "string" },
-                        "description": "Optional workspace-relative glob filters (e.g. [\"*.rs\", \"src/**/*.ts\"])."
+                        "description": "Optional relative glob filters (e.g. [\"*.rs\", \"repo/src/**/*.ts\"])."
                     },
                     "case_insensitive": {
                         "type": "boolean",
@@ -176,16 +282,48 @@ pub fn tools() -> Vec<Value> {
         }),
         json!({
             "name": "view",
-            "description": "Read an image or screenshot from the run workspace and return it as base64 with its MIME type.",
+            "description": "Read an image or screenshot from the run workspace or read-only repo/ folder and return it as base64 with its MIME type.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
                     "path": {
                         "type": "string",
-                        "description": "Workspace-relative path to an image file (png, jpeg, gif, webp, bmp, svg)."
+                        "description": "Workspace-relative or repo/-prefixed path to an image file (png, jpeg, gif, webp, bmp, svg)."
                     }
                 },
                 "required": ["path"],
+                "additionalProperties": false
+            }
+        }),
+        json!({
+            "name": "find",
+            "description": "List entries in a folder or find files by name/glob pattern under the run workspace or read-only repo/ folder. Skips .git and node_modules unless asked by name, caps depth and entries with an explicit truncation notice, and paginates past 40,000 characters.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "path": {
+                        "type": "string",
+                        "description": "Workspace-relative or repo/-prefixed folder to inspect (default \".\")."
+                    },
+                    "pattern": {
+                        "type": "string",
+                        "description": "Optional glob pattern matched against file name or relative path (e.g. \"*.ts\", \"src/**/*.json\")."
+                    },
+                    "max_depth": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "description": "Maximum folder depth to descend (default 1 when listing, 8 when searching with pattern; capped at 20)."
+                    },
+                    "max_entries": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "description": "Maximum number of entries to return (default 200; capped at 1000)."
+                    },
+                    "cursor": {
+                        "type": "string",
+                        "description": "Continuation cursor returned by a previous paged find call."
+                    }
+                },
                 "additionalProperties": false
             }
         }),
@@ -198,6 +336,7 @@ pub fn call(run: &Run, tool: &str, args: &Value) -> Option<Result<Value, String>
         "probe" => Some(call_probe(run, args)),
         "grep" => Some(call_grep(run, args)),
         "view" => Some(call_view(run, args)),
+        "find" => Some(call_find(run, args)),
         _ => None,
     }
 }
@@ -298,9 +437,10 @@ fn call_probe(run: &Run, args: &Value) -> Result<Value, String> {
             .filter(|s| !s.is_empty())
             .or_else(|| cached.as_ref().map(|m| m.path.as_str()));
         if let Some(p) = eff_path {
-            let _ = run.resolve(p)?;
+            let target = resolve_read_target(run, p)?;
+            let _ = target.target_run.resolve(&target.inner_rel)?;
             resp.insert("path".to_string(), json!(p));
-            if let Ok(fp) = stat_fingerprint(run, p) {
+            if let Ok(fp) = stat_fingerprint(&target.target_run, &target.inner_rel) {
                 let unchanged = cached.as_ref().is_some_and(|m| {
                     m.path == p
                         && m.size == fp.size
@@ -314,7 +454,7 @@ fn call_probe(run: &Run, args: &Value) -> Result<Value, String> {
                         resp.insert("hash_cached".to_string(), json!(true));
                     }
                 } else {
-                    match read_file_max(run, p, MAX_PROBE_BYTES) {
+                    match read_file_max(&target.target_run, &target.inner_rel, MAX_PROBE_BYTES) {
                         Ok(bytes) => {
                             let fresh_hash = sha256_hex(&bytes);
                             resp.insert("hash".to_string(), json!(fresh_hash));
@@ -363,7 +503,22 @@ fn call_probe(run: &Run, args: &Value) -> Result<Value, String> {
         return Err("probe 'all' cannot be combined with 'symbol' or a line range".to_string());
     }
 
-    let bytes = read_file_max(run, path, MAX_PROBE_BYTES).map_err(|e| match e {
+    let target = resolve_read_target(run, path)?;
+    let resolved = target.target_run.resolve(&target.inner_rel)?;
+    if let Ok(meta) = fs::symlink_metadata(&resolved) {
+        if meta.file_type().is_dir() {
+            return Ok(json!({
+                "path": path,
+                "is_dir": true,
+                "suggested_tool": "find",
+                "note": format!(
+                    "'{path}' is a directory; use the 'find' tool (for example find with path '{path}') to list entries or search by pattern."
+                )
+            }));
+        }
+    }
+
+    let bytes = read_file_max(&target.target_run, &target.inner_rel, MAX_PROBE_BYTES).map_err(|e| match e {
         ReadMaxError::NotFound => format!("file not found: '{path}'"),
         ReadMaxError::TooLarge { size, limit } => {
             format!("'{path}' is {size} bytes, exceeding the probe limit of {limit} bytes (10 MB)")
@@ -436,7 +591,7 @@ fn call_probe(run: &Run, args: &Value) -> Result<Value, String> {
         .and_then(|c| c.split_once(':'))
         .map(|(t, _)| t)
     {
-        if let Ok(fp) = stat_fingerprint(run, path) {
+        if let Ok(fp) = stat_fingerprint(&target.target_run, &target.inner_rel) {
             save_probe_meta(
                 run,
                 token,
@@ -497,13 +652,26 @@ fn rel_path_string(root: &Path, path: &Path) -> Option<String> {
     }
 }
 
-fn is_git_dir(entry: &DirEntry) -> bool {
-    entry.depth() > 0 && entry.file_type().is_dir() && entry.file_name() == ".git"
+fn should_skip_dir(
+    entry: &DirEntry,
+    include_git: bool,
+    include_nm: bool,
+    skip_top_repo: bool,
+) -> bool {
+    if entry.depth() == 0 || !entry.file_type().is_dir() {
+        return false;
+    }
+    let name = entry.file_name();
+    if skip_top_repo && entry.depth() == 1 && name == "repo" {
+        return true;
+    }
+    (name == ".git" && !include_git) || (name == "node_modules" && !include_nm)
 }
 
 fn call_grep(run: &Run, args: &Value) -> Result<Value, String> {
     let map = args_object(args)?;
     let pattern = opt_str(map, "pattern")?;
+    let path = opt_str(map, "path")?;
     let globs = opt_string_vec(map, "globs")?;
     let case_insensitive = opt_bool(map, "case_insensitive")?;
     let cursor = opt_str(map, "cursor")?;
@@ -544,7 +712,51 @@ fn call_grep(run: &Run, args: &Value) -> Result<Value, String> {
         )
     };
 
-    let canon_root = run.resolve(".")?;
+    let globs_want_nm = globs.iter().any(|g| path_mentions(g, "node_modules"));
+    let globs_want_repo = globs.iter().any(|g| glob_targets_repo(g));
+
+    let mut scan_roots: Vec<(Run, PathBuf, PathBuf, String, bool, bool)> = Vec::new();
+    if let Some(p) = path.filter(|s| !s.trim().is_empty() && s.trim() != ".") {
+        let target = resolve_read_target(run, p)?;
+        let canon_target = target.target_run.resolve(".")?;
+        let start_abs = target.target_run.resolve(&target.inner_rel)?;
+        if fs::symlink_metadata(&start_abs).is_err() {
+            return Err(format!("path not found: '{p}'"));
+        }
+        let prefix = if target.is_repo {
+            "repo".to_string()
+        } else {
+            String::new()
+        };
+        let include_nm = path_mentions(p, "node_modules") || globs_want_nm;
+        scan_roots.push((target.target_run, canon_target, start_abs, prefix, include_nm, false));
+    } else {
+        let maybe_repo = optional_repo_run(run)?;
+        if globs_want_repo && maybe_repo.is_none() {
+            return Err("this run has no repo".to_string());
+        }
+        let canon_root = run.resolve(".")?;
+        scan_roots.push((
+            run.clone(),
+            canon_root.clone(),
+            canon_root,
+            String::new(),
+            globs_want_nm,
+            maybe_repo.is_some(),
+        ));
+        if let Some(rr) = maybe_repo {
+            let canon_repo = rr.resolve(".")?;
+            scan_roots.push((
+                rr,
+                canon_repo.clone(),
+                canon_repo,
+                "repo".to_string(),
+                globs_want_nm,
+                false,
+            ));
+        }
+    }
+
     let mut match_lines = Vec::new();
     let mut binary_files = Vec::new();
     let mut binary_files_total = 0usize;
@@ -554,69 +766,78 @@ fn call_grep(run: &Run, args: &Value) -> Result<Value, String> {
     let mut truncated = false;
     let mut truncation_reason: Option<String> = None;
 
-    // Comment (invariant): follow_links(false) and filter_entry skip symlinked dirs and .git
-    // folders; every file is bounded and opened via read_file_max without following links.
-    'walk: for entry in WalkDir::new(&canon_root)
-        .follow_links(false)
-        .sort_by_file_name()
-        .into_iter()
-        .filter_entry(|e| !is_git_dir(e))
-        .flatten()
+    // Comment (invariant): follow_links(false) and filter_entry skip symlinked dirs, .git, and
+    // unrequested node_modules; every file is bounded and opened via read_file_max without following links.
+    'walk: for (target_run, canon_target, start_abs, prefix, include_nm, skip_top_repo) in
+        &scan_roots
     {
-        if entry.file_type().is_dir() {
-            continue;
-        }
-        let Some(rel) = rel_path_string(&canon_root, entry.path()) else {
-            continue;
-        };
-        if let Some(gs) = &glob_set {
-            if !gs.is_match(&rel) {
+        for entry in WalkDir::new(start_abs)
+            .follow_links(false)
+            .sort_by_file_name()
+            .into_iter()
+            .filter_entry(|e| !should_skip_dir(e, false, *include_nm, *skip_top_repo))
+            .flatten()
+        {
+            if entry.file_type().is_dir() {
                 continue;
             }
-        }
-        let bytes = match read_file_max(run, &rel, MAX_GREP_FILE_BYTES) {
-            Ok(b) => b,
-            Err(ReadMaxError::TooLarge { .. }) => {
-                skipped_large_files += 1;
+            let Some(inner_rel) = rel_path_string(canon_target, entry.path()) else {
+                continue;
+            };
+            let display_rel = if prefix.is_empty() {
+                inner_rel.clone()
+            } else {
+                format!("{prefix}/{inner_rel}")
+            };
+            if let Some(gs) = &glob_set {
+                if !gs.is_match(&display_rel) {
+                    continue;
+                }
+            }
+            let bytes = match read_file_max(target_run, &inner_rel, MAX_GREP_FILE_BYTES) {
+                Ok(b) => b,
+                Err(ReadMaxError::TooLarge { .. }) => {
+                    skipped_large_files += 1;
+                    continue;
+                }
+                Err(ReadMaxError::NotFound | ReadMaxError::Other(_)) => continue,
+            };
+            if is_binary_bytes(&bytes) {
+                binary_files_total += 1;
+                if binary_files.len() < MAX_BINARY_NAMES {
+                    binary_files.push(display_rel);
+                }
                 continue;
             }
-            Err(ReadMaxError::NotFound | ReadMaxError::Other(_)) => continue,
-        };
-        if is_binary_bytes(&bytes) {
-            binary_files_total += 1;
-            if binary_files.len() < MAX_BINARY_NAMES {
-                binary_files.push(rel);
-            }
-            continue;
-        }
-        let Ok(text) = String::from_utf8(bytes) else {
-            binary_files_total += 1;
-            if binary_files.len() < MAX_BINARY_NAMES {
-                binary_files.push(rel);
-            }
-            continue;
-        };
-        files_searched += 1;
-        for (idx, line) in text.lines().enumerate() {
-            if re.is_match(line) {
-                if match_lines.len() >= MAX_GREP_MATCHES {
-                    truncated = true;
-                    truncation_reason = Some(format!(
-                        "grep output truncated: stopped at {MAX_GREP_MATCHES} matches"
-                    ));
-                    break 'walk;
+            let Ok(text) = String::from_utf8(bytes) else {
+                binary_files_total += 1;
+                if binary_files.len() < MAX_BINARY_NAMES {
+                    binary_files.push(display_rel);
                 }
-                let formatted_line = format!("{rel}:{}: {line}", idx + 1);
-                let added = formatted_line.len() + usize::from(!match_lines.is_empty());
-                if collected_bytes + added > MAX_GREP_OUTPUT_BYTES {
-                    truncated = true;
-                    truncation_reason = Some(format!(
-                        "grep output truncated: stopped at {MAX_GREP_OUTPUT_BYTES} bytes (2 MB) limit"
-                    ));
-                    break 'walk;
+                continue;
+            };
+            files_searched += 1;
+            for (idx, line) in text.lines().enumerate() {
+                if re.is_match(line) {
+                    if match_lines.len() >= MAX_GREP_MATCHES {
+                        truncated = true;
+                        truncation_reason = Some(format!(
+                            "grep output truncated: stopped at {MAX_GREP_MATCHES} matches"
+                        ));
+                        break 'walk;
+                    }
+                    let formatted_line = format!("{display_rel}:{}: {line}", idx + 1);
+                    let added = formatted_line.len() + usize::from(!match_lines.is_empty());
+                    if collected_bytes + added > MAX_GREP_OUTPUT_BYTES {
+                        truncated = true;
+                        truncation_reason = Some(format!(
+                            "grep output truncated: stopped at {MAX_GREP_OUTPUT_BYTES} bytes (2 MB) limit"
+                        ));
+                        break 'walk;
+                    }
+                    collected_bytes += added;
+                    match_lines.push(formatted_line);
                 }
-                collected_bytes += added;
-                match_lines.push(formatted_line);
             }
         }
     }
@@ -732,7 +953,8 @@ fn call_view(run: &Run, args: &Value) -> Result<Value, String> {
         .filter(|s| !s.trim().is_empty())
         .ok_or_else(|| "view requires a non-empty 'path'".to_string())?;
 
-    let bytes = read_file_max(run, path, MAX_VIEW_BYTES).map_err(|e| match e {
+    let target = resolve_read_target(run, path)?;
+    let bytes = read_file_max(&target.target_run, &target.inner_rel, MAX_VIEW_BYTES).map_err(|e| match e {
         ReadMaxError::NotFound => format!("file not found: '{path}'"),
         ReadMaxError::TooLarge { size, limit } => {
             format!("'{path}' is {size} bytes, exceeding maximum image size ({limit} bytes)")
