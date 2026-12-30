@@ -3,7 +3,7 @@
 (A) docs/trees/tree_master.txt never blocks a @TEAM proposal (this file only), and duplicate held-file claims across checkouts are listed once;
 (B) a leader with no file rights opens an approved member with its approved files directly from the approval (auto-shell and manual chat);
 (C) '--session-role <session> leader' is refused for held files before the question reaches the desk tab."""
-import json, os, subprocess, sys, tempfile
+import json, os, subprocess, sys, tempfile, time
 
 ENGINE = os.environ.get("LLM_RUST_BIN", "")
 if not os.path.isfile(ENGINE):
@@ -16,7 +16,9 @@ def check(name, ok, detail=""):
     RESULTS.append(bool(ok))
     print("%s %s" % ("PASS" if ok else "FAIL", name))
     if not ok:
-        print("    " + str(detail)[-1500:].replace("\n", "\n    "))
+        text = str(detail)
+        shown = text if len(text) <= 3000 else text[:1500] + "\n...\n" + text[-1500:]
+        print("    " + shown.replace("\n", "\n    "))
 
 
 def write_file(path, text):
@@ -29,7 +31,9 @@ with tempfile.TemporaryDirectory() as base:
     ws, wt = os.path.join(base, "proj"), os.path.join(base, "proj.lead")
     os.mkdir(ws)
     env = {k: v for k, v in os.environ.items() if not k.startswith(("LLM_HARNESS", "CLAUDE_CODE", "CODEX", "OPENCODE"))}
+    # Comment (constraint): the engine reads the roles (leader, developer and their privileges) from workflow_commands.txt beside LLM_HARNESS_SELF, else beside its own binary; a build in a target folder has none there, so without this every role was unknown and 'leader' became a role in the user's own words with worker rights
     env.update(
+        LLM_HARNESS_SELF=os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "harness.py"),
         LLM_HARNESS_ROLE="developer",
         LLM_HARNESS_HOME=os.path.join(base, "home"),
         LLM_HARNESS_FETCH="0",
@@ -158,8 +162,9 @@ with tempfile.TemporaryDirectory() as base:
     write_file(fake, "import sys\nsys.exit(0)\n")
     home = env["LLM_HARNESS_HOME"]
     write_file(os.path.join(home, "conformance.json"), json.dumps({"claude-code": {"verdict": "PASS"}}))
+    # Comment (constraint): trust_for drops a trust given before its session was created (a session started again under the same name is a new chat), and lead-a is created just below, so 'since' lies ahead of it, as in swarm_worker_test
     write_file(os.path.join(home, "trust.json"), json.dumps({
-        os.path.normcase(os.path.realpath(wt)): {"session": "lead-a", "host_session_id": "chat-a", "host": "claude-code", "since": 1.0, "until": None},
+        os.path.normcase(os.path.realpath(wt)): {"session": "lead-a", "host_session_id": "chat-a", "host": "claude-code", "since": time.time() + 3600, "until": None},
     }))
     agent_a = dict(env, LLM_HARNESS_AGENT="claude-code", LLM_HARNESS_HOST_SESSION="chat-a", LLM_HARNESS_SWARM_HOST_CMD="%s %s {prompt}" % (sys.executable, fake), LLM_HARNESS_SWARM_WATCH="0")
     chat("@LIST_DIR /", e=agent_a, sess="lead-a")
