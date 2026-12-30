@@ -69,45 +69,39 @@ fn rec_of(reg: &Value, name: &str) -> Value {
     reg.as_object().and_then(|o| o.iter().find(|(n, _)| n.eq_ignore_ascii_case(name)).map(|(_, r)| r.clone())).unwrap_or(Value::Null)
 }
 
-/// One unread receipt `r` for session `to` of `folder`: the address to point to, marking the receipt so it is pointed to once.
-fn point_once(r: &mut Value, mine: &Value, reg: &Value, to: &str) -> Option<String> {
-    if r["state"] != "queued" || truthy(vget(r, "moved_to")) || truthy(vget(r, "pointed")) {
+/// One receipt `r` for session `to`: the address of the manual chat to point to while the message is unread there.
+fn unread_elsewhere(r: &Value, mine: &Value, reg: &Value, to: &str) -> Option<String> {
+    if r["state"] != "queued" || truthy(vget(r, "moved_to")) {
         return None;
     }
-    let link = other_manual_chat(mine, &rec_of(reg, to))?;
-    r["pointed"] = serde_json::json!(true);
-    Some(link)
+    other_manual_chat(mine, &rec_of(reg, to))
 }
 
-/// Looks through one folder's mailbox for messages that wait in another manual chat of this user. -> (session, address) per message.
-fn look_local(me: &str, mine: &Value, own: bool, reg: &Value, msgs_path: &str) -> Vec<(String, String)> {
-    let mut store = load_json(Path::new(msgs_path), serde_json::json!({"seq": 0, "msgs": []}));
+/// One folder's mailbox, read only: (key, session, address) per message that waits in another manual chat of this user.
+fn look_local(me: &str, mine: &Value, own: bool, folder: &str, reg: &Value, msgs_path: &str) -> Vec<(String, String, String)> {
+    let store = load_json(Path::new(msgs_path), serde_json::json!({"seq": 0, "msgs": []}));
     let mut found = vec![];
-    for m in store.get_mut("msgs").and_then(|m| m.as_array_mut()).into_iter().flatten() {
+    for m in vget(&store, "msgs").as_array().into_iter().flatten() {
         if own && vtext(vget(m, "from")).eq_ignore_ascii_case(me) {
             continue;
         }
-        for (to, r) in m.get_mut("receipts").and_then(|r| r.as_object_mut()).into_iter().flatten() {
+        for (to, r) in vget(m, "receipts").as_object().into_iter().flatten() {
             if own && to.eq_ignore_ascii_case(me) {
                 continue;
             }
-            if let Some(link) = point_once(r, mine, reg, to) {
-                found.push((to.clone(), link));
+            if let Some(link) = unread_elsewhere(r, mine, reg, to) {
+                found.push((format!("{}|{}|{to}", _norm_ws(folder), vtext(vget(m, "id"))), to.clone(), link));
             }
         }
-    }
-    if !found.is_empty() {
-        let _ = save_json(Path::new(msgs_path), &store);
     }
     found
 }
 
-/// Looks through the cross-project bus for messages that wait in another manual chat of this user. -> (session, address, its folder) per message.
-fn look_peer(me: &str, mine: &Value, here: &str) -> Vec<(String, String, String)> {
-    let path = super::peers::peer_messages_path();
-    let mut store = load_json(Path::new(&path), serde_json::json!({"seq": 0, "msgs": []}));
+/// The cross-project bus, read only: (key, session, address, its folder) per message that waits in another manual chat of this user.
+fn look_peer(me: &str, mine: &Value, here: &str) -> Vec<(String, String, String, String)> {
+    let store = load_json(Path::new(&super::peers::peer_messages_path()), serde_json::json!({"seq": 0, "msgs": []}));
     let mut found = vec![];
-    for m in store.get_mut("msgs").and_then(|m| m.as_array_mut()).into_iter().flatten() {
+    for m in vget(&store, "msgs").as_array().into_iter().flatten() {
         let (to_ws, to) = (vtext(vget(m, "to_ws")), vtext(vget(m, "to_session")));
         let own = |ws: &str, s: &str| _norm_ws(ws) == _norm_ws(here) && s.eq_ignore_ascii_case(me);
         if own(&vtext(vget(m, "from_ws")), &vtext(vget(m, "from_session"))) || own(&to_ws, &to) || !m["receipt"].is_object() {
@@ -115,45 +109,53 @@ fn look_peer(me: &str, mine: &Value, here: &str) -> Vec<(String, String, String)
         }
         let state = crate::storage::own_state_dir(Path::new(&to_ws)).to_string_lossy().into_owned();
         let reg = load_json(Path::new(&join(&[&state, "sessions.json"])), serde_json::json!({}));
-        if let Some(link) = point_once(&mut m["receipt"], mine, &reg, &to) {
-            found.push((to, link, to_ws));
+        if let Some(link) = unread_elsewhere(&m["receipt"], mine, &reg, &to) {
+            found.push((vtext(vget(m, "id")), to, link, to_ws));
         }
-    }
-    if !found.is_empty() {
-        let _ = save_json(Path::new(&path), &store);
     }
     found
 }
 
-/// At the start of a run of `me`: one line per message that waits unread in ANOTHER manual chat of the same user, in this project or another, with that chat's session and address; each message is pointed to once, and its text is never shown.
+/// Which of this run's keys this chat has not been pointed to yet, and the marks to keep: only the keys still waiting, so the list stays small.
+fn split_marks(old: &Value, keys: &[String]) -> (Vec<bool>, Value) {
+    let had: Vec<String> = old.as_array().into_iter().flatten().map(vtext).collect();
+    (keys.iter().map(|k| !had.contains(k)).collect(), serde_json::json!(keys))
+}
+
+/// At the start of a run of `me`: one line per message that waits unread in ANOTHER manual chat of the same user, in this project or another, with that chat's session and address; each chat is told once per message, and the text is never shown.
 // Comment (decision): owner 2026-12-30: the owner looked for PM-739 in the wrong Gemini chat and nothing on the screen named the right one; only a manual chat needs this, since an auto-shell chat is woken where it runs
+// Comment (invariant): the marks live on the running chat's own record, so a busy chat that runs first never uses up another chat's line, and no other folder's mailbox is ever written here
 pub fn waiting_elsewhere(me: &str) -> Vec<String> {
-    let mine = rec_of(&load_json(Path::new(&sessions_path()), serde_json::json!({})), me);
-    if me.is_empty() || vtext(vget(&mine, "owner")).trim().is_empty() {
+    let own_reg = load_json(Path::new(&sessions_path()), serde_json::json!({}));
+    let mine = rec_of(&own_reg, me);
+    if me.is_empty() || chat_id(&mine).is_none() || vtext(vget(&mine, "owner")).trim().is_empty() {
         return vec![];
     }
     let here = abspath(&std::env::current_dir().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default());
-    let mut found: Vec<(String, String, String)> = vec![];
-    if let Ok(_lock) = state_lock("waiting_elsewhere") {
-        let own_reg = load_json(Path::new(&sessions_path()), serde_json::json!({}));
-        found.extend(look_local(me, &mine, true, &own_reg, &messages_path()).into_iter().map(|(s, l)| (s, l, here.clone())));
-        let mut seen = vec![_norm_ws(&here)];
-        let sibs = super::messages::sibling_checkouts().into_iter();
-        // Comment (decision): the brief says "also across projects": a message kept in another registered project's own mailbox is read there too, each folder once
-        let peers = registered_projects().into_iter().map(|f| (f.clone(), crate::storage::own_state_dir(Path::new(&f)).to_string_lossy().into_owned()));
-        for (folder, state) in sibs.chain(peers) {
-            if seen.contains(&_norm_ws(&folder)) {
-                continue;
-            }
-            seen.push(_norm_ws(&folder));
-            let reg = load_json(Path::new(&join(&[&state, "sessions.json"])), serde_json::json!({}));
-            found.extend(look_local(me, &mine, false, &reg, &join(&[&state, "messages.json"])).into_iter().map(|(s, l)| (s, l, folder.clone())));
+    let mut found: Vec<(String, String, String, String)> = look_local(me, &mine, true, &here, &own_reg, &messages_path()).into_iter().map(|(k, s, l)| (k, s, l, here.clone())).collect();
+    let mut seen = vec![_norm_ws(&here)];
+    let sibs = super::messages::sibling_checkouts().into_iter();
+    // Comment (decision): the brief says "also across projects": a message kept in another registered project's own mailbox is read there too, each folder once
+    let peers = registered_projects().into_iter().map(|f| (f.clone(), crate::storage::own_state_dir(Path::new(&f)).to_string_lossy().into_owned()));
+    for (folder, state) in sibs.chain(peers) {
+        if seen.contains(&_norm_ws(&folder)) {
+            continue;
         }
+        seen.push(_norm_ws(&folder));
+        let reg = load_json(Path::new(&join(&[&state, "sessions.json"])), serde_json::json!({}));
+        found.extend(look_local(me, &mine, false, &folder, &reg, &join(&[&state, "messages.json"])).into_iter().map(|(k, s, l)| (k, s, l, folder.clone())));
     }
-    if let Ok(_lock) = super::peers::peer_bus_lock() {
-        found.extend(look_peer(me, &mine, &here));
+    found.extend(look_peer(me, &mine, &here));
+    let Ok(_lock) = state_lock("waiting_elsewhere") else { return vec![] };
+    let mut reg = load_json(Path::new(&sessions_path()), serde_json::json!({}));
+    let Some(name) = reg.as_object().and_then(|o| o.keys().find(|n| n.eq_ignore_ascii_case(me)).cloned()) else { return vec![] };
+    let keys: Vec<String> = found.iter().map(|f| f.0.clone()).collect();
+    let (fresh, keep) = split_marks(vget(&reg[&name], "pointed"), &keys);
+    if reg[&name].get("pointed").is_some() || !keys.is_empty() {
+        reg[&name]["pointed"] = keep;
+        let _ = save_json(Path::new(&sessions_path()), &reg);
     }
-    found.into_iter().map(|(s, link, folder)| format!("  [MESSAGE IN ANOTHER CHAT] a message waits for {s} in your manual chat {link} (project folder {folder}), not in this one: open that chat to read it")).collect()
+    found.into_iter().zip(fresh).filter(|(_, f)| *f).map(|((_, s, link, folder), _)| format!("  [MESSAGE IN ANOTHER CHAT] a message waits for {s} in your manual chat {link} (project folder {folder}), not in this one: open that chat to read it")).collect()
 }
 
 /// The other sessions of registry `reg` that the very chat working as `me` also works as: exactly the same ID; none when `me` has no ID.
@@ -223,7 +225,7 @@ pub fn chat_mail(me: &str) -> Vec<String> {
     for name in same_chat_names(&reg, me) {
         let lines = show_for(&name, &here);
         if !lines.is_empty() {
-            out.push(format!("  [FOR {name}, ALSO THIS CHAT] this same chat works as {name} too; its message(s), answered with '@MESSAGE <sender> | re <id> ...':"));
+            out.push(format!("  [FOR {name}, ALSO THIS CHAT] this same chat works as {name} too; its message(s), marked delivered to {name}:"));
             out.extend(lines);
         }
     }
@@ -272,13 +274,16 @@ mod tests {
     }
 
     #[test]
-    fn a_receipt_is_pointed_to_once_and_only_while_unread() {
+    fn a_receipt_is_pointed_to_only_while_unread_and_each_chat_once() {
         let mine = json!({"owner": "ann", "host_session_id": "h1"});
         let reg = json!({"Pla": {"owner": "ann", "link": "https://chat.example.test/app/pla"}});
-        let mut r = json!({"state": "queued"});
-        assert!(point_once(&mut r, &mine, &reg, "pla").is_some());
-        assert!(point_once(&mut r, &mine, &reg, "pla").is_none(), "once");
-        assert!(point_once(&mut json!({"state": "delivered"}), &mine, &reg, "pla").is_none(), "read");
+        assert!(unread_elsewhere(&json!({"state": "queued"}), &mine, &reg, "pla").is_some());
+        assert!(unread_elsewhere(&json!({"state": "delivered"}), &mine, &reg, "pla").is_none(), "read");
+        assert!(unread_elsewhere(&json!({"state": "queued", "moved_to": "PM-9"}), &mine, &reg, "pla").is_none(), "moved");
+        let keys = vec!["PM-1".to_string(), "PM-2".to_string()];
+        let (fresh, keep) = split_marks(&json!(["PM-1", "PM-0"]), &keys);
+        assert_eq!(fresh, vec![false, true], "told once");
+        assert_eq!(keep, json!(["PM-1", "PM-2"]), "a mark of a message no longer waiting is dropped");
     }
 
     #[test]

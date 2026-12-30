@@ -87,6 +87,11 @@ try:
     out = run(alpha, "hooks")
     check("it says so once per message", "[MESSAGE IN ANOTHER CHAT]" not in out, out)
 
+    run(beta, "blead", "@MESSAGE alpha:pla | secret plan three | wait none")
+    first = run(alpha, "a1", host="host-one")
+    out = run(alpha, "hooks")
+    check("each other chat is told once, whichever runs first", "[MESSAGE IN ANOTHER CHAT]" in first and "[MESSAGE IN ANOTHER CHAT]" in out and PLA in out and "secret plan three" not in out, first + out)
+
     run(alpha, "lead", "@MESSAGE pla | secret plan two | wait none")
     out = run(beta, "bx")
     check("across projects too: a chat of another project names where the message waits", "[MESSAGE IN ANOTHER CHAT]" in out and PLA in out and alpha in out and "secret plan two" not in out, out)
