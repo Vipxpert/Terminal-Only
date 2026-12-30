@@ -718,7 +718,7 @@ fn links_out_of_the_repo_are_never_followed() {
     let v = call_ok(&run, "grep", json!({"pattern": "top secret"}));
     assert_eq!(v["total_matches"], 0, "{v}");
     let e = call_err(&run, "find", json!({"path": "repo/out"}));
-    assert!(!e.contains("private"), "{e}");
+    assert!(e.contains("path escapes run root"), "{e}");
     let t = call_ok(&run, "find", json!({"path": "repo", "max_depth": 3}))["text"].as_str().unwrap().to_string();
     assert!(t.contains("link  repo/out  (not followed)") && !t.contains("private.txt"), "{t}");
 }
@@ -764,4 +764,32 @@ fn edits_under_repo_are_refused() {
     }
     assert_eq!(fs::read_to_string(repo.join("a.txt")).unwrap(), "one\n");
     assert!(!run.root.join("repo").exists() && !run.root.join("Repo").exists() && !repo.join("new.txt").exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn a_link_to_a_secret_file_is_refused_like_the_file() {
+    use std::os::unix::fs::symlink;
+    let tmp = TempDir::new("secret-links");
+    let run = make_run(&tmp.0, "run-1");
+    let repo = tmp.0.join("game-repo");
+    with_repo(&run, &repo);
+    fs::write(repo.join(".env"), "TOKEN=abc").unwrap();
+    symlink(".env", repo.join("notes.txt")).unwrap();
+    fs::create_dir_all(repo.join("keys")).unwrap();
+    fs::write(repo.join("keys/server.pem"), "TOKEN=pem").unwrap();
+    symlink("keys/server.pem", repo.join("cert.txt")).unwrap();
+    fs::write(run.root.join(".env"), "TOKEN=ws").unwrap();
+    symlink(".env", run.root.join("ws_notes.txt")).unwrap();
+    fs::write(run.root.join("plain.txt"), "TOKEN=plain").unwrap();
+
+    for p in ["repo/notes.txt", "repo/cert.txt", "ws_notes.txt"] {
+        assert!(call_err(&run, "probe", json!({"path": p})).contains("secret"), "{p}");
+        assert!(call_err(&run, "view", json!({"path": p})).contains("secret"), "{p}");
+    }
+    let t = call_ok(&run, "grep", json!({"pattern": "TOKEN"}))["text"].as_str().unwrap().to_string();
+    assert!(t.contains("plain.txt:1:"), "{t}");
+    assert!(!t.contains("TOKEN=abc") && !t.contains("TOKEN=pem") && !t.contains("TOKEN=ws"), "{t}");
+    let t = call_ok(&run, "find", json!({"path": "repo", "max_depth": 3}))["text"].as_str().unwrap().to_string();
+    assert!(!t.contains("notes.txt") && !t.contains("cert.txt"), "{t}");
 }

@@ -94,27 +94,48 @@ fn optional_repo_run(run: &Run) -> Result<Option<Run>, String> {
 /// Route `repo` / `repo/...` paths to the read-only repo_dir and all other paths to `run.root`.
 fn resolve_read_target(run: &Run, rel: &str) -> Result<ReadTarget, String> {
     let segments = normalize_rel_segments(rel)?;
+    let secret = || format!("'{rel}' is a secret file (keys, tokens or .git), or a link to one: it is never read, listed or searched");
     if is_secret_path(rel) {
-        return Err(format!("'{rel}' is a secret file (keys, tokens or .git): it is never read, listed or searched"));
+        return Err(secret());
     }
-    if segments.first().copied() == Some("repo") {
+    let target = if segments.first().copied() == Some("repo") {
         let target_run = open_repo_run(run)?;
         let inner_rel = if segments.len() == 1 {
             ".".to_string()
         } else {
             segments[1..].join("/")
         };
-        return Ok(ReadTarget {
+        ReadTarget {
             target_run,
             inner_rel,
             is_repo: true,
-        });
+        }
+    } else {
+        ReadTarget {
+            target_run: run.clone(),
+            inner_rel: rel.to_string(),
+            is_repo: false,
+        }
+    };
+    if leads_to_secret(&target.target_run, &target.inner_rel) {
+        return Err(secret());
     }
-    Ok(ReadTarget {
-        target_run: run.clone(),
-        inner_rel: rel.to_string(),
-        is_repo: false,
-    })
+    Ok(target)
+}
+
+// Comment (invariant): reads follow a link that stays inside the root, so a link named notes.txt that ends at .env is as secret as .env itself; the name the caller gave is not enough
+fn leads_to_secret(target: &Run, inner_rel: &str) -> bool {
+    if is_secret_path(inner_rel) {
+        return true;
+    }
+    let (Ok(root), Ok(abs)) = (target.resolve("."), target.resolve(inner_rel)) else {
+        return false;
+    };
+    let real = fs::canonicalize(&abs).unwrap_or(abs);
+    real.strip_prefix(&root)
+        .ok()
+        .map(|r| r.to_string_lossy().replace('\\', "/"))
+        .is_some_and(|r| is_secret_path(&r))
 }
 
 fn path_mentions(raw: &str, name: &str) -> bool {
@@ -815,7 +836,7 @@ fn call_grep(run: &Run, args: &Value) -> Result<Value, String> {
                     continue;
                 }
             }
-            if is_secret_path(&inner_rel) {
+            if leads_to_secret(target_run, &inner_rel) {
                 skipped_secret_files += 1;
                 continue;
             }
@@ -985,7 +1006,7 @@ fn call_find(run: &Run, args: &Value) -> Result<Value, String> {
     }
 
     let (mut truncated, mut secret, mut deeper) = (false, 0usize, 0usize);
-    'walk: for (_target, canon, start, prefix, depth, hide_repo) in &roots {
+    'walk: for (target, canon, start, prefix, depth, hide_repo) in &roots {
         for entry in WalkDir::new(start)
             .min_depth(1)
             .max_depth(*depth)
@@ -996,7 +1017,7 @@ fn call_find(run: &Run, args: &Value) -> Result<Value, String> {
             .flatten()
         {
             let Some(inner) = rel_path_string(canon, entry.path()) else { continue };
-            if is_secret_path(&inner) {
+            if leads_to_secret(target, &inner) {
                 secret += 1;
                 continue;
             }
