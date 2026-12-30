@@ -145,10 +145,13 @@ with tempfile.TemporaryDirectory() as base:
         out_unapp_m,
     )
     out_wrong_m = chat("@SPLIT w-wrong as developer | edit a | src/a.rs | brief: wrong name", e=manual, sess="lead-m")
+    # Comment (invariant): w-m already holds src/a.rs here, so a refusal for that alone would pass; src/c.rs is held by nobody yet, so its refusal shows the unapproved name itself is refused
+    out_wrong_free = chat("@SPLIT w-wrong2 as developer | edit c | src/c.rs | brief: wrong name, free file", e=manual, sess="lead-m")
+    reg_wrong = json.load(open(wt_sessions, encoding="utf-8"))
     check(
         "Part B (manual chat): pure leader cannot give files to an unapproved member name",
-        "[SPLIT REFUSED]" in out_wrong_m,
-        out_wrong_m,
+        "[SPLIT REFUSED]" in out_wrong_m and "[SPLIT REFUSED]" in out_wrong_free and "w-wrong" not in reg_wrong and "w-wrong2" not in reg_wrong,
+        out_wrong_m + "\n" + out_wrong_free,
     )
     out_held_m = chat("@SPLIT w-m3 | also a | src/a.rs | brief: already held by w-m", e=manual, sess="lead-m")
     check(
