@@ -193,6 +193,10 @@ pub fn readdress(me: &str, folders: &[String], here: &str) -> Vec<String> {
 }
 
 fn mark_peer_now(ids: &[String]) {
+    // Comment (constraint): N094: a background @WAIT_MSG inbox run's output is hidden from the chat on hosts like Claude Code, so its own footer must not mark peer messages delivered before the wake-up hook or next run delivers them
+    if crate::engine::r2::advisors::INBOX_WAITED.load(std::sync::atomic::Ordering::SeqCst) {
+        return;
+    }
     let want: HashSet<String> = ids.iter().filter(|i| !i.is_empty()).map(|i| i.to_uppercase()).collect();
     // Comment (workaround): Python's file_lock raised here; a lock that cannot be had leaves the receipts as they are
     let Ok(_lock) = peer_bus_lock() else { return };

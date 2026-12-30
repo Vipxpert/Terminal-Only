@@ -151,7 +151,7 @@ _Below is VLRIYWTJ (Very Long Read If You Want Technical Jargon) by AI, not me a
 
 ## Native Rust CLI, Web UI & Recent Architecture (v3.21)
 
-Terminal Only's primary runtime is a standalone, zero-Python **Rust workspace** under `rust/` (8 pure-Rust crates: `layered-content`, `scoped-edit`, `harness-core`, `harness-tree`, `harness-rules`, `harness-git`, `harness-desk`, `harness-cli`; its unit tests run with `cargo test --manifest-path rust/Cargo.toml`) compiled into `llm_harness` / `llm_harness.exe` + `llm_harness_engine`. `harness.py` remains in-repo strictly as a frozen reference (`LLM_HARNESS_NATIVE=off` fallback only; all new features and fixes go into `rust/`).
+Terminal Only's primary runtime is a standalone, zero-Python **Rust workspace** under `rust/` (9 pure-Rust crates: `layered-content`, `scoped-edit`, `harness-core`, `harness-tree`, `harness-rules`, `harness-git`, `harness-desk`, `harness-mcp`, `harness-cli`; its unit tests run with `cargo test --manifest-path rust/Cargo.toml`) compiled into `llm_harness` / `llm_harness.exe` + `llm_harness_engine`. `harness.py` remains in-repo strictly as a frozen reference (`LLM_HARNESS_NATIVE=off` fallback only; all new features and fixes go into `rust/`).
 
 - **Interactive launcher & browser Web UI (`run.cmd` / `run.sh`)**:
   - Running `run.cmd` (Windows) or `run.sh` (Linux/macOS) opens one arrow-key menu (`llm_harness --menu`): Up/Down moves the pointer and the description below follows it, Enter opens, Esc goes back, q quits; over a pipe the same options come as a numbered list. The menu and the web page draw on one action list (`harness-desk/src/actions.rs`), where each action says whether the terminal and the web page have it, or why not (`--install-only` is guarded so updates never launch a menu or server).
@@ -230,7 +230,7 @@ Agent apps run commands on your machine by themselves. In a chat window the AI c
 - Every run ends with a footer: the next script number, the project's pinned goal and the standing rules (L1). On the first turn (and whenever rules change or a run fails), full rules print with an ephemeral footer-only anchor (`<num>-<6hex>`, never echoed by the AI and marked for compactors to drop); on later clean turns, **compaction-aware L1** (ON by default, `--compact off` to opt out) omits all unchanged rules for up to 50 turns in a manual chat and 80 in auto-shell while keeping only the `[L1-Compact]` line visible (a full print stays in the chat's context until a compaction, and the anchor catches a compaction). Whenever the AI spots compaction (an anchor with no matching full-L1 turn in raw history, a summary block, or vanished script outputs), it sends `@L1_REFRESH <how detected> | <certainty>` and tells you how and how sure it is.
 - **Why only some rules repeat.** What the AI does on every turn (the manifest, one script, reading the output) is already shown in its own earlier turns, so the conversation itself teaches that loop. Rules for rare moments (a failed hunk, another chat's scope, a release) expand to their full form only when their moment arrives.
 
-No API key, no MCP server, no agent permissions. The harness itself is one Rust program; Python 3 (standard library only) is still needed by the setup script and the client hooks' installers. The code graph (CBM) and `psutil` (to name a program that holds a folder open) are optional extras.
+No API key, no MCP server, no agent permissions. (The harness can act as an MCP server for another program, see [Worker server](#worker-server-for-another-program-new-on-trial); nothing else here needs it.) The harness itself is one Rust program; Python 3 (standard library only) is still needed by the setup script and the client hooks' installers. The code graph (CBM) and `psutil` (to name a program that holds a folder open) are optional extras.
 
 ## Cost model
 
@@ -498,13 +498,27 @@ Every auto-shell chat, trusted or not, has a desk tab: one tab per chat, titled 
 
 The flows are described in [docs/specs/web-ui.md](docs/specs/web-ui.md).
 
+## Worker server for another program (new, on trial)
+
+Another program can lend its AI the harness's careful editing without giving it a shell. `llm_harness --mcp-http` is a small MCP server (Streamable HTTP) for that: each job is a run with its own folder and its own token, and the AI holding the token sees that folder and nothing else.
+
+    llm_harness --mcp-http --profile worker --listen 127.0.0.1:8931 --state <runs folder>
+    llm_harness --mcp-run create --state <runs folder> --ttl 3600 --goal "Revise level 3" --from-page <page.html> --json
+    llm_harness --mcp-run end <run_id> --state <runs folder>
+
+- **Tools:** `probe`, `grep` and `view` read; `scoped_edit` and `undo` change files; `layer_triggers`, `layer_open`, `layer_close` and `brief` give the job's rules when they are needed (`--layers <folder>`); `job_start`, `job_status` and `job_stop` run long work in Docker, only from a list you write.
+- **Safety:** it listens on this computer only unless you say otherwise, the token is shown once and only its hash is kept, links that lead out of the folder are refused, one run may have 8 calls under way, and ending a run refuses its token and stops its jobs.
+- **State:** tested on Linux over HTTP. Not tried yet: a real AI chat as the client, a real Docker job, and the server running on Windows (it is built and installed there). For an AI on another computer, put a private HTTPS front before it.
+
+The steps, with a request to copy, are in [docs/specs/mcp-worker-trial.md](docs/specs/mcp-worker-trial.md); the design is in [docs/specs/mcp-worker.md](docs/specs/mcp-worker.md).
+
 ## Reference
 
 The safety model (edits and undo, git, the paste loop and several chats, commits, branches and worktrees), project memory and machine state, languages, the knowledge library, planning and the backlog, the optional code graph (CBM) and the rules (L1) are described in [docs/reference.md](docs/reference.md).
 
 ## Repository layout
 
-- `rust/`: the 8-crate Rust workspace (`layered-content`, `scoped-edit`, `harness-core`, `harness-tree`, `harness-rules`, `harness-git`, `harness-desk`, `harness-cli`) — primary runtime; its unit tests run with `cargo test --manifest-path rust/Cargo.toml`.
+- `rust/`: the 9-crate Rust workspace (`layered-content`, `scoped-edit`, `harness-core`, `harness-tree`, `harness-rules`, `harness-git`, `harness-desk`, `harness-mcp`, `harness-cli`) — primary runtime; its unit tests run with `cargo test --manifest-path rust/Cargo.toml`.
 - `harness.py` / `harness_launcher.py`: frozen Python reference implementation (`LLM_HARNESS_NATIVE=off` fallback only).
 - `workflow_commands.txt`: the workflow and rules the AI follows.
 - `knowledge/`: the shared library of pitfalls and patterns (including `compactor.txt`), one file per topic, searched with `@KB`; `knowledge/tags.list` holds the official stack, area and workflow tags, each with the other spellings it understands (the plan for the library, Agent Skills included, is `docs/plan-library.md`).

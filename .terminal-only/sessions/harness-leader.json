@@ -1,0 +1,32 @@
+{
+ "name": "harness-leader",
+ "owner": "vipxpert3721@gmail.com",
+ "machine": "Admin-PC",
+ "status": "active",
+ "aim": "lead the harness's own backlog: land what is left, then the fixes the owner asked for",
+ "brief": "Goal: the pla server (docs/specs/mcp-worker.md) first, so that hala:pla-worker-developer can connect. START with notes N098, then N097: they hold the state, the open faults with the likely cause of the Windows one, and the order. Decisions: pla before everything else; leader leads, reviews and merges, workers do the work, on Claude and on Antigravity; the owner's questions are answered first; a request to the owner always carries a recommendation, sent as '@DESK --recommend <key> | <why>' alone, never with '@DESK --trust review'; solo dev means sessions and most states travel between computers by themselves, multi dev means they stay on their machine (owner, 2026-12-29, docs/backlog.md, HALF BUILT). Done: all server parts merged on origin/swarm/harness-leader/mcpedit-developer at ca16270, Linux tests pass but one; the start check of Claude Code installed as 9d65b45. Code: rust/crates/harness-mcp. Left: the 405 test, the Windows build of run.rs, hooking the tools into http.rs, the HTTP trial, the safety review, merge and full run, then telling pla how to connect; after that the sync of sessions between computers and the speed work. On the new computer: pull cli-redesign, install, let the owner approve team remote-server and remote-server-claude once, merge ca16270, then open mcpserver-developer and mcpedit-developer again.",
+ "created_by": "harness-leader",
+ "role": "leader",
+ "roles": [
+  "leader",
+  "worker",
+  "advisor"
+ ],
+ "lens": "",
+ "link": "",
+ "head": "b07d8f33d41123e3f0e086e0bff0e39f27e14134",
+ "branch": "trust/harness-leader-20261229-184652",
+ "dirty_files": 0,
+ "updated_at": 1798593835.22658,
+ "job": "leader",
+ "tags": {
+  "stack": [
+   "rust"
+  ],
+  "area": [],
+  "workflow": [
+   "implementation"
+  ]
+ },
+ "tags_aim": "lead the harness's own backlog: land what is left, then the fixes the owner asked for"
+}

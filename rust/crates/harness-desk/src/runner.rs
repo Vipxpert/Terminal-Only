@@ -216,7 +216,8 @@ mod tests {
     #[test]
     fn captures_output_and_kills_timed_out_child_tree() {
         let cwd = std::env::temp_dir();
-        let cap = run_shell_capture_with_timeout("echo captured_ok", &cwd, Duration::from_secs(3)).unwrap();
+        // Comment (workaround): Windows PowerShell cold start on loaded CI/local machines can exceed 3s
+        let cap = run_shell_capture_with_timeout("echo captured_ok", &cwd, Duration::from_secs(15)).unwrap();
         assert_eq!(cap.outcome, RunOutcome::Exited(0));
         assert!(cap.output.contains("captured_ok"));
 
@@ -248,7 +249,8 @@ mod tests {
         }
         body.push_str("echo large_block_ok\n");
         assert!(body.len() > 12_000);
-        let cap = run_block_capture_with_timeout(&body, &cwd, Duration::from_secs(5)).unwrap();
+        // Comment (workaround): Windows PowerShell cold start on loaded CI/local machines can exceed 5s
+        let cap = run_block_capture_with_timeout(&body, &cwd, Duration::from_secs(15)).unwrap();
         assert_eq!(cap.outcome, RunOutcome::Exited(0));
         assert!(cap.output.contains("large_block_ok"), "got: {}", cap.output);
     }

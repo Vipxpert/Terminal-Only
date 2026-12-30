@@ -319,6 +319,117 @@ fn print_git_log_since(head: &str) {
     }
 }
 
+#[derive(Debug, PartialEq)]
+enum OtherWorktree {
+    Unclaimed { folder: String, aim: String },
+    Unreadable { folder: String, reason: String },
+    None,
+}
+
+/// Worktree paths from `git worktree list --porcelain`, skipping bare and prunable (gone) entries.
+fn worktree_folders_from_porcelain(list: &str) -> Vec<String> {
+    let norm = list.replace("\r\n", "\n");
+    norm.split("\n\n")
+        .filter(|b| !b.lines().any(|l| l.starts_with("prunable") || l.trim() == "bare"))
+        .filter_map(|b| b.lines().find_map(|l| l.strip_prefix("worktree ")).map(|s| s.trim().to_string()))
+        .filter(|p| !p.is_empty())
+        .collect()
+}
+
+fn same_folder(a: &str, b: &str) -> bool {
+    if let (Ok(ca), Ok(cb)) = (std::fs::canonicalize(a), std::fs::canonicalize(b)) {
+        return normcase(&ca.to_string_lossy()) == normcase(&cb.to_string_lossy());
+    }
+    normcase(&abspath(a)) == normcase(&abspath(b))
+}
+
+fn plain_io_reason(e: &std::io::Error) -> String {
+    match e.kind() {
+        std::io::ErrorKind::PermissionDenied => "permission denied (the app or its sandbox may not read that folder)".to_string(),
+        std::io::ErrorKind::NotFound => "that folder or its git state could not be found".to_string(),
+        _ => "that folder could not be read".to_string(),
+    }
+}
+
+/// Inspect another worktree folder for an UNCLAIMED session named `sess`, never mutating it and never raising a bare OSError.
+// Comment (decision): owner 2026-12-29 (backlog): claiming an UNCLAIMED session from the wrong worktree silently opened a blank session; reading the other folder directly catches permission/sandbox blocks and reports them in plain words
+fn inspect_worktree_unclaimed(folder: &str, sess: &str) -> OtherWorktree {
+    let root = Path::new(folder);
+    if let Err(e) = std::fs::read_dir(root) {
+        if e.kind() != std::io::ErrorKind::NotFound {
+            return OtherWorktree::Unreadable { folder: folder.to_string(), reason: plain_io_reason(&e) };
+        }
+        return OtherWorktree::None;
+    }
+    let dot = root.join(".git");
+    let git_dir = match std::fs::metadata(&dot) {
+        Ok(meta) if meta.is_dir() => dot,
+        Ok(meta) if meta.is_file() => {
+            let text = match std::fs::read_to_string(&dot) {
+                Ok(t) => t,
+                Err(e) => return OtherWorktree::Unreadable { folder: folder.to_string(), reason: plain_io_reason(&e) },
+            };
+            let Some(rel) = text.trim().strip_prefix("gitdir:").map(str::trim).filter(|s| !s.is_empty()) else {
+                return OtherWorktree::Unreadable { folder: folder.to_string(), reason: "its git pointer file could not be read".to_string() };
+            };
+            root.join(rel)
+        }
+        Ok(_) => return OtherWorktree::None,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return OtherWorktree::None,
+        Err(e) => return OtherWorktree::Unreadable { folder: folder.to_string(), reason: plain_io_reason(&e) },
+    };
+    for state_name in [crate::storage::STATE_DIR, crate::storage::OLD_STATE_DIR] {
+        let sp = git_dir.join(state_name).join("sessions.json");
+        match std::fs::read_to_string(&sp) {
+            Ok(raw) => {
+                let Ok(reg) = serde_json::from_str::<Value>(&raw) else {
+                    return OtherWorktree::Unreadable { folder: folder.to_string(), reason: "its session registry could not be read".to_string() };
+                };
+                let rec = vget(&reg, sess);
+                if rec.is_object() && truthy(vget(rec, "unclaimed")) {
+                    return OtherWorktree::Unclaimed { folder: folder.to_string(), aim: vtext(vget(rec, "aim")) };
+                }
+                return OtherWorktree::None;
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(e) => return OtherWorktree::Unreadable { folder: folder.to_string(), reason: plain_io_reason(&e) },
+        }
+    }
+    OtherWorktree::None
+}
+
+fn check_other_worktrees(folders: &[String], here: &str, sess: &str) -> (Option<(String, String)>, Vec<(String, String)>) {
+    let mut found = None;
+    let mut unreadable = Vec::new();
+    for folder in folders {
+        if same_folder(folder, here) {
+            continue;
+        }
+        match inspect_worktree_unclaimed(folder, sess) {
+            OtherWorktree::Unclaimed { folder, aim } => {
+                if found.is_none() {
+                    found = Some((folder, aim));
+                }
+            }
+            OtherWorktree::Unreadable { folder, reason } => unreadable.push((folder, reason)),
+            OtherWorktree::None => {}
+        }
+    }
+    (found, unreadable)
+}
+
+fn other_worktree_refusal_lines(sess: &str, folder: &str, aim: &str) -> [String; 2] {
+    let aim_text = if aim.is_empty() { "(no aim recorded)" } else { aim };
+    [
+        format!("  [SESSION REFUSED] session {sess} is UNCLAIMED in another worktree of this project: {folder} (aim: {aim_text}). No session was opened in this folder."),
+        format!("  -> To claim {sess}, open {folder} as the project in the app, or name that folder in '@WORKSPACE {folder}' when the app may enter it. Edits, git changes and @SCOPE in this script were held; nothing changed."),
+    ]
+}
+
+fn other_worktree_unreadable_line(sess: &str, folder: &str, reason: &str) -> String {
+    format!("  [SESSION NOTE] could not read other worktree {folder} while checking for session {sess}: {reason}. If {sess} was set up there, open {folder} as the project in the app.")
+}
+
 /// Record a session's latest script and activity time in the project's session registry; the first script that names an UNCLAIMED session claims it, and its brief prints once.
 pub fn touch_session(p: &mut Value) -> Result<(), String> {
     crate::engine::r3::prefetch::prefetch_hold(p);
@@ -330,8 +441,13 @@ pub fn touch_session(p: &mut Value) -> Result<(), String> {
     }
     sync_portable_sessions(&mut reg);
     // Comment (decision): docs/specs/team-and-roles.md 1c: after a rename the old name stays an alias; the session's own chat, which still sends it, goes on under the new name, and no other chat may take it
-    match crate::engine::r2::names::alias_claim(&reg, &vstr(vget(p, "session")), &crate::engine::r3::host_session_id()) {
+    let hid = crate::engine::r3::host_session_id();
+    match crate::engine::r2::names::alias_claim(&reg, &vstr(vget(p, "session")), &hid) {
         Some(Ok(holder)) => {
+            // Comment (decision): a renamed chat that still sends its old name left an empty record under it; that record goes only when it is this chat's and holds no scope or uncommitted files, so another chat's record or real work is never lost
+            let asked = vstr(vget(p, "session"));
+            let dirty = !crate::engine::r2::events::own_uncommitted(&asked).is_empty();
+            crate::engine::r2::names::clean_alias_leftover(&mut reg, &asked, &hid, dirty);
             println!("=== RENAMED: this session is now {holder} (the owner approved it); this run goes on as {holder}, so send @SESSION {holder} from now on ===");
             p["session"] = json!(holder);
         }
@@ -346,6 +462,32 @@ pub fn touch_session(p: &mut Value) -> Result<(), String> {
     }
     let sess = vstr(vget(p, "session"));
     let known = has(&reg, &sess);
+    if !known && !sess.is_empty() && g(&MODE) == "git" {
+        let (rc, list, _) = run_git(&["worktree", "list", "--porcelain"]);
+        if rc == 0 {
+            let folders = worktree_folders_from_porcelain(&list);
+            let here = abspath(".");
+            let (found, unreadable) = check_other_worktrees(&folders, &here, &sess);
+            for (folder, reason) in &unreadable {
+                println!("{}", other_worktree_unreadable_line(&sess, folder, reason));
+            }
+            if let Some((folder, aim)) = found {
+                for line in other_worktree_refusal_lines(&sess, &folder, &aim) {
+                    println!("{line}");
+                }
+                for (k, empty) in [
+                    ("ops", json!([])),
+                    ("git", json!([])),
+                    ("scope", Value::Null),
+                    ("session", Value::Null),
+                    ("handshake", json!(false)),
+                ] {
+                    p[k] = empty;
+                }
+                return Ok(());
+            }
+        }
+    }
     if !known {
         let owners: Vec<String> = reg.as_object().unwrap().keys().cloned().collect();
         for owner in owners {
@@ -554,6 +696,10 @@ pub fn ask_chat_link(name: &str) -> Result<(), String> {
     }
     let reg = load_json(Path::new(&sessions_path()), json!({}));
     let rec = vget(&reg, name).clone();
+    // Comment (decision): a refused session was never opened in this folder, so never prompt for its chat link
+    if !rec.is_object() {
+        return Ok(());
+    }
     // Comment (decision): a chat a host app runs (Claude Code, OpenCode) has no web page to paste, and its host session id already names it in listings, so the user running that chat's script at the terminal is not asked
     if valid_link(vget(&rec, "link").as_str()) || truthy(vget(&rec, "link_skipped")) || truthy(vget(&rec, "host_session_id")) {
         return Ok(());
@@ -656,5 +802,65 @@ mod tests {
         assert!(!session_owned_by_me(&json!({"owner": "b"}), Some("a")));
         assert!(session_owned_by_me(&json!({}), Some("a")));
         assert!(session_owned_by_me(&json!(3), Some("a")));
+    }
+
+    #[test]
+    fn worktree_porcelain_skips_bare_and_prunable() {
+        let raw = "worktree /p/main\nHEAD aaa\nbranch refs/heads/main\n\nworktree /p/gone\nHEAD bbb\nprunable gitdir file points to non-existent location\n\nworktree /p/bare\nbare\n\nworktree /p/wt1\nHEAD ccc\nbranch refs/heads/feat\n";
+        assert_eq!(worktree_folders_from_porcelain(raw), vec!["/p/main", "/p/wt1"]);
+    }
+
+    #[test]
+    fn check_other_worktrees_finds_unclaimed_ignores_claimed_and_reports_unreadable_in_plain_words() {
+        let base = std::env::temp_dir().join(format!("harness_other_wt_{}", crate::engine::r3::util::uuid4_hex()));
+        let main_wt = base.join("main");
+        let other_wt = base.join("wt1");
+        let bad_wt = base.join("wt_bad");
+        let wt1_git = main_wt.join(".git/worktrees/wt1");
+        let bad_git = main_wt.join(".git/worktrees/wt_bad");
+        std::fs::create_dir_all(wt1_git.join(crate::storage::STATE_DIR)).unwrap();
+        std::fs::create_dir_all(bad_git.join(crate::storage::STATE_DIR).join("sessions.json")).unwrap();
+        std::fs::create_dir_all(&other_wt).unwrap();
+        std::fs::create_dir_all(&bad_wt).unwrap();
+        std::fs::write(other_wt.join(".git"), format!("gitdir: {}\n", wt1_git.display())).unwrap();
+        std::fs::write(bad_wt.join(".git"), format!("gitdir: {}\n", bad_git.display())).unwrap();
+        std::fs::write(
+            wt1_git.join(crate::storage::STATE_DIR).join("sessions.json"),
+            serde_json::to_string(&json!({
+                "pla-safety-qa": {"unclaimed": true, "aim": "review pla server safety"},
+                "already-taken": {"unclaimed": false, "aim": "claimed here"}
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+
+        let folders = vec![
+            main_wt.to_string_lossy().into_owned(),
+            other_wt.to_string_lossy().into_owned(),
+            bad_wt.to_string_lossy().into_owned(),
+        ];
+        let (found, unread) = check_other_worktrees(&folders, &main_wt.to_string_lossy(), "pla-safety-qa");
+        assert_eq!(found, Some((other_wt.to_string_lossy().into_owned(), "review pla server safety".to_string())));
+        assert_eq!(unread.len(), 1);
+        assert_eq!(unread[0].0, bad_wt.to_string_lossy().into_owned());
+        assert!(!unread[0].1.contains("OSError"), "{}", unread[0].1);
+
+        let lines = other_worktree_refusal_lines("pla-safety-qa", &other_wt.to_string_lossy(), "review pla server safety").join("\n");
+        assert!(lines.contains("[SESSION REFUSED]") && lines.contains("pla-safety-qa") && lines.contains("review pla server safety"), "{lines}");
+        assert!(lines.contains(&other_wt.to_string_lossy().into_owned()) && lines.contains("open ") && lines.contains("@WORKSPACE "), "{lines}");
+
+        let note = other_worktree_unreadable_line("pla-safety-qa", &unread[0].0, &unread[0].1);
+        assert!(note.contains(&bad_wt.to_string_lossy().into_owned()) && !note.contains("OSError"), "{note}");
+
+        let (claimed_other, _) = check_other_worktrees(&folders, &main_wt.to_string_lossy(), "already-taken");
+        assert_eq!(claimed_other, None, "a claimed session in another worktree is not treated as UNCLAIMED");
+
+        let (unknown, _) = check_other_worktrees(&folders, &main_wt.to_string_lossy(), "brand-new");
+        assert_eq!(unknown, None);
+
+        let perm = plain_io_reason(&std::io::Error::new(std::io::ErrorKind::PermissionDenied, "denied"));
+        assert!(perm.contains("permission denied") && !perm.contains("OSError"), "{perm}");
+
+        let _ = std::fs::remove_dir_all(&base);
     }
 }

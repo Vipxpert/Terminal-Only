@@ -337,6 +337,23 @@ pub fn desk_recommend(p: &Value, args: &str) -> bool {
 }
 
 static ASK_RECOMMEND_RE: LazyLock<Regex> = LazyLock::new(|| re(r"(?s)^\s*--recommend\s+([ynkcpdYNKCPD])\s*\|\s*(\S.*)$"));
+/// Set once a request of this script took its y or n recommendation, so the script's end can say when none did.
+static REC_USED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// The line for a y or n recommendation that no request of this script took, or None.
+// Comment (decision): owner 2026-12-29: '@DESK --recommend' beside @SESSION_NAME or '@GIT_HOLDER take' showed under no question and the chat was not told; the chat now hears it in one line, and the rest of the script still runs
+pub fn unused_recommendation_note(p: &Value) -> Option<String> {
+    let (k, why) = fitting_recommendation(p, false)?;
+    if REC_USED.load(std::sync::atomic::Ordering::SeqCst) {
+        return None;
+    }
+    Some(format!("  [NOT RECOMMENDED] '@DESK --recommend {k} | {why}' fits no request of this script that asks the user y or n, so no question in the desk tab shows it (a review takes k, c, p or d); the rest of the script ran as sent"))
+}
+
+/// Whether a review's listing holds nothing to answer: no commit on the checkpoint, nothing uncommitted and no earlier trusted work.
+pub fn review_listing_empty(text: &str) -> bool {
+    text.lines().any(|l| l.trim() == "(no commits yet)") && !text.contains("uncommitted, in no commit yet") && !text.contains("EARLIER TRUSTED WORK")
+}
 /// Set once this script's review recommendation is saved ahead of its own line, so that line does not save it again.
 static RECOMMENDED_AHEAD: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
@@ -360,7 +377,11 @@ pub fn recommendation_for(p: &Value, request: &str) -> Option<(String, String)> 
         let after = order[at + 1..].iter().find_map(rec);
         if order.first().is_some_and(|a| a.starts_with("--recommend")) { before.or(after) } else { after.or(before) }
     });
-    found.or_else(|| fitting_recommendation(p, false))
+    let found = found.or_else(|| fitting_recommendation(p, false));
+    if found.is_some() {
+        REC_USED.store(true, std::sync::atomic::Ordering::SeqCst);
+    }
+    found
 }
 
 /// Refuse a request to the user that does not say which key the chat recommends and why; nothing is queued then. -> True when it was refused.
@@ -549,6 +570,11 @@ pub fn desk_review_rows(item: &Value) -> Vec<String> {
         }
         Err(e) => return vec![paint(&format!("  (the review could not be listed here: {e}; y runs it and asks at this console)"), "33")],
     };
+    // Comment (decision): owner 2026-12-29: a review queued while the owner answered another one showed "(no commits yet)" after that answer covered its work; it leaves the tab by itself, and one that holds a commit never does
+    if review_listing_empty(&text.replace('\r', "")) {
+        let _ = save_json(Path::new(&super::desk::desk_result_path(item)), &json!({"state": "empty", "at": now()}));
+        return vec![paint("  nothing is left in this review (another answer covered it), so it leaves the tab", "2")];
+    }
     let mut rows = vec![];
     let mut rec: Option<(String, String)> = None;
     for line in splitlines(&text.replace('\r', "")) {
@@ -649,8 +675,13 @@ pub fn desk_send_cmd(p: &mut Value, args: &str) -> bool {
     }
     print(&format!("  [DESK] the harness command '{args}' went to the tab 'chat {session}' of this project's desk window; the user runs it there with y (or cancels with n) and answers its own questions at that console."));
     let wait = std::env::var("LLM_HARNESS_DESK_WAIT").ok().filter(|v| !v.is_empty()).and_then(|v| v.parse::<f64>().ok()).unwrap_or(900.0);
-    match desk_wait(&item, wait, Some(&ws)) {
+    let answer = desk_wait(&item, wait, Some(&ws));
+    if review && answer.is_some() {
+        super::deskopen::desk_review_answered();
+    }
+    match answer {
         None => print("  -> for the AI: the user has not answered yet; its output (or the cancel) reaches you in a later harness run's footer. Never send it again, and never hand the user the command (to take it back before the user answers: @DESK --take-back)."),
+        Some(r) if vget(&r, "state").as_str() == Some("empty") => print("  [DESK] the review left the tab with nothing in it: an answer the user gave already covered this work"),
         Some(r) if vget(&r, "state").as_str() == Some("ran") => print(&format!("  [DESK] the user ran it with y (exit {}); {}", py_str(vget(&r, "exit")), if desk_run_recorded(&item) { "its output is in this footer under THE USER RAN AT THEIR TERMINAL" } else { "its output was not recorded: ask the user what it showed" })),
         Some(_) => print("  [DESK] the user cancelled it with n."),
     }
@@ -675,6 +706,11 @@ mod tests {
     fn review_text_helpers() {
         let t = "x\n-> run --trust review at your terminal to choose: k keep it; d discard it (back to main; the work stays); r <n> roll back\n";
         assert_eq!(desk_review_choices(t), vec![("k".into(), "keep it".into()), ("d".into(), "discard it (back to main; the work stays)".into()), ("r <n>".into(), "roll back".into())]);
+        let empty = "CHECKPOINT trust/x, started from main at abc1234 on 2026-12-29 17:40 (the project is on trust/x):\n  (no commits yet)\n  -> run --trust review at your terminal to choose: k keep it\n";
+        assert!(review_listing_empty(empty));
+        assert!(!review_listing_empty(&empty.replace("  (no commits yet)", "  1) 12-29 17:41 fix: a\n  0) the start, abc1234 on main")), "a review with a commit stays");
+        assert!(!review_listing_empty(&format!("{empty}  uncommitted, in no commit yet:\n    M a.rs\n")));
+        assert!(!review_listing_empty(&format!("{empty}EARLIER TRUSTED WORK that main does not have (discarded checkpoints, rollback backups):\n  b1) trust/old: 2 commit(s)\n")));
         assert_eq!(parse_recommend(" --recommend K | fine "), Some(("k".into(), "fine".into())));
         assert_eq!(parse_recommend("--recommend z"), None);
         let says = |c: &str| script_recommendation(&json!({"desk_cmds": ["--trust review", c]}));

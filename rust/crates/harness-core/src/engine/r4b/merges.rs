@@ -399,6 +399,19 @@ pub fn merge_backlog_text(base: &str, ours: &str, theirs: &str) -> Result<String
     Ok(parts.join("\n\n") + "\n")
 }
 
+/// git's own line merge of three files, written into `ours`; what really clashes stays there between conflict markers and is an Err.
+fn merge_as_plain_text(base: &str, ours: &str, theirs: &str) -> Result<(), String> {
+    let out = std::process::Command::new("git")
+        .args(["merge-file", "-L", "ours", "-L", "base", "-L", "theirs", ours, base, theirs])
+        .output()
+        .map_err(|e| format!("git did not start: {e}"))?;
+    match out.status.code() {
+        Some(0) => Ok(()),
+        Some(n) if (1..128).contains(&n) => Err(format!("{n} conflict(s) marked in the file")),
+        _ => Err(String::from_utf8_lossy(&out.stderr).trim().to_string()),
+    }
+}
+
 /// git's merge driver: --merge-memory <notes|verdicts|tokens|treehashes|changelog|backlog> <base> <ours> <theirs>. Returns the exit code.
 // Comment (workaround): Python ended the process with sys.exit; the code is returned for main to exit with
 pub fn merge_memory_cli(args: &[String]) -> i32 {
@@ -424,7 +437,14 @@ pub fn merge_memory_cli(args: &[String]) -> i32 {
             "backlog" => merge_backlog_text,
             _ => return Err(format!("'{kind}'")),
         };
-        let merged = f(&texts[0], &texts[1], &texts[2])?;
+        let merged = match f(&texts[0], &texts[1], &texts[2]) {
+            Ok(m) => m,
+            // Comment (decision): the entry-wise merge knows only bullets under headings; a file that also holds paragraphs is still an ordinary text, so git's own line merge decides instead of a conflict being reported where the two sides never met
+            Err(why) if matches!(kind.as_str(), "changelog" | "backlog") && !texts.iter().any(|t| t.lines().any(|l| l.starts_with("<<<<<<< "))) => {
+                return merge_as_plain_text(&args[1], ours_p, &args[3]).map_err(|e| format!("{why}; as plain text: {e}"));
+            }
+            Err(why) => return Err(why),
+        };
         std::fs::write(ours_p, merged).map_err(|e| py_oserror(&e, ours_p))
     };
     match run() {
@@ -523,6 +543,18 @@ mod tests {
         assert_eq!(merge_memory_cli(&["backlog".into(), fb.display().to_string(), fo.display().to_string(), ft.display().to_string()]), 0);
         let bl_cli = std::fs::read_to_string(&fo).unwrap();
         assert!(bl_cli.contains("- ours\n- theirs\n- shared") && bl_cli.contains("## Ideas\n\n- i1") && !bl_cli.contains("## Old"), "got: {bl_cli}");
+        // A backlog with paragraphs merges by lines: changes in different places never clash, a real clash is marked
+        let text = |a: &str, b: &str| format!("# Backlog\n\n## Old\n\nWas queued with a worker.\n\n{a}\n\n## New\n\nA paragraph.\n\n{b}\n");
+        let mut merge = |o: String, t: String| {
+            std::fs::write(&fb, text("- one", "- two")).unwrap();
+            std::fs::write(&fo, o).unwrap();
+            std::fs::write(&ft, t).unwrap();
+            let code = merge_memory_cli(&["backlog".into(), fb.display().to_string(), fo.display().to_string(), ft.display().to_string()]);
+            (code, std::fs::read_to_string(&fo).unwrap())
+        };
+        assert_eq!(merge(text("- one", "- ours\n- two"), text("- theirs\n- one", "- two")), (0, text("- theirs\n- one", "- ours\n- two")));
+        let (code, marked) = merge(text("- ours", "- two"), text("- theirs", "- two"));
+        assert!(code == 1 && marked.contains("<<<<<<< ours") && marked.contains("- theirs"), "{code}: {marked}");
         let _ = std::fs::remove_dir_all(&tmp);
         assert!(MERGE_DRIVERS.iter().any(|(n, k)| *n == "llm-harness-changelog" && *k == "changelog"));
         assert!(MERGE_DRIVERS.iter().any(|(n, k)| *n == "llm-harness-backlog" && *k == "backlog"));
