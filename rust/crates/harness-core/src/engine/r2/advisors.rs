@@ -418,11 +418,16 @@ pub fn resolve_session_for_host(stored: Option<&str>, hid: &str) -> Option<Strin
 // Comment (decision): seen live 2026-12-30: a Claude Code chat whose hook runs in the main checkout kept a leftover record of its old name there, while the renamed session and its messages lived in a worktree; the hook asked for the old name's wake-up and showed nothing. Two folders with such a record are never mixed, so nothing is taken then
 pub fn session_elsewhere_for_host(names: &[&str], hid: &str) -> Option<(String, String)> {
     let names: Vec<&str> = names.iter().map(|s| s.trim()).filter(|s| !s.is_empty()).collect();
-    if hid.is_empty() || names.is_empty() {
+    if hid.is_empty() {
         return None;
     }
     let here = load_json(Path::new(&sessions_path()), json!({}));
     let chat = |r: &Value| vtext(vget(r, "host_session_id")) == hid;
+    // Comment (decision): leader PM-805, seen live 2026-12-30: a chat whose only session lives in a worktree, while its hook runs in the main folder, which holds no record of it: the hook named no session and showed none of the wake-up the worktree held. The host id is the chat's ID, so with no name known here a record of that id in one other checkout is this chat; a name is never guessed, and a chat this checkout holds stays here
+    let by_id = names.is_empty() && !here.as_object().is_some_and(|o| o.values().any(|r| chat(r)));
+    if names.is_empty() && !by_id {
+        return None;
+    }
     let mut found: Vec<(String, String, f64)> = vec![];
     for (folder, state) in crate::engine::r3::messages::sibling_checkouts() {
         let reg = load_json(&Path::new(&state).join("sessions.json"), json!({}));
@@ -430,7 +435,7 @@ pub fn session_elsewhere_for_host(names: &[&str], hid: &str) -> Option<(String, 
         for (k, r) in o.iter().filter(|(_, r)| chat(r)) {
             let renamed_from = val_strs(vget(r, "aliases")).iter().any(|a| a != k && names.contains(&a.as_str()));
             let only_there = names.contains(&k.as_str()) && !here.get(k).is_some_and(|h| chat(h));
-            if renamed_from || only_there {
+            if (by_id && !truthy(vget(r, "unclaimed"))) || renamed_from || only_there {
                 found.push((folder.clone(), k.clone(), vget(r, "last_active").as_f64().unwrap_or(0.0)));
             }
         }

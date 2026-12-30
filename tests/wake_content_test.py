@@ -526,6 +526,36 @@ def program():
         "twin payload" not in hook_twin and "M-931" not in hook_twin and os.path.exists(woke_wt),
         hook_twin,
     )
+    # Leader PM-805, seen live 2026-12-30: the chat's only session lives in a worktree, the main folder holds no record of its host id at all, and the hook runs in the main folder after a task notification.
+    hid_solo = "host-solo-leader"
+    wt_c = add_worktree("solo-wt")
+    bind_in(wt_c, "wt-solo", hid_solo)
+    solo_state = os.path.dirname(find_file(os.path.join(ws, ".git", "worktrees", os.path.basename(wt_c)), "sessions.json"))
+    sreg = load_json(os.path.join(solo_state, "sessions.json"), {})
+    sreg["wt-solo"]["host_session_id"] = hid_solo
+    save_json(os.path.join(solo_state, "sessions.json"), sreg)
+    queue(solo_state, "M-940", "wt-solo", "reply for the leader in its worktree")
+    woke_solo = os.path.join(common_state, "inbox_woke_wt-solo.txt")
+    with open(woke_solo, "w", encoding="utf-8") as f:
+        f.write("10:26:59 1 message(s) for wt-solo from worker-b")
+    held = load_json(sessions_file, {})
+    check("set-up: the main folder holds no record of that host chat", not any(isinstance(r, dict) and r.get("host_session_id") == hid_solo for r in held.values()), json.dumps(held)[:600])
+    notify = dict(chat("x", hid=hid_solo), LLM_HARNESS_TRANSCRIPT="")
+    hook_solo = new_turn(notify, "ev-solo-1")
+    state_solo = [m for m in load_json(os.path.join(solo_state, "messages.json"), {}).get("msgs", []) if m["id"] == "M-940"]
+    check(
+        "the hook in the main folder names the session that lives only in a worktree and brings its message whole, with id and sender",
+        "harness session: wt-solo" in hook_solo
+        and "none yet" not in hook_solo
+        and "M-940" in hook_solo
+        and "worker-b" in hook_solo
+        and "reply for the leader in its worktree" in hook_solo
+        and not os.path.exists(woke_solo)
+        and state_solo and state_solo[0]["receipts"]["wt-solo"]["state"] == "delivered",
+        hook_solo + "\nstate=" + json.dumps(state_solo),
+    )
+    hook_solo2 = new_turn(notify, "ev-solo-2")
+    check("and the next hook names it again and brings nothing twice", "harness session: wt-solo" in hook_solo2 and "reply for the leader in its worktree" not in hook_solo2, hook_solo2)
 
 
 def engine_resume():
