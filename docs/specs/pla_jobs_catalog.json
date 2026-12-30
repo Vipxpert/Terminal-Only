@@ -1,8 +1,51 @@
 {
   "jobs": [
     {
+      "name": "plan_check",
+      "description": "Check the introspection plan against the mounted game repo in about a second (files only), before the long repo_build; stdout is JSON with ok, mode, errors, warnings and checkedPaths.",
+      "image": "hala-pla-worker:latest",
+      "command": [
+        "./node_modules/.bin/tsx",
+        "scripts/plan-check.ts",
+        "--repo",
+        "/repo"
+      ],
+      "limits": {
+        "memory_mb": 2048,
+        "cpus": 2.0,
+        "pids_limit": 256,
+        "timeout_secs": 60,
+        "shm_size_mb": null
+      },
+      "network": false,
+      "read_only_mounts": [],
+      "path_params": [
+        {
+          "name": "plan",
+          "flag": "--plan",
+          "required": true,
+          "must_exist": true
+        }
+      ],
+      "user": "1000:1000",
+      "allow_image_default_user": false,
+      "env": {
+        "HOME": "/home/node"
+      },
+      "workdir": "/app",
+      "read_only_rootfs": true,
+      "tmpfs": [
+        "/tmp",
+        "/home/node"
+      ],
+      "mount_repo_ro": true,
+      "path_list_params": [],
+      "option_params": [],
+      "check_stdout_json_ok": true
+    },
+    {
       "name": "repo_build",
-      "description": "Build the playable bundle from the mounted game repo into the workspace.",
+      "description": "Build the playable bundle from the mounted game repo into the workspace. Run plan_check on the plan first: it finds a bad plan in about a second instead of after this long build.",
       "image": "hala-pla-worker:latest",
       "command": [
         "./node_modules/.bin/tsx",
@@ -210,7 +253,7 @@
         "memory_mb": 1024,
         "cpus": 1.0,
         "pids_limit": 128,
-        "timeout_secs": 30,
+        "timeout_secs": 90,
         "shm_size_mb": null
       },
       "network": false,

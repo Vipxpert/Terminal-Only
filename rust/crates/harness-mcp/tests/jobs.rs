@@ -2034,7 +2034,7 @@ fn job_start_tools_brief_and_refusals_advertise_catalog_and_argument_schemas() {
     save_run_catalog(&run, &catalog).unwrap();
     assert_eq!(
         brief_job_names(&run),
-        vec!["repo_build", "qa_browser", "package_networks"]
+        vec!["plan_check", "repo_build", "qa_browser", "package_networks"]
     );
 
     // tools_for_run tailors job_start's schema enum and description to the run's catalog.
@@ -2042,7 +2042,7 @@ fn job_start_tools_brief_and_refusals_advertise_catalog_and_argument_schemas() {
     let start_tool = run_tools.iter().find(|t| t["name"] == "job_start").unwrap();
     assert_eq!(
         start_tool["inputSchema"]["properties"]["job"]["enum"],
-        json!(["repo_build", "qa_browser", "package_networks"])
+        json!(["plan_check", "repo_build", "qa_browser", "package_networks"])
     );
     let desc = start_tool["description"].as_str().unwrap();
     for expected in [
@@ -2288,7 +2288,7 @@ async fn tools_list_and_brief_over_http_name_the_runs_jobs() {
 
     let list = post_mcp(addr, &created.token, json!({"jsonrpc": "2.0", "id": 1, "method": "tools/list", "params": {}})).await;
     assert!(list.starts_with("HTTP/1.") && list.contains(" 200 "), "tools/list: {list}");
-    for job in ["repo_build", "qa_browser", "package_networks"] {
+    for job in ["plan_check", "repo_build", "qa_browser", "package_networks"] {
         assert!(list.contains(job), "tools/list does not name {job}: {list}");
     }
     let brief = post_mcp(
@@ -2514,4 +2514,114 @@ fn the_chat_can_set_no_volume_tmpfs_or_docker_option() {
     for word in ["repo_tmpfs", "repo_volume", "tmpfs", "volume", "node_modules/.cache"] {
         assert!(!listed.contains(word), "{word} is offered to the chat");
     }
+}
+
+#[test]
+fn a_running_jobs_output_is_kept_and_survives_a_time_limit() {
+    let tmp = TempDir::new("live-logs");
+    let run = make_run(&tmp.0, "run-live");
+    let catalog = make_catalog(&tmp.0);
+    let docker = FakeDocker::new();
+    let s = job_start_with(
+        &run,
+        &catalog,
+        &JobStartRequest { request_id: "req-live".into(), job: "repo_build".into(), paths: BTreeMap::new(), ..Default::default() },
+        &docker,
+        1000,
+    )
+    .unwrap();
+    let id = s.job.job_id.clone();
+    let st = |now: u64| {
+        job_status_with(&run, &JobStatusRequest { job_id: id.clone(), ..Default::default() }, &docker, now).unwrap()
+    };
+
+    docker.append_output(&s.job.container_name, b"vite: loading config\nstep 1 done\n", b"warn: slow disk\n");
+    let p1 = st(1010);
+    assert_eq!(p1.state, JobState::Running);
+    assert_eq!(p1.last_output_secs_ago, Some(0));
+    assert_eq!(p1.last_lines, vec!["vite: loading config", "step 1 done", "stderr: warn: slow disk"]);
+    let kept = run.state.join("jobs").join("logs").join(format!("{id}.stdout"));
+    assert_eq!(fs::read_to_string(&kept).unwrap(), "vite: loading config\nstep 1 done\n");
+
+    // No new output: the silence is counted from the status that last saw output grow.
+    let p2 = st(1040);
+    assert_eq!(p2.last_output_secs_ago, Some(30));
+    assert!(p2.notices.is_empty(), "{:?}", p2.notices);
+
+    // docker logs fails on a running job: the status serves the kept output and says so.
+    docker.append_output(&s.job.container_name, b"step 2\n", b"");
+    docker.state.lock().unwrap().fail_next_logs = 1;
+    let p3 = st(1050);
+    assert_eq!(p3.state, JobState::Running);
+    assert_eq!(p3.stdout, "vite: loading config\nstep 1 done\n");
+    assert!(p3.notices[0].contains("docker logs failed") && p3.notices[0].contains("as kept at unix time 1010"), "{:?}", p3.notices);
+
+    // The time limit passes while every docker logs fails: the output kept while running stays, and is named.
+    docker.state.lock().unwrap().fail_next_logs = 100;
+    let deadline = s.job.deadline_unix_secs;
+    let mut last = st(deadline + 1);
+    assert_eq!(last.state, JobState::TimedOut);
+    assert_eq!(last.stdout, "vite: loading config\nstep 1 done\n");
+    assert!(
+        last.notices.iter().any(|n| n.contains("saved while it ran") && n.contains(&format!("jobs/logs/{id}.stdout"))),
+        "{:?}",
+        last.notices
+    );
+    for i in 0..MAX_LOG_SAVE_ATTEMPTS {
+        last = st(deadline + 2 + u64::from(i));
+    }
+    assert!(!docker.has_container(&s.job.container_name));
+    assert_eq!(last.stdout, "vite: loading config\nstep 1 done\n");
+    assert_eq!(fs::read_to_string(&kept).unwrap(), "vite: loading config\nstep 1 done\n");
+
+    // A job stopped before it wrote anything says so.
+    let quiet_run = make_run(&tmp.0, "run-quiet");
+    let quiet_docker = FakeDocker::new();
+    let q = job_start_with(
+        &quiet_run,
+        &catalog,
+        &JobStartRequest { request_id: "req-quiet".into(), job: "repo_build".into(), paths: BTreeMap::new(), ..Default::default() },
+        &quiet_docker,
+        3000,
+    )
+    .unwrap();
+    let stopped = job_stop_with(
+        &quiet_run,
+        &JobStopRequest { job_id: q.job.job_id.clone(), cursor: None, max_bytes: None },
+        &quiet_docker,
+        3005,
+    )
+    .unwrap();
+    assert_eq!(stopped.state, JobState::Stopped);
+    assert!(stopped.notices.iter().any(|n| n.contains("wrote no output")), "{:?}", stopped.notices);
+}
+
+#[test]
+fn pla_plan_check_passes_its_plan_like_repo_build_and_needs_no_tmpfs() {
+    let tmp = TempDir::new("plan-check");
+    let (run, _repo) = pla_repo_run(&tmp, "run-plan");
+    let catalog = JobCatalog::hala_pla_catalog("hala-pla-worker:latest");
+    catalog.validate().unwrap();
+    let spec = catalog.get("plan_check").unwrap();
+    assert!(spec.check_stdout_json_ok && spec.mount_repo_ro && spec.repo_tmpfs.is_empty());
+    assert!(catalog.get("repo_build").unwrap().description.as_deref().unwrap().contains("Run plan_check"));
+    let mut paths = BTreeMap::new();
+    paths.insert("plan".into(), "plan.json".into());
+    let req = JobStartRequest { request_id: "req-plan".into(), job: "plan_check".into(), paths, ..Default::default() };
+    let args = build_docker_run_args_for_request(&run, spec, "hmcp-p-1", "job-p", 5000, &req).unwrap();
+    assert_eq!(flag_values(&args, "--network"), vec!["none"]);
+    assert_eq!(flag_values(&args, "--user"), vec!["1000:1000"]);
+    assert_eq!(flag_values(&args, "--memory"), vec!["2048m"]);
+    assert_eq!(flag_values(&args, "--tmpfs"), vec!["/tmp", "/home/node"]);
+    assert!(flag_values(&args, "--mount")[1].ends_with(",target=/repo,readonly"));
+    assert_eq!(flag_values(&args, "--entrypoint"), vec!["./node_modules/.bin/tsx"]);
+    let tail: Vec<&str> = args[args.len() - 5..].iter().map(String::as_str).collect();
+    assert_eq!(tail, vec!["scripts/plan-check.ts", "--repo", "/repo", "--plan", "/work/plan.json"]);
+    // The plan must exist; without one the job is refused before Docker is asked.
+    let docker = FakeDocker::new();
+    let mut missing = req.clone();
+    missing.paths.insert("plan".into(), "nope.json".into());
+    missing.request_id = "req-plan-2".into();
+    assert!(job_start_with(&run, &catalog, &missing, &docker, 1000).is_err());
+    assert_eq!(docker.run_call_count(), 0);
 }
