@@ -632,6 +632,13 @@ pub fn desk_send_cmd(p: &mut Value, args: &str) -> bool {
         return false;
     }
     let session = vtext(vget(p, "session"));
+    // Comment (order): a role change the harness would refuse after the user's y (a leader that still holds files) is refused here, so the question never reaches the desk tab
+    if argv[0] == "--session-role" {
+        if let Some(pb) = crate::engine::r3::roles::desk_session_role_problem(&argv, &session) {
+            print(&format!("  [REFUSED] @DESK {args}: {pb}. Nothing was sent and the user was not asked."));
+            return false;
+        }
+    }
     if session.is_empty() || !desk_available() {
         print(&format!("  [REFUSED] @DESK {}: no desk tab here (it needs Windows): hand the user the ready command {} --workspace '{}' {}", args, harness_call(shell), cwd(), args));
         return false;
