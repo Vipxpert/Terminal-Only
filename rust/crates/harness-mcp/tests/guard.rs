@@ -5,7 +5,8 @@ use harness_mcp::Run;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -50,15 +51,20 @@ fn a_lock_excludes_other_holders_until_it_is_dropped() {
     assert!(r.try_lock("edits").unwrap().is_none(), "another holder in the same process is kept out");
     assert!(r.try_lock("other").unwrap().is_some(), "another name is free");
     assert!(new_run("lock-b").try_lock("edits").unwrap().is_some(), "another run is free");
-    let rc = r.clone();
+    // Comment (decision): exclusion is proven with flags, not with a measured wait: a waiter thread that starts late on a busy PC measured less than 150ms on the owner's Windows machine although the lock kept it out
+    let inside = Arc::new(AtomicBool::new(true));
+    let got_in = Arc::new(AtomicBool::new(false));
+    let (rc, inside_w, got_w) = (r.clone(), inside.clone(), got_in.clone());
     let waiter = thread::spawn(move || {
-        let t = Instant::now();
         let _held = rc.lock("edits").unwrap();
-        t.elapsed()
+        got_w.store(true, Ordering::SeqCst);
+        !inside_w.load(Ordering::SeqCst)
     });
     thread::sleep(Duration::from_millis(200));
+    assert!(!got_in.load(Ordering::SeqCst), "the waiter got the lock while it was held");
+    inside.store(false, Ordering::SeqCst);
     drop(held);
-    assert!(waiter.join().unwrap() >= Duration::from_millis(150));
+    assert!(waiter.join().unwrap(), "the waiter got in before the first holder let go");
     for name in ["", "../x", "a/b", "a b", "CON"] {
         assert!(r.try_lock(name).is_err(), "{name:?}");
     }
