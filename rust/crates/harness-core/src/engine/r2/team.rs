@@ -531,26 +531,64 @@ pub fn release_line(holder: &str) -> String {
     format!("'@DESK --release {holder}' in auto-shell, '@RELEASE {holder}' in a manual chat")
 }
 
+/// True when `entry` names only `docs/trees/tree_master.txt` (with or without leading slash or `#Node` suffix).
+fn is_tree_master_entry(entry: &str) -> bool {
+    let base = super::scopes::scope_item(entry).0.replace('\\', "/");
+    base.trim_start_matches('/').eq_ignore_ascii_case(crate::engine::r1::consts::TREE_MASTER)
+}
+
 /// One line per passed-over claim that overlaps a member's files: which claim, why, and where it stays on record.
 pub fn passed_over_lines(leader: &str, members: &[Value], cl: &Claims) -> Vec<String> {
-    cl.passed.iter().flat_map(|(s, paths, why)| {
-        held_conflicts(leader, members, &[(s.clone(), paths.clone())]).into_iter().map(move |l| {
-            format!("  [OLD CLAIM PASSED OVER] {l}, which no longer counts: {why}; it stays on record in {} until the user releases it ({})", cl.folders.get(s).cloned().unwrap_or_default(), release_line(s))
-        })
-    }).collect()
+    let mut seen = BTreeSet::new();
+    let mut out = Vec::new();
+    for (s, paths, why) in &cl.passed {
+        for l in held_conflicts(leader, members, &[(s.clone(), paths.clone())]) {
+            if seen.insert(l.clone()) {
+                out.push(format!("  [OLD CLAIM PASSED OVER] {l}, which no longer counts: {why}; it stays on record in {} until the user releases it ({})", cl.folders.get(s).cloned().unwrap_or_default(), release_line(s)));
+            }
+        }
+    }
+    out
+}
+
+/// One refusal line per unique held-file conflict in `cl.counting`, naming the folder where it is recorded and how to release it.
+pub fn conflict_lines(leader: &str, members: &[Value], cl: &Claims) -> Vec<String> {
+    let mut seen = BTreeSet::new();
+    let mut out = Vec::new();
+    for (s, p) in &cl.counting {
+        let at = cl.folders.get(s).cloned().unwrap_or_default();
+        for l in held_conflicts(leader, members, &[(s.clone(), p.clone())]) {
+            if seen.insert(l.clone()) {
+                out.push(format!("{l}, recorded in {at}; the user releases it with {}", release_line(s)));
+            }
+        }
+    }
+    out
 }
 
 /// File claims held by sessions other than the leader and the member itself that overlap proposed member scopes.
+// Comment (decision): owner 2026-12-30: every session shares docs/trees/tree_master.txt, so the claim check passes over this file only (other shared files stay checked), and each held-file conflict is listed once even when a worker's claim is recorded in two checkouts
 pub fn held_conflicts(leader: &str, members: &[Value], holders: &[(String, Vec<String>)]) -> Vec<String> {
     let mut why = Vec::new();
+    let mut seen = BTreeSet::new();
     for m in members {
         let name = vtext(vget(m, "name"));
         let own = if vtext(vget(m, "mode")) != "reuse" { String::new() } else if vtext(vget(m, "reuse_session")).is_empty() { name.clone() } else { vtext(vget(m, "reuse_session")) };
-        let paths = strs(vget(m, "paths"));
+        let paths: Vec<String> = strs(vget(m, "paths")).into_iter().filter(|p| !is_tree_master_entry(p)).collect();
+        if paths.is_empty() {
+            continue;
+        }
         // Comment (invariant): a member's own session (a worker already open under its name, as a grown team re-proposes it) holds its own files
         for (s, held) in holders.iter().filter(|(s, _)| *s != leader && *s != own && *s != name) {
-            if let Some((f, _)) = super::scopes::scope_overlap(&paths, held).into_iter().next() {
-                why.push(format!("{f} of {name} is held by {s}"));
+            let held_checked: Vec<String> = held.iter().filter(|p| !is_tree_master_entry(p)).cloned().collect();
+            if held_checked.is_empty() {
+                continue;
+            }
+            if let Some((f, _)) = super::scopes::scope_overlap(&paths, &held_checked).into_iter().next() {
+                let line = format!("{f} of {name} is held by {s}");
+                if seen.insert(line.clone()) {
+                    why.push(line);
+                }
             }
         }
     }
@@ -893,10 +931,7 @@ pub fn team_directive(p: &Value) -> Result<(), String> {
                 let cl = claims();
                 passed_over_lines(&me, &members, &cl).iter().for_each(|l| println!("{l}"));
                 // Comment (decision): owner 2026-12-29: the refusal said "Release or reclaim those claims first" while the holder's record sat in another folder, so each line names that folder and the exact line that releases it
-                let conflicts: Vec<String> = cl.counting.iter().flat_map(|(s, p)| {
-                    let at = cl.folders.get(s).cloned().unwrap_or_default();
-                    held_conflicts(&me, &members, &[(s.clone(), p.clone())]).into_iter().map(move |l| format!("{l}, recorded in {at}; the user releases it with {}", release_line(s)))
-                }).collect();
+                let conflicts = conflict_lines(&me, &members, &cl);
                 if !conflicts.is_empty() {
                     println!("  [TEAM REFUSED] another session already holds files proposed for a member (approval would refuse this as outdated). Release or reclaim those claims first, or narrow the member's files. Nothing was saved.");
                     conflicts.iter().for_each(|l| println!("    - {l}"));
@@ -1282,6 +1317,45 @@ mod tests {
         assert_eq!(proposal_outdated(&unknown, &[], &[]), None, "a chat that was not known when it was proposed is not gone");
         let mine = vec![("w1".to_string(), vec!["src/x.rs".to_string()])];
         assert_eq!(proposal_outdated(&prop, &same, &mine), None, "a member's own open session holds its own files");
+    }
+
+    #[test]
+    fn tree_master_never_blocks_a_proposal_while_other_shared_files_still_do() {
+        let m = |name: &str, paths: &[&str]| json!({"name": name, "mode": "new", "paths": paths});
+        let hold_tree = vec![("other".to_string(), vec!["docs/trees/tree_master.txt".to_string()])];
+        let hold_docs = vec![("other".to_string(), vec!["docs/".to_string()])];
+        let hold_both = vec![("other".to_string(), vec!["docs/trees/tree_master.txt".to_string(), "src/a.rs".to_string()])];
+        assert!(held_conflicts("lead", &[m("w1", &["docs/trees/tree_master.txt"])], &hold_tree).is_empty());
+        assert!(held_conflicts("lead", &[m("w1", &["/docs/trees/tree_master.txt", "docs/trees/tree_master.txt#Node > Path"])], &hold_docs).is_empty());
+        assert!(held_conflicts("lead", &[m("w1", &["docs/"])], &hold_tree).is_empty());
+        assert_eq!(held_conflicts("lead", &[m("w1", &["docs/trees/tree_master.txt", "src/a.rs"])], &hold_both), vec!["src/a.rs of w1 is held by other"]);
+        let hold_other_shared = vec![("other".to_string(), vec!["docs/backlog.md".to_string(), "CHANGELOG.md".to_string()])];
+        assert_eq!(held_conflicts("lead", &[m("w1", &["docs/backlog.md"])], &hold_other_shared), vec!["docs/backlog.md of w1 is held by other"]);
+        assert_eq!(held_conflicts("lead", &[m("w1", &["CHANGELOG.md"])], &hold_other_shared), vec!["CHANGELOG.md of w1 is held by other"]);
+    }
+
+    #[test]
+    fn duplicate_claims_across_checkouts_list_each_held_file_once() {
+        let members = vec![json!({"name": "w2", "mode": "new", "paths": ["r2/sessions.rs"]})];
+        let dup_holders = vec![
+            ("w1".to_string(), vec!["r2/sessions.rs".to_string()]),
+            ("w1".to_string(), vec!["r2/sessions.rs".to_string()]),
+        ];
+        assert_eq!(held_conflicts("lead", &members, &dup_holders), vec!["r2/sessions.rs of w2 is held by w1"]);
+        let prop = json!({"leader": "lead", "members": &members});
+        assert_eq!(proposal_outdated(&prop, &[], &dup_holders).as_deref(), Some("r2/sessions.rs of w2 is held by w1"));
+        let mut folders = std::collections::BTreeMap::new();
+        folders.insert("w1".to_string(), "/proj".to_string());
+        let cl = Claims {
+            counting: dup_holders,
+            passed: vec![
+                ("w1".to_string(), vec!["r2/sessions.rs".to_string()], "gone".to_string()),
+                ("w1".to_string(), vec!["r2/sessions.rs".to_string()], "gone".to_string()),
+            ],
+            folders,
+        };
+        assert_eq!(conflict_lines("lead", &members, &cl).len(), 1);
+        assert_eq!(passed_over_lines("lead", &members, &cl).len(), 1);
     }
 
     #[test]

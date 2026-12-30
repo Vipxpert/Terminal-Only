@@ -325,6 +325,65 @@ pub fn role_problem(reg: &Value, name: &str, rec: &Value, want: &str, roles: &Va
     None
 }
 
+/// Split an optional trailing `' on <globs>'` territory from a role spec, only when every comma-separated part after `'on'` looks like a path or glob (so a role in own words like `'translator on call'` stays intact).
+pub fn split_role_territory(spec: &str) -> (String, Vec<String>) {
+    static ON_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)^\s*(\S.*?)\s+on\s+(\S.*)$").unwrap());
+    if let Some(c) = ON_RE.captures(spec) {
+        let globs: Vec<String> = c[2]
+            .split(',')
+            .map(|x| x.trim().replace('\\', "/").trim_start_matches('/').to_string())
+            .filter(|x| !x.is_empty())
+            .collect();
+        if !globs.is_empty() && globs.iter().all(|g| g.contains('/') || g.contains('*') || g.contains('.')) {
+            return (c[1].trim().to_string(), globs);
+        }
+    }
+    (spec.trim().to_string(), Vec::new())
+}
+
+/// Why `--session-role <name> <spec>` would be refused against `reg` and `roles`, or None when it can be taken.
+/// Shared by `--session-role` and `@DESK --session-role` preflight so a refusal for held files (or a project/territory conflict) comes before the owner is asked to press y.
+// Comment (decision): owner 2026-12-30: '--session-role <session> leader' was refused for held files only after the owner pressed y; one function checks the same role_problem rule before the desk tab asks
+pub fn session_role_problem(reg: &Value, name: &str, spec: &str, roles: &Value) -> Option<String> {
+    let (spec_clean, terr) = split_role_territory(spec);
+    let raw_want = spec_clean.to_lowercase();
+    let (want, role_set, worker_limit, _lens) = parse_role_spec(&raw_want, Some(roles));
+    let want = want?;
+    let (watch_only, adv_domain) = role_spec_flags(&raw_want);
+    let Some(rec) = reg.get(name) else {
+        let mut names: Vec<String> = reg.as_object().map(|o| o.keys().cloned().collect()).unwrap_or_default();
+        names.sort();
+        return Some(format!("no session named {name} here; sessions: {}", if names.is_empty() { "none".to_string() } else { names.join(", ") }));
+    };
+    let mut cand = if rec.is_object() { rec.clone() } else { json!({}) };
+    cand["advisor_watch"] = json!(watch_only);
+    cand["advisor_domain"] = json!(adv_domain);
+    if !terr.is_empty() {
+        cand["territory"] = json!(terr);
+    }
+    role_problem(reg, name, &cand, &want, roles, &role_set, worker_limit.as_deref(), watch_only, &adv_domain)
+}
+
+/// Preflight check for `@DESK --session-role <session> <role>` before it reaches the desk tab: returns the same refusal `session_role_cli` would print after y, or None when it can be queued.
+pub fn desk_session_role_problem(argv: &[String], current_session: &str) -> Option<String> {
+    let i = argv.iter().position(|a| a == "--session-role")?;
+    let tail: Vec<String> = argv.iter().skip(i + 1).take_while(|a| !a.starts_with("--")).cloned().collect();
+    if tail.len() < 2 {
+        return None;
+    }
+    let name = &tail[0];
+    let spec = tail[1..].join(" ");
+    let mut reg = load_json(std::path::Path::new(&sessions_path()), json!({}));
+    // Comment (order): a brand-new chat can send @SESSION and @DESK --session-role for itself in its first script before name_session writes its empty record to sessions.json
+    if name == current_session && reg.get(name).is_none() {
+        if let Some(o) = reg.as_object_mut() {
+            o.insert(name.clone(), json!({}));
+        }
+    }
+    let roles = Value::Object(l1_roles(None).into_iter().map(|(n, lim, b)| (n, json!([lim, b]))).collect());
+    session_role_problem(&reg, name, &spec, &roles)
+}
+
 /// The [L1-Role] standing rule: active role set and its 2-scope boundaries.
 pub fn role_rule(rec: &Value, roles: &[(String, String, String)], reg: Option<&Value>, name: Option<&str>) -> String {
     let defs = |r: &str| roles.iter().find(|(n, _, _)| n == r).map(|(_, _, b)| b.clone());
@@ -420,6 +479,34 @@ mod tests {
         for spec in ["leader+worker", "leader+worker+advisor"] {
             assert_eq!(ask(spec), None, "{spec}");
         }
+    }
+
+    #[test]
+    fn session_role_problem_matches_role_problem_before_desk_asks() {
+        let reg = json!({
+            "lead": {"scope": {"paths": ["src/a.rs"]}},
+            "free": {},
+            "adv": {"role": "advisor", "roles": ["advisor"], "territory": ["docs/"]},
+        });
+        let roles = json!({
+            "worker": ["", "w"],
+            "advisor": ["docs/ only", "a"],
+            "leader": ["no files; no reads", "l"],
+        });
+        let why = session_role_problem(&reg, "lead", "leader", &roles).expect("refused for held files");
+        assert!(why.contains("lead holds files (/src/a.rs)") && why.contains("take leader+worker"), "{why}");
+        let why_la = session_role_problem(&reg, "lead", "leader+advisor", &roles).expect("refused for held files");
+        assert!(why_la.contains("lead holds files (/src/a.rs)") && why_la.contains("take leader+advisor+worker"), "{why_la}");
+        assert_eq!(session_role_problem(&reg, "lead", "leader+worker", &roles), None);
+        assert_eq!(session_role_problem(&reg, "free", "leader", &roles), None);
+        assert_eq!(session_role_problem(&reg, "lead", "developer", &roles), None);
+        assert_eq!(session_role_problem(&reg, "lead", "translator on call", &roles), None);
+        let terr = session_role_problem(&reg, "free", "advisor on docs/specs/", &roles).expect("territory overlap");
+        assert!(terr.contains("adv is already the advisor"), "{terr}");
+        let miss = session_role_problem(&reg, "ghost", "leader", &roles).expect("unknown session");
+        assert!(miss.contains("no session named ghost"), "{miss}");
+        assert_eq!(split_role_territory("advisor on src/, docs/"), ("advisor".to_string(), vec!["src/".to_string(), "docs/".to_string()]));
+        assert_eq!(split_role_territory("translator on call"), ("translator on call".to_string(), Vec::<String>::new()));
     }
 
     #[test]
