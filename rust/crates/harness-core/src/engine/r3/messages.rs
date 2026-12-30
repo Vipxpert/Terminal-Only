@@ -461,6 +461,10 @@ pub fn auto_redirect(me: &str) {
     for line in super::chatid::waiting_elsewhere(me) {
         println!("\n{line}");
     }
+    let mail = super::chatid::chat_mail(me);
+    if !mail.is_empty() {
+        println!("\n{}", mail.join("\n"));
+    }
     let sibs = sibling_checkouts();
     if sibs.is_empty() {
         return;

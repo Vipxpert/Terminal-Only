@@ -141,6 +141,80 @@ pub fn waiting_elsewhere(me: &str) -> Vec<String> {
     found.into_iter().map(|(s, link, folder)| format!("  [MESSAGE IN ANOTHER CHAT] a message waits for {s} in your manual chat {link} (project folder {folder}), not in this one: open that chat to read it")).collect()
 }
 
+/// The other sessions of registry `reg` that the very chat working as `me` also works as: exactly the same ID; none when `me` has no ID.
+// Comment (invariant): two auto-shell chats never share a host session id, so they are never merged; a name alone never makes two records one chat
+pub fn same_chat_names(reg: &Value, me: &str) -> Vec<String> {
+    let Some(id) = chat_id(&rec_of(reg, me)) else { return vec![] };
+    reg.as_object().into_iter().flatten().filter(|(n, r)| !n.eq_ignore_ascii_case(me) && chat_id(r).as_ref() == Some(&id)).map(|(n, _)| n.clone()).collect()
+}
+
+/// Unread bus messages to one of the older names `olds` of `me` in folder `here` are addressed to `me`. -> their ids.
+fn follow_on_bus(store: &mut Value, here: &str, olds: &[String], me: &str) -> Vec<String> {
+    let mut ids = vec![];
+    for m in store.get_mut("msgs").and_then(|m| m.as_array_mut()).into_iter().flatten() {
+        let to = vtext(vget(m, "to_session"));
+        if vget(vget(m, "receipt"), "state") == "queued" && _norm_ws(&vtext(vget(m, "to_ws"))) == _norm_ws(here) && olds.iter().any(|o| o.eq_ignore_ascii_case(&to)) {
+            m["to_session"] = serde_json::json!(me);
+            ids.push(vtext(vget(m, "id")));
+        }
+    }
+    ids
+}
+
+/// The unread messages for session `name` of this folder, local and from the bus, as lines; each is marked delivered to `name`.
+fn show_for(name: &str, here: &str) -> Vec<String> {
+    let store = load_json(Path::new(&messages_path()), serde_json::json!({"seq": 0, "msgs": []}));
+    let local: Vec<&Value> = vget(&store, "msgs").as_array().into_iter().flatten().filter(|m| { let r = vget(vget(m, "receipts"), name); r["state"] == "queued" && !truthy(vget(r, "moved_to")) }).collect();
+    let bus = load_json(Path::new(&super::peers::peer_messages_path()), serde_json::json!({"seq": 0, "msgs": []}));
+    let peer: Vec<&Value> = vget(&bus, "msgs").as_array().into_iter().flatten().filter(|m| vget(vget(m, "receipt"), "state") == "queued" && _norm_ws(&vtext(vget(m, "to_ws"))) == _norm_ws(here) && vtext(vget(m, "to_session")).eq_ignore_ascii_case(name)).collect();
+    let mut lines: Vec<String> = local.iter().map(|m| format!("  [{}] from {}: {}", vtext(vget(m, "id")), vtext(vget(m, "from")), vtext(vget(m, "text")))).collect();
+    lines.extend(peer.iter().map(|m| format!("  [{}] from {}:{}: {}", vtext(vget(m, "id")), vtext(vget(m, "from_alias")), vtext(vget(m, "from_session")), vtext(vget(m, "text")))));
+    super::messages::mark_messages_delivered(name, &local.iter().map(|m| vtext(vget(m, "id"))).collect::<Vec<_>>());
+    super::peermsg::mark_peer_message_delivered(&peer.iter().map(|m| vtext(vget(m, "id"))).collect::<Vec<_>>());
+    lines
+}
+
+/// At the start of a run of `me`: messages follow the chat's ID. What waits under an older name of `me` comes to `me`, and the messages of every other session this same chat works as are shown here, each under its own name.
+// Comment (decision): owner 2026-12-30: one Gemini chat stood as two sessions (hooks-developer and mcpsafety-qa), and a rename must lose no message; with no ID nothing changes
+pub fn chat_mail(me: &str) -> Vec<String> {
+    let reg = load_json(Path::new(&sessions_path()), serde_json::json!({}));
+    let rec = rec_of(&reg, me);
+    if me.is_empty() || chat_id(&rec).is_none() {
+        return vec![];
+    }
+    let here = abspath(&std::env::current_dir().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default());
+    let olds: Vec<String> = crate::engine::r2::names::answers_to(&rec, me).into_iter().skip(1).filter(|o| rec_of(&reg, o).is_null()).collect();
+    let mut moved = vec![];
+    if !olds.is_empty() {
+        if let Ok(_lock) = state_lock("chat_mail") {
+            let mut store = load_json(Path::new(&messages_path()), serde_json::json!({"seq": 0, "msgs": []}));
+            let n: usize = olds.iter().map(|o| crate::engine::r2::names::carry_messages(&mut store, o, me)).sum();
+            if n > 0 && save_json(Path::new(&messages_path()), &store).is_ok() {
+                moved.push(format!("{n} local"));
+            }
+        }
+        if let Ok(_lock) = super::peers::peer_bus_lock() {
+            let mut bus = load_json(Path::new(&super::peers::peer_messages_path()), serde_json::json!({"seq": 0, "msgs": []}));
+            let ids = follow_on_bus(&mut bus, &here, &olds, me);
+            if !ids.is_empty() && save_json(Path::new(&super::peers::peer_messages_path()), &bus).is_ok() {
+                moved.push(ids.join(", "));
+            }
+        }
+    }
+    let mut out = vec![];
+    if !moved.is_empty() {
+        out.push(format!("  [MAIL FOLLOWS THE CHAT] message(s) sent to {}, an older name of this chat, come to {me}: {}", olds.join(", "), moved.join("; ")));
+    }
+    for name in same_chat_names(&reg, me) {
+        let lines = show_for(&name, &here);
+        if !lines.is_empty() {
+            out.push(format!("  [FOR {name}, ALSO THIS CHAT] this same chat works as {name} too; its message(s), answered with '@MESSAGE <sender> | re <id> ...':"));
+            out.extend(lines);
+        }
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -190,5 +264,33 @@ mod tests {
         assert!(point_once(&mut r, &mine, &reg, "pla").is_some());
         assert!(point_once(&mut r, &mine, &reg, "pla").is_none(), "once");
         assert!(point_once(&mut json!({"state": "delivered"}), &mine, &reg, "pla").is_none(), "read");
+    }
+
+    #[test]
+    fn one_chat_under_several_names_but_never_two_auto_shell_chats() {
+        let reg = json!({
+            "hooks-dev": {"link": "https://chat.example.test/app/g1"},
+            "safety-qa": {"link": "https://chat.example.test/app/g1"},
+            "other": {"link": "https://chat.example.test/app/g2"},
+            "a1": {"host_session_id": "h1"},
+            "a2": {"host_session_id": "h2"},
+            "a3": {"host_session_id": "h1", "unclaimed": true},
+            "plain": {}
+        });
+        assert_eq!(same_chat_names(&reg, "hooks-dev"), vec!["safety-qa".to_string()]);
+        assert!(same_chat_names(&reg, "a1").is_empty(), "another host id, or an unclaimed record, is another chat");
+        assert!(same_chat_names(&reg, "plain").is_empty(), "no ID: as today");
+    }
+
+    #[test]
+    fn bus_mail_to_an_older_name_follows_only_while_unread_and_here() {
+        let mut bus = json!({"msgs": [
+            {"id": "PM-1", "to_ws": "/w/alpha", "to_session": "old-name", "receipt": {"state": "queued"}},
+            {"id": "PM-2", "to_ws": "/w/alpha", "to_session": "old-name", "receipt": {"state": "delivered"}},
+            {"id": "PM-3", "to_ws": "/w/beta", "to_session": "old-name", "receipt": {"state": "queued"}}
+        ]});
+        assert_eq!(follow_on_bus(&mut bus, "/w/alpha", &["old-name".to_string()], "new-name"), vec!["PM-1".to_string()]);
+        assert_eq!(bus["msgs"][0]["to_session"], "new-name");
+        assert_eq!(bus["msgs"][2]["to_session"], "old-name");
     }
 }
