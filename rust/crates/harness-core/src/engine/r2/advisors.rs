@@ -943,7 +943,10 @@ pub fn wake_content(me: &str, host: &str) -> String {
     // Comment (invariant): N094 rule 3: check the inbox_woke file first and stop immediately when it is missing so hooks without an ended listener add no extra disk reads or output
     let woke_path = inbox_woke_path(&resolved);
     if !Path::new(&woke_path).is_file() {
-        return String::new();
+        // Comment (decision): owner 2026-12-30: a swarm worker resumed by its leader (the prompt hook sets LLM_HARNESS_WAKE) gets what waits for it with the turn, as a listener's wake-up does, so it needs no extra run to read it
+        let Some(why) = std::env::var("LLM_HARNESS_WAKE").ok().filter(|w| !w.trim().is_empty()) else { return String::new() };
+        let items = format_wake_items(&resolved, host, true, None, WAKE_CONTENT_LIMIT);
+        return if items.trim().is_empty() { String::new() } else { format!("=== WOKE: {why}; what waits for you follows ===\n{items}") };
     }
     let woke_line = inbox_woke_take(&resolved);
     if woke_line.is_empty() {

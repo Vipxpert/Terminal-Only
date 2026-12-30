@@ -98,6 +98,15 @@ fn session_id(data: &Value) -> String {
     if sid.is_empty() { env_s("CLAUDE_CODE_SESSION_ID").unwrap_or_default() } else { sid }
 }
 
+/// Why this prompt starts a turn when it is the harness's own wake-up rather than the user's words: the swarm leader's resume prompt; None otherwise.
+// Comment (decision): owner 2026-12-30 "I thought I fixed that from home though?": the home fix (N094) carries a wake-up only when a background '@WAIT_MSG inbox' ended (its inbox_woke file), but a swarm leader wakes its worker by resuming it with SWARM_RESUME_PROMPT, where no listener ran, so the worker needed one more run to read what woke it
+pub fn wake_reason(prompt: &str) -> Option<String> {
+    let head = crate::engine::r3::swarmlife::SWARM_RESUME_PROMPT.split("{leader}").next().unwrap_or_default();
+    let rest = prompt.trim_start().strip_prefix(head)?;
+    let leader = rest.split(" are waiting").next().unwrap_or("").trim();
+    (!leader.is_empty()).then(|| format!("your swarm leader {leader} sent messages"))
+}
+
 /// The text after the engine's turn output, word for word as new_turn_hook.py adds it.
 pub fn work_only_line(call: &str) -> String {
     format!("Work only through the harness: every terminal action is ONE script piped into it, exactly as  {call}  (the only command allowed: no other command and no $OutputEncoding prefix; keep one under about 30,000 characters, since Windows caps a command line, and send a longer change as several scripts, whose edits apply in order). Every other tool of this host (reading, searching or editing files, task lists, plan and wrap-up tools, subagents) is refused in this folder, so never call one: the harness script does that work, and @WORKSPACE may be left out, since the harness takes the project this chat runs in. Its first output in this prompt brings the standing rules this chat needs (unchanged ones stay as one compact line until a compaction); follow them, and answer the user in plain prose.")
@@ -111,6 +120,7 @@ pub fn prompt_hook(agent: &str, data: &Value, cwd_now: &Path) -> HookOut {
     let mut envs = base_env(agent, &sid);
     let tp = s(data, "transcript_path");
     envs.push(("LLM_HARNESS_TRANSCRIPT".into(), if tp.trim().is_empty() { None } else { Some(tp) }));
+    envs.push(("LLM_HARNESS_WAKE".into(), wake_reason(&s(data, "prompt"))));
     let mut args = vec!["--workspace".to_string(), root.to_string_lossy().into_owned(), "--new-turn".into()];
     let pid = [s(data, "prompt_id"), s(data, "turn_id")].into_iter().find(|p| !p.is_empty());
     if let Some(p) = pid {
@@ -195,6 +205,14 @@ pub fn stop_hook(agent: &str, data: &Value, cwd_now: &Path) -> HookOut {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_swarm_resume_prompt_is_a_wake_up_and_the_users_words_are_not() {
+        let p = crate::engine::r3::swarmlife::SWARM_RESUME_PROMPT.replace("{leader}", "lead-x").replace("{name}", "w1");
+        assert_eq!(wake_reason(&p).as_deref(), Some("your swarm leader lead-x sent messages"));
+        assert_eq!(wake_reason("please fix the build"), None);
+        assert_eq!(wake_reason(""), None);
+    }
 
     #[test]
     fn the_call_names_the_program_only_when_it_is_there_and_not_switched_off() {

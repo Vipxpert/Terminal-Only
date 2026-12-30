@@ -518,7 +518,50 @@ def program():
     )
 
 
+def engine_resume():
+    """On the Rust engine: a swarm worker its leader resumes (the prompt hook sets LLM_HARNESS_WAKE) gets what waits for it with the turn, once; without that reason and without an ended listener the turn line stays bare."""
+    engine = next((p for p in (os.environ.get("LLM_HARNESS_ENGINE", ""), "/tmp/cargo-target/debug/llm_harness_engine") if p and os.path.isfile(p)), None)
+    if not engine or os.name == "nt":
+        print("SKIP engine resume check: needs a built rust engine on Linux or macOS")
+        return
+    base_dir = tempfile.mkdtemp(prefix="wake-resume-")
+    ws, home, inst = (os.path.join(base_dir, n) for n in ("ws", "home", "install"))
+    for d in (home, inst):
+        os.makedirs(d)
+    open(os.path.join(inst, "harness.py"), "w").write("# the engine only takes the folder of this name\n")
+    open(os.path.join(inst, "workflow_commands.txt"), "w").write("- **L1 Rule - `[L1-Alpha]`:** `one rule`\n")
+    env = {k: v for k, v in os.environ.items() if not k.startswith(("LLM_HARNESS", "CLAUDE", "CODEX", "OPENCODE"))}
+    env.update(HOME=home, LLM_HARNESS_HOME=home, LLM_HARNESS_PEER_DIR=home, LLM_HARNESS_NO_COPY="1", LLM_SKIP_DOCKER="1", LLM_HARNESS_FETCH="0", LLM_HARNESS_SELF=os.path.join(inst, "harness.py"), GIT_CONFIG_GLOBAL=os.path.join(home, "gitconfig"))
+    subprocess.run(["git", "init", "-q", "-b", "main", ws], check=True, env=env)
+    for k, v in (("user.name", "t"), ("user.email", "t@example.test")):
+        subprocess.run(["git", "config", "--global", k, v], check=True, env=env)
+    os.makedirs(os.path.join(ws, ".llm_harness"))
+    json.dump({"version": 1, "work_mode": "solo"}, open(os.path.join(ws, ".llm_harness", "git.json"), "w"))
+    subprocess.run(["git", "commit", "-q", "--allow-empty", "-m", "chore: start"], cwd=ws, check=True, env=env)
+    worker = dict(env, LLM_HARNESS_AGENT="claude-code", LLM_HARNESS_HOST_SESSION="host-w1", CLAUDE_CODE_SESSION_ID="host-w1", LLM_HARNESS_NO_PROMPT="1")
+    n = [0]
+
+    def script(s, line, e):
+        n[0] += 1
+        return subprocess.run([engine], input="@WORKSPACE %s\n@SESSION %s | wake %d\n%s\n" % (ws, s, n[0], line), cwd=ws, env=e, capture_output=True, text=True, timeout=120).stdout
+
+    def turn(ev, why=None):
+        e = dict(worker, LLM_HARNESS_WAKE=why) if why else worker
+        r = subprocess.run([engine, "--workspace", ws, "--new-turn", ev], cwd=ws, env=e, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=120)
+        return r.stdout + r.stderr
+
+    script("w1", "@LIST_DIR /", worker)
+    script("lead", "@MESSAGE w1 | resume payload from the leader | wait none", env)
+    bare = turn("ev-r1")
+    check("engine: a turn with no ended listener and no resume stays bare", "AGENT TURN" in bare and "resume payload from the leader" not in bare, bare)
+    woke = turn("ev-r2", "your swarm leader lead sent messages")
+    check("engine: a swarm resume brings the waiting message with the turn", "WOKE: your swarm leader lead sent messages" in woke and "resume payload from the leader" in woke, woke)
+    again = turn("ev-r3", "your swarm leader lead sent messages")
+    check("engine: what a resume brought is not brought again", "resume payload from the leader" not in again, again)
+
+
 def main():
+    engine_resume()
     program()
     print("wake content: %d/%d checks passed" % (sum(RESULTS), len(RESULTS)))
     sys.exit(0 if all(RESULTS) else 1)
