@@ -109,6 +109,112 @@ pub fn _run_banner(cmd: &str) -> String {
     format!("{} (+{} lines)", head, lines.len() - 1)
 }
 
+/// Header line for one @RUN / @RUN_BLOCK; sandbox runs name POSIX `sh` so bash-only syntax is not assumed.
+pub fn run_header(cmd: &str, in_sandbox: bool) -> String {
+    let b = _run_banner(cmd);
+    if in_sandbox {
+        format!("=== RUN: {} [sandbox sh] ===", b)
+    } else {
+        format!("=== RUN: {} ===", b)
+    }
+}
+
+/// Strip single-quoted segments (and optionally double-quoted segments) to spaces, preserving newlines, so bash-only syntax detection ignores quoted literals.
+fn strip_shell_quotes(cmd: &str, strip_double: bool) -> String {
+    let mut out = String::with_capacity(cmd.len());
+    let mut chars = cmd.chars().peekable();
+    let (mut in_sq, mut in_dq) = (false, false);
+    while let Some(c) = chars.next() {
+        if in_sq {
+            if c == '\'' {
+                in_sq = false;
+            }
+            out.push(if c == '\n' { '\n' } else { ' ' });
+            continue;
+        }
+        if in_dq {
+            if c == '\\' {
+                if let Some(n) = chars.next() {
+                    if strip_double {
+                        out.push(if n == '\n' { '\n' } else { ' ' });
+                    } else {
+                        out.push('\\');
+                        out.push(n);
+                    }
+                }
+                continue;
+            }
+            if c == '"' {
+                in_dq = false;
+                out.push(if strip_double { ' ' } else { c });
+                continue;
+            }
+            out.push(if strip_double { if c == '\n' { '\n' } else { ' ' } } else { c });
+            continue;
+        }
+        match c {
+            '\'' => {
+                in_sq = true;
+                out.push(' ');
+            }
+            '"' => {
+                in_dq = true;
+                out.push(if strip_double { ' ' } else { c });
+            }
+            '\\' => {
+                if let Some(n) = chars.next() {
+                    out.push(c);
+                    out.push(n);
+                }
+            }
+            _ => out.push(c),
+        }
+    }
+    out
+}
+
+static BASH_PIPESTATUS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\$\{?PIPESTATUS\b").unwrap());
+static BASH_ARRAY_EXP: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\$\{#?[A-Za-z_][A-Za-z0-9_]*\[").unwrap());
+static BASH_PIPEFAIL: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?m)(?:^|[;&|(])\s*set\s+(?:-[A-Za-z0-9]+\s+)*-[A-Za-z]*o\s+pipefail\b").unwrap());
+static BASH_DOUBLE_BRACKET: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?m)(?:^|[;&|(!]|\b(?:if|elif|while|until|then|do|else)\b)\s*\[\[\s").unwrap());
+static BASH_HERESTRING: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"<<<").unwrap());
+static BASH_PROCSUB: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?:^|[\s;|&(])[<>]\(").unwrap());
+static BASH_BUILTIN: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?m)(?:^|[;&|(])\s*(source|shopt|declare)\s").unwrap());
+
+/// First bash-only syntax form found in `cmd` that fails under POSIX `sh`, or None.
+// Comment (decision): 2026-12-30 (docs/backlog.md): sandbox @RUN_BLOCK runs under sh, so '${PIPESTATUS[0]}' failed with 'Bad substitution' after a 150 s build; naming sh in the header and warning before the run catches bashisms up front without blocking valid commands or changing sandbox.rs
+pub fn sandbox_bashism_hit(cmd: &str) -> Option<&'static str> {
+    let no_sq = strip_shell_quotes(cmd, false);
+    if BASH_PIPESTATUS.is_match(&no_sq) {
+        return Some("PIPESTATUS");
+    }
+    if BASH_ARRAY_EXP.is_match(&no_sq) {
+        return Some("${var[...]}");
+    }
+    let unquoted = strip_shell_quotes(cmd, true);
+    if BASH_PIPEFAIL.is_match(&unquoted) {
+        return Some("set -o pipefail");
+    }
+    if BASH_DOUBLE_BRACKET.is_match(&unquoted) {
+        return Some("[[ ... ]]");
+    }
+    if BASH_HERESTRING.is_match(&unquoted) {
+        return Some("<<<");
+    }
+    if BASH_PROCSUB.is_match(&unquoted) {
+        return Some("<(...) / >(...)");
+    }
+    if let Some(c) = BASH_BUILTIN.captures(&unquoted) {
+        return match c.get(1).map(|m| m.as_str()) {
+            Some("source") => Some("source"),
+            Some("shopt") => Some("shopt"),
+            Some("declare") => Some("declare"),
+            _ => None,
+        };
+    }
+    None
+}
+
 pub const RUN_WRITE_EXT: &str = r"\.(?:cs|py|pyi|ts|tsx|js|jsx|mjs|cjs|vue|svelte|go|rs|java|kt|kts|cpp|cc|cxx|c|h|hpp|swift|dart|php|rb|lua|sh|ps1|gd|html|htm|css|scss|sql)";
 
 // Comment (workaround): regex crate has no lookaround/backreferences; was r"[\"']?([^\s\"'<>|;&()]+" + RUN_WRITE_EXT + r")[\"']?(?![\w.])": the character after is matched as (?:$|[^\w.]) and the search goes on from before it
@@ -328,7 +434,9 @@ fn drain_stream<R: Read + Send + 'static>(stream: Option<R>, buf: Arc<Mutex<Vec<
 
 /// Run one shell command in the workspace with no stdin; print head and tail of its combined output, exit code and time.
 pub fn run_command(cmd: &str, timeout: Option<u64>, shell: &str, explicit: bool) -> Option<RunCode> {
-    print(&format!("\n=== RUN: {} ===", _run_banner(cmd)));
+    // Comment (decision): trust (--trust) never widens @RUN on this machine: a command run outside a sandbox has the user's full rights, so a trusted chat runs either inside the Docker sandbox the user started with its trust, or only the allowlist; a sandbox that cannot run refuses, never falls back to this machine
+    let sandbox = if agent_mode() { trusted_sandbox().filter(truthy) } else { None };
+    print(&format!("\n{}", run_header(cmd, sandbox.is_some())));
     let _place = super::footer_more::hang_place(format!("@RUN {}", _run_banner(cmd)));
     // Comment (workaround): @RUN already runs through a shell, so a nested sh -c "...; e=$?; ...; exit $e" had $? and $e expanded by the outer shell before the inner one ran: e became 0 and exit took the last command's status, which let a failing test pass and its commit land
     if NESTED_SH.is_match(cmd) {
@@ -369,8 +477,11 @@ pub fn run_command(cmd: &str, timeout: Option<u64>, shell: &str, explicit: bool)
         RUN_FAILED.store(true, Ordering::SeqCst);
         return None;
     }
-    // Comment (decision): trust (--trust) never widens @RUN on this machine: a command run outside a sandbox has the user's full rights, so a trusted chat runs either inside the Docker sandbox the user started with its trust, or only the allowlist; a sandbox that cannot run refuses, never falls back to this machine
-    let sandbox = if agent_mode() { trusted_sandbox().filter(truthy) } else { None };
+    if sandbox.is_some() {
+        if let Some(hit) = sandbox_bashism_hit(cmd) {
+            print(&format!("  [SHELL] sandbox @RUN runs under POSIX sh, not bash (found '{}'): bash-only syntax fails in sh (e.g. 'Bad substitution'); rewrite for POSIX sh or wrap in 'bash -c ...' when bash is installed", hit));
+        }
+    }
     let mut online = false;
     let cs = CURRENT_SESSION.lock().unwrap().clone();
     if sandbox.is_some() && desk_proxy_ready(cs.as_deref()) {
@@ -898,5 +1009,31 @@ print(json.dumps({"git": [bool(h.GIT_WRITE_RE.search(c)) for c in d["git"]], "wr
         let bytes = build_ps_script_bytes("PREFIX; ", "Write-Host ok");
         assert!(bytes.starts_with(&[0xEF, 0xBB, 0xBF]));
         assert_eq!(&bytes[3..], b"PREFIX; Write-Host ok\n");
+    }
+
+    #[test]
+    fn sandbox_header_and_bashism_warning() {
+        assert_eq!(run_header("echo hi", false), "=== RUN: echo hi ===");
+        assert_eq!(run_header("echo hi", true), "=== RUN: echo hi [sandbox sh] ===");
+        assert_eq!(run_header("echo a\necho b", true), "=== RUN: echo a (+1 lines) [sandbox sh] ===");
+
+        assert_eq!(sandbox_bashism_hit("cargo build 2>&1 | tee /tmp/b.log\nexit ${PIPESTATUS[0]}"), Some("PIPESTATUS"));
+        assert_eq!(sandbox_bashism_hit("echo \"${PIPESTATUS[0]}\""), Some("PIPESTATUS"));
+        assert_eq!(sandbox_bashism_hit("echo ${arr[0]}"), Some("${var[...]}"));
+        assert_eq!(sandbox_bashism_hit("set -euo pipefail\ncargo test"), Some("set -o pipefail"));
+        assert_eq!(sandbox_bashism_hit("if [[ -f a ]]; then echo ok; fi"), Some("[[ ... ]]"));
+        assert_eq!(sandbox_bashism_hit("if ! [[ -f a ]]; then echo ok; fi"), Some("[[ ... ]]"));
+        assert_eq!(sandbox_bashism_hit("grep x <<< \"$y\""), Some("<<<"));
+        assert_eq!(sandbox_bashism_hit("diff <(ls a) <(ls b)"), Some("<(...) / >(...)"));
+        assert_eq!(sandbox_bashism_hit("source .venv/bin/activate"), Some("source"));
+        assert_eq!(sandbox_bashism_hit("shopt -s globstar"), Some("shopt"));
+        assert_eq!(sandbox_bashism_hit("declare -a xs"), Some("declare"));
+
+        assert_eq!(sandbox_bashism_hit("echo '${PIPESTATUS[0]}'"), None);
+        assert_eq!(sandbox_bashism_hit("python3 -c 'x = [[1, 2]]'"), None);
+        assert_eq!(sandbox_bashism_hit("echo \"${foo:-[bar]}\""), None);
+        assert_eq!(sandbox_bashism_hit("echo \"<<< not a herestring\""), None);
+        assert_eq!(sandbox_bashism_hit("if [ -f a ]; then echo source ok; fi"), None);
+        assert_eq!(sandbox_bashism_hit(". .venv/bin/activate && cargo test"), None);
     }
 }
