@@ -28,6 +28,7 @@ pub const DEFAULT_OUTPUT_CHUNK_BYTES: usize = 32_768;
 pub const MAX_OUTPUT_CHUNK_BYTES: usize = 40_000;
 pub const MAX_LOG_BYTES: usize = 4 * 1024 * 1024;
 pub const MAX_LOG_SAVE_ATTEMPTS: u32 = 3;
+pub const MAX_STATUS_WAIT_MS: u64 = 25_000;
 pub const NETWORK_ALLOWED_JOB: &str = "repo_install";
 
 pub const LABEL_MANAGED: &str = "harness.mcp";
@@ -56,6 +57,10 @@ const SHELL_NAMES: &[&str] = &[
 
 fn default_true() -> bool {
     true
+}
+
+fn is_false(b: &bool) -> bool {
+    !*b
 }
 
 fn default_non_root_user() -> Option<String> {
@@ -205,13 +210,15 @@ pub struct JobStartRequest {
     pub options: BTreeMap<String, serde_json::Value>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct JobStatusRequest {
     pub job_id: String,
     #[serde(default)]
     pub cursor: Option<String>,
     #[serde(default)]
     pub max_bytes: Option<usize>,
+    #[serde(default)]
+    pub wait_ms: Option<u64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -267,7 +274,7 @@ pub struct JobRecord {
     pub container_removed: bool,
     #[serde(default)]
     pub starting: bool,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "is_false")]
     pub check_stdout_json_ok: bool,
 }
 
@@ -286,6 +293,7 @@ pub struct JobStatus {
     pub exit_code: Option<i32>,
     pub started_at_unix_secs: u64,
     pub finished_at_unix_secs: Option<u64>,
+    pub elapsed_ms: u64,
     pub timeout_secs: u64,
     pub error: Option<String>,
     pub output: String,
@@ -1845,14 +1853,13 @@ pub fn job_status(run: &Run, req: &JobStatusRequest) -> Result<JobStatus, JobErr
     job_status_with(run, req, &SystemDocker, now_unix_secs())
 }
 
-/// Poll job status using an explicit `DockerRunner` and clock.
-pub fn job_status_with(
+fn job_status_once(
     run: &Run,
     req: &JobStatusRequest,
     runner: &dyn DockerRunner,
     now_secs: u64,
+    now_ms: u64,
 ) -> Result<JobStatus, JobError> {
-    validate_job_id(&req.job_id)?;
     let rec = {
         let _run_lock = run.lock_for_call("jobs").map_err(JobError::Io)?;
         let rec = load_record(run, &req.job_id)?.ok_or_else(|| JobError::NotFound {
@@ -1868,7 +1875,57 @@ pub fn job_status_with(
         live_trunc,
         req.cursor.as_deref(),
         req.max_bytes,
+        now_ms,
     )
+}
+
+/// Poll job status using an explicit `DockerRunner` and clock.
+pub fn job_status_with(
+    run: &Run,
+    req: &JobStatusRequest,
+    runner: &dyn DockerRunner,
+    now_secs: u64,
+) -> Result<JobStatus, JobError> {
+    validate_job_id(&req.job_id)?;
+    let wait_ms = req.wait_ms.unwrap_or(0);
+    if wait_ms > MAX_STATUS_WAIT_MS {
+        return Err(JobError::InvalidRequest(format!(
+            "wait_ms must be <= {MAX_STATUS_WAIT_MS}"
+        )));
+    }
+    let _ = parse_cursor(req.cursor.as_deref())?;
+
+    let mut status = job_status_once(run, req, runner, now_secs, now_secs.saturating_mul(1000))?;
+    if wait_ms == 0 || status.state.is_terminal() || !status.output.is_empty() {
+        return Ok(status);
+    }
+
+    // Comment (invariant): never hold run.lock_for_call("jobs") across sleep so sibling job_start/status/stop calls stay unblocked.
+    let initial_state = status.state;
+    let started = Instant::now();
+    let budget = Duration::from_millis(wait_ms);
+    loop {
+        let elapsed = started.elapsed();
+        if elapsed >= budget {
+            return Ok(status);
+        }
+        let step = if elapsed < Duration::from_millis(200) {
+            Duration::from_millis(25)
+        } else {
+            Duration::from_millis(200)
+        };
+        std::thread::sleep(step.min(budget.saturating_sub(elapsed)));
+        let after = started.elapsed();
+        let poll_now_secs = now_secs.saturating_add(after.as_secs());
+        let poll_now_ms = now_secs
+            .saturating_mul(1000)
+            .saturating_add(after.as_millis() as u64);
+        status = job_status_once(run, req, runner, poll_now_secs, poll_now_ms)?;
+        if status.state != initial_state || status.state.is_terminal() || !status.output.is_empty()
+        {
+            return Ok(status);
+        }
+    }
 }
 
 /// Stop a running job's container, snapshot its logs, and return final status.
@@ -1944,6 +2001,7 @@ pub fn job_stop_with(
         live_trunc,
         req.cursor.as_deref(),
         req.max_bytes,
+        now_secs.saturating_mul(1000),
     )
 }
 
@@ -2112,7 +2170,7 @@ pub fn tools() -> Vec<serde_json::Value> {
     vec![
         serde_json::json!({
             "name": "job_start",
-            "description": "Start a preconfigured long-running job in an isolated container and return its job_id immediately. Only cataloged job names are allowed; paths must be relative to the run workspace.",
+            "description": "Start a preconfigured long-running job in an isolated container and return its job_id immediately. Only cataloged job names are allowed; paths must be relative to the run workspace. When job.check_stdout_json_ok is true (omitted when false), exit code 0 still fails unless stdout ends with a JSON object having ok: true.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -2149,7 +2207,7 @@ pub fn tools() -> Vec<serde_json::Value> {
         }),
         serde_json::json!({
             "name": "job_status",
-            "description": "Return a job's current state and incremental output since cursor.",
+            "description": "Return a job's current state, elapsed_ms, and incremental output since cursor. Optional wait_ms long-polls up to 25000 ms until new output arrives or the state changes.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -2166,6 +2224,12 @@ pub fn tools() -> Vec<serde_json::Value> {
                         "minimum": 1,
                         "maximum": MAX_OUTPUT_CHUNK_BYTES,
                         "description": "Maximum output bytes to return in this chunk."
+                    },
+                    "wait_ms": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": MAX_STATUS_WAIT_MS,
+                        "description": "Optional long-poll wait in milliseconds (default 0, max 25000); returns immediately on new output or state change."
                     }
                 },
                 "required": ["job_id"],
@@ -2267,7 +2331,7 @@ fn call_job_status(
     runner: &dyn DockerRunner,
     now_secs: u64,
 ) -> Result<serde_json::Value, String> {
-    check_allowed_keys("job_status", args, &["job_id", "cursor", "max_bytes"])?;
+    check_allowed_keys("job_status", args, &["job_id", "cursor", "max_bytes", "wait_ms"])?;
     let req: JobStatusRequest = serde_json::from_value(args.clone())
         .map_err(|e| format!("invalid job_status arguments: {e}"))?;
     let resp = job_status_with(run, &req, runner, now_secs).map_err(|e| e.to_string())?;
@@ -2862,6 +2926,7 @@ fn build_status_response(
     live_truncated: bool,
     cursor: Option<&str>,
     max_bytes: Option<usize>,
+    now_ms: u64,
 ) -> Result<JobStatus, JobError> {
     let (s0, e0) = parse_cursor(cursor)?;
     let budget = max_bytes.unwrap_or(DEFAULT_OUTPUT_CHUNK_BYTES).clamp(1, MAX_OUTPUT_CHUNK_BYTES);
@@ -2871,6 +2936,12 @@ fn build_status_response(
     let mut output = String::with_capacity(stdout.len() + stderr.len());
     output.push_str(&stdout);
     output.push_str(&stderr);
+    let start_ms = rec.started_at_unix_secs.saturating_mul(1000);
+    let end_ms = match rec.finished_at_unix_secs {
+        Some(fin) => fin.saturating_mul(1000),
+        None => now_ms,
+    };
+    let elapsed_ms = end_ms.saturating_sub(start_ms);
     Ok(JobStatus {
         job_id: rec.job_id.clone(),
         job_name: rec.job_name.clone(),
@@ -2879,6 +2950,7 @@ fn build_status_response(
         exit_code: rec.exit_code,
         started_at_unix_secs: rec.started_at_unix_secs,
         finished_at_unix_secs: rec.finished_at_unix_secs,
+        elapsed_ms,
         timeout_secs: rec.timeout_secs,
         error: rec.error.clone(),
         output,

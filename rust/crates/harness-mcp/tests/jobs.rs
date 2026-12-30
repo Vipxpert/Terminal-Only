@@ -8,7 +8,7 @@ use harness_mcp::jobs::{
     DockerOutput, DockerRunner, JobCatalog, JobError, JobStartRequest, JobState, JobStatusRequest,
     JobStopRequest, ReadOnlyMount, LABEL_DEADLINE_UNIX_SECS, LABEL_JOB_ID, LABEL_JOB_NAME,
     LABEL_REQUEST_FP, LABEL_REQUEST_ID, LABEL_RUN_ID, LABEL_TIMEOUT_SECS, MAX_LOG_BYTES,
-    MAX_LOG_SAVE_ATTEMPTS,
+    MAX_LOG_SAVE_ATTEMPTS, MAX_STATUS_WAIT_MS,
 };
 use harness_mcp::run::{Run, RunConfig};
 use serde_json::json;
@@ -704,7 +704,7 @@ fn output_by_cursor_loses_nothing_and_truncates_over_max_log_bytes() {
     for _ in 0..2 {
         let st = job_status_with(
             &run,
-            &JobStatusRequest { job_id: jid.clone(), cursor: cursor.clone(), max_bytes: Some(9) },
+            &JobStatusRequest { job_id: jid.clone(), cursor: cursor.clone(), max_bytes: Some(9), ..Default::default() },
             &docker,
             1060,
         )
@@ -723,7 +723,7 @@ fn output_by_cursor_loses_nothing_and_truncates_over_max_log_bytes() {
     loop {
         let st = job_status_with(
             &run,
-            &JobStatusRequest { job_id: jid.clone(), cursor: cursor.clone(), max_bytes: Some(9) },
+            &JobStatusRequest { job_id: jid.clone(), cursor: cursor.clone(), max_bytes: Some(9), ..Default::default() },
             &docker,
             1290,
         )
@@ -759,7 +759,7 @@ fn output_by_cursor_loses_nothing_and_truncates_over_max_log_bytes() {
     docker.finish_container(&big.job.container_name, 0);
     let st = job_status_with(
         &run,
-        &JobStatusRequest { job_id: big.job.job_id.clone(), cursor: None, max_bytes: Some(128) },
+        &JobStatusRequest { job_id: big.job.job_id.clone(), cursor: None, max_bytes: Some(128), ..Default::default() },
         &docker,
         2010,
     )
@@ -852,7 +852,7 @@ fn stopped_and_expired_jobs_end_and_preserve_logs() {
     docker.append_output(&s2.job.container_name, b"hanging...\n", b"");
     let st_exp = job_status_with(
         &run,
-        &JobStatusRequest { job_id: s2.job.job_id.clone(), cursor: None, max_bytes: None },
+        &JobStatusRequest { job_id: s2.job.job_id.clone(), cursor: None, max_bytes: None, ..Default::default() },
         &docker,
         2035, // timeout is 30s -> deadline 2030
     )
@@ -910,7 +910,7 @@ fn restart_recovers_running_and_orphaned_jobs_preserving_fingerprint() {
 
     let poll1 = job_status_with(
         &run_restarted,
-        &JobStatusRequest { job_id: started.job.job_id.clone(), cursor: None, max_bytes: None },
+        &JobStatusRequest { job_id: started.job.job_id.clone(), cursor: None, max_bytes: None, ..Default::default() },
         &docker,
         1006,
     )
@@ -925,6 +925,7 @@ fn restart_recovers_running_and_orphaned_jobs_preserving_fingerprint() {
             job_id: started.job.job_id.clone(),
             cursor: Some(poll1.next_cursor),
             max_bytes: None,
+            ..Default::default()
         },
         &docker,
         1010,
@@ -1022,7 +1023,7 @@ fn two_runs_never_see_each_others_jobs() {
     assert_eq!(
         job_status_with(
             &run_a,
-            &JobStatusRequest { job_id: b.job.job_id.clone(), cursor: None, max_bytes: None },
+            &JobStatusRequest { job_id: b.job.job_id.clone(), cursor: None, max_bytes: None, ..Default::default() },
             &docker,
             1005,
         )
@@ -1155,7 +1156,7 @@ fn log_save_failure_keeps_container_until_retry_succeeds_or_cap_reached() {
 
     let p1 = job_status_with(
         &run,
-        &JobStatusRequest { job_id: s1.job.job_id.clone(), cursor: None, max_bytes: None },
+        &JobStatusRequest { job_id: s1.job.job_id.clone(), cursor: None, max_bytes: None, ..Default::default() },
         &docker,
         1010,
     )
@@ -1166,7 +1167,7 @@ fn log_save_failure_keeps_container_until_retry_succeeds_or_cap_reached() {
 
     let p2 = job_status_with(
         &run,
-        &JobStatusRequest { job_id: s1.job.job_id.clone(), cursor: None, max_bytes: None },
+        &JobStatusRequest { job_id: s1.job.job_id.clone(), cursor: None, max_bytes: None, ..Default::default() },
         &docker,
         1015,
     )
@@ -1190,7 +1191,7 @@ fn log_save_failure_keeps_container_until_retry_succeeds_or_cap_reached() {
     for attempt in 1..MAX_LOG_SAVE_ATTEMPTS {
         let _ = job_status_with(
             &run,
-            &JobStatusRequest { job_id: s2.job.job_id.clone(), cursor: None, max_bytes: None },
+            &JobStatusRequest { job_id: s2.job.job_id.clone(), cursor: None, max_bytes: None, ..Default::default() },
             &docker,
             2000 + u64::from(attempt),
         )
@@ -1199,7 +1200,7 @@ fn log_save_failure_keeps_container_until_retry_succeeds_or_cap_reached() {
     }
     let final_st = job_status_with(
         &run,
-        &JobStatusRequest { job_id: s2.job.job_id.clone(), cursor: None, max_bytes: None },
+        &JobStatusRequest { job_id: s2.job.job_id.clone(), cursor: None, max_bytes: None, ..Default::default() },
         &docker,
         2010,
     )
@@ -1325,7 +1326,7 @@ fn status_call_during_slow_start_answers_within_one_second() {
     let t0 = Instant::now();
     let st1 = job_status_with(
         &run,
-        &JobStatusRequest { job_id: j1.job.job_id.clone(), cursor: None, max_bytes: None },
+        &JobStatusRequest { job_id: j1.job.job_id.clone(), cursor: None, max_bytes: None, ..Default::default() },
         &docker,
         1006,
     )
@@ -1333,7 +1334,7 @@ fn status_call_during_slow_start_answers_within_one_second() {
     let slow_jid = derive_job_id(&run.id, "req-slow");
     let st2 = job_status_with(
         &run,
-        &JobStatusRequest { job_id: slow_jid.clone(), cursor: None, max_bytes: None },
+        &JobStatusRequest { job_id: slow_jid.clone(), cursor: None, max_bytes: None, ..Default::default() },
         &docker,
         1006,
     )
@@ -1705,7 +1706,7 @@ fn qa_browser_exit_zero_uses_stdout_json_ok_field() {
         docker.finish_container(&started.job.container_name, 0);
         job_status_with(
             &run,
-            &JobStatusRequest { job_id: started.job.job_id, cursor: None, max_bytes: None },
+            &JobStatusRequest { job_id: started.job.job_id, cursor: None, max_bytes: None, ..Default::default() },
             &docker,
             now + 5,
         )
@@ -1725,4 +1726,250 @@ fn qa_browser_exit_zero_uses_stdout_json_ok_field() {
     assert_eq!(missing_st.state, JobState::Failed);
     assert_eq!(missing_st.exit_code, Some(0));
     assert!(missing_st.error.as_deref().is_some_and(|e| e.contains("ok")));
+}
+
+#[test]
+fn running_job_advances_next_cursor_live_and_reports_elapsed_ms() {
+    let tmp = TempDir::new("cursor-live");
+    let run = make_run(&tmp.0, "run-cursor-live");
+    let catalog = make_catalog(&tmp.0);
+    let docker = FakeDocker::new();
+
+    let started = job_start_with(
+        &run,
+        &catalog,
+        &JobStartRequest { request_id: "req-live-cur".into(), job: "repo_build".into(), ..Default::default() },
+        &docker,
+        1000,
+    )
+    .unwrap();
+    let jid = started.job.job_id.clone();
+    let cname = started.job.container_name.clone();
+
+    // Silent running job keeps cursor at 0:0 while elapsed_ms advances.
+    let s0 = job_status_with(
+        &run,
+        &JobStatusRequest { job_id: jid.clone(), ..Default::default() },
+        &docker,
+        1005,
+    )
+    .unwrap();
+    assert_eq!(s0.state, JobState::Running);
+    assert_eq!(s0.next_cursor, "0:0");
+    assert_eq!(s0.output, "");
+    assert_eq!(s0.elapsed_ms, 5_000);
+
+    // As soon as the running container prints stdout/stderr, docker logs is read live and cursor advances.
+    docker.append_output(&cname, b"step1", b"");
+    let s1 = job_status_with(
+        &run,
+        &JobStatusRequest { job_id: jid.clone(), cursor: Some(s0.next_cursor), ..Default::default() },
+        &docker,
+        1007,
+    )
+    .unwrap();
+    assert_eq!(s1.state, JobState::Running);
+    assert_eq!(s1.output, "step1");
+    assert_eq!(s1.next_cursor, "5:0");
+    assert_eq!(s1.elapsed_ms, 7_000);
+
+    docker.append_output(&cname, b"", b"warn");
+    let s2 = job_status_with(
+        &run,
+        &JobStatusRequest { job_id: jid.clone(), cursor: Some(s1.next_cursor), ..Default::default() },
+        &docker,
+        1008,
+    )
+    .unwrap();
+    assert_eq!(s2.state, JobState::Running);
+    assert_eq!(s2.output, "warn");
+    assert_eq!(s2.next_cursor, "5:4");
+    assert_eq!(s2.elapsed_ms, 8_000);
+
+    // Ended job freezes elapsed_ms at finish time.
+    docker.finish_container(&cname, 0);
+    let s3 = job_status_with(
+        &run,
+        &JobStatusRequest { job_id: jid.clone(), cursor: Some(s2.next_cursor.clone()), ..Default::default() },
+        &docker,
+        1012,
+    )
+    .unwrap();
+    assert_eq!(s3.state, JobState::Succeeded);
+    assert_eq!(s3.elapsed_ms, 12_000);
+
+    let s4 = job_status_with(
+        &run,
+        &JobStatusRequest { job_id: jid, cursor: Some(s2.next_cursor), ..Default::default() },
+        &docker,
+        1099,
+    )
+    .unwrap();
+    assert_eq!(s4.elapsed_ms, 12_000);
+}
+
+#[test]
+fn job_status_wait_ms_wakes_early_without_holding_lock_and_bounds_wait() {
+    let tmp = TempDir::new("wait-ms");
+    let run = make_run(&tmp.0, "run-wait");
+    let catalog = make_catalog(&tmp.0);
+    let docker = FakeDocker::new();
+
+    let started = job_start_with(
+        &run,
+        &catalog,
+        &JobStartRequest { request_id: "req-wait-1".into(), job: "repo_build".into(), ..Default::default() },
+        &docker,
+        2000,
+    )
+    .unwrap();
+    let jid = started.job.job_id.clone();
+    let cname = started.job.container_name.clone();
+
+    // Above 25000 ms is refused.
+    assert!(matches!(
+        job_status_with(
+            &run,
+            &JobStatusRequest { job_id: jid.clone(), wait_ms: Some(MAX_STATUS_WAIT_MS + 1), ..Default::default() },
+            &docker,
+            2000,
+        ),
+        Err(JobError::InvalidRequest(_))
+    ));
+
+    // 1. Wakes immediately when new output arrives after cursor.
+    let d_out = docker.clone();
+    let c_out = cname.clone();
+    let writer = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(60));
+        d_out.append_output(&c_out, b"building\n", b"");
+    });
+    let t0 = Instant::now();
+    let st_out = job_status_with(
+        &run,
+        &JobStatusRequest { job_id: jid.clone(), wait_ms: Some(5_000), ..Default::default() },
+        &docker,
+        2000,
+    )
+    .unwrap();
+    let wake_out = t0.elapsed();
+    writer.join().unwrap();
+    assert_eq!(st_out.state, JobState::Running);
+    assert_eq!(st_out.output, "building\n");
+    assert_eq!(st_out.next_cursor, "9:0");
+    assert!(wake_out < Duration::from_secs(2), "waited too long on output: {wake_out:?}");
+
+    // 2. While waiting with wait_ms, sibling calls stay unblocked and state change wakes immediately.
+    let (r_bg, d_bg, j_bg, cur_bg) = (run.clone(), docker.clone(), jid.clone(), st_out.next_cursor.clone());
+    let waiter = std::thread::spawn(move || {
+        let t = Instant::now();
+        let st = job_status_with(
+            &r_bg,
+            &JobStatusRequest { job_id: j_bg, cursor: Some(cur_bg), wait_ms: Some(5_000), ..Default::default() },
+            &d_bg,
+            2001,
+        )
+        .unwrap();
+        (st, t.elapsed())
+    });
+    std::thread::sleep(Duration::from_millis(60));
+    let sib_t0 = Instant::now();
+    let sibling = job_start_with(
+        &run,
+        &catalog,
+        &JobStartRequest { request_id: "req-wait-sib".into(), job: "package_networks".into(), ..Default::default() },
+        &docker,
+        2001,
+    )
+    .unwrap();
+    assert!(
+        sib_t0.elapsed() < Duration::from_secs(1),
+        "sibling job_start blocked while job_status waited"
+    );
+    docker.finish_container(&cname, 0);
+    let (st_done, wake_done) = waiter.join().unwrap();
+    assert_eq!(st_done.state, JobState::Succeeded);
+    assert!(wake_done < Duration::from_secs(2), "waited too long on state change: {wake_done:?}");
+
+    // 3. Silent running job returns once wait_ms elapses, updating elapsed_ms.
+    let t_idle = Instant::now();
+    let st_idle = job_status_with(
+        &run,
+        &JobStatusRequest { job_id: sibling.job.job_id, wait_ms: Some(80), ..Default::default() },
+        &docker,
+        2001,
+    )
+    .unwrap();
+    let idle_dur = t_idle.elapsed();
+    assert_eq!(st_idle.state, JobState::Running);
+    assert_eq!(st_idle.output, "");
+    assert!(idle_dur >= Duration::from_millis(60) && idle_dur < Duration::from_secs(2), "{idle_dur:?}");
+    assert!(st_idle.elapsed_ms >= 60, "expected elapsed_ms >= 60, got {}", st_idle.elapsed_ms);
+}
+
+#[test]
+fn check_stdout_json_ok_omitted_when_false_and_tools_expose_wait_ms() {
+    let tmp = TempDir::new("json-ok-flag");
+    let run = make_run(&tmp.0, "run-flag");
+    let repo_dir = tmp.0.join("repo");
+    fs::create_dir_all(&repo_dir).unwrap();
+    fs::write(run.root.join("plan.json"), "{}").unwrap();
+    fs::write(run.root.join("page.html"), "<html/>").unwrap();
+    RunConfig {
+        goal: None,
+        edit_scope: None,
+        adjustment_prompt: None,
+        layers_dir: None,
+        stack: None,
+        repo: true,
+        repo_dir: Some(repo_dir),
+        checks: BTreeMap::new(),
+    }
+    .save(&run)
+    .unwrap();
+
+    let catalog = JobCatalog::hala_pla_catalog("hala-pla-worker:latest");
+    save_run_catalog(&run, &catalog).unwrap();
+    let docker = FakeDocker::new();
+
+    let rb = call_with(
+        &run,
+        "job_start",
+        &json!({
+            "request_id": "req-rb-flag",
+            "job": "repo_build",
+            "paths": { "plan": "plan.json", "out_dir": "out" }
+        }),
+        &docker,
+        1000,
+    )
+    .unwrap()
+    .unwrap();
+    assert!(
+        !rb["job"].as_object().unwrap().contains_key("check_stdout_json_ok"),
+        "check_stdout_json_ok must be omitted when false: {rb}"
+    );
+
+    let qa = call_with(
+        &run,
+        "job_start",
+        &json!({
+            "request_id": "req-qa-flag",
+            "job": "qa_browser",
+            "paths": { "page": "page.html", "screenshot_dir": "shots" }
+        }),
+        &docker,
+        1001,
+    )
+    .unwrap()
+    .unwrap();
+    assert_eq!(qa["job"]["check_stdout_json_ok"], json!(true));
+
+    let list = tools();
+    let start_tool = list.iter().find(|t| t["name"] == "job_start").unwrap();
+    assert!(start_tool["description"].as_str().unwrap().contains("check_stdout_json_ok"));
+    let status_tool = list.iter().find(|t| t["name"] == "job_status").unwrap();
+    let wait_prop = &status_tool["inputSchema"]["properties"]["wait_ms"];
+    assert_eq!(wait_prop["minimum"], json!(0));
+    assert_eq!(wait_prop["maximum"], json!(MAX_STATUS_WAIT_MS));
 }
