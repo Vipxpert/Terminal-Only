@@ -290,7 +290,8 @@ static LOOKS_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^\^|\$$|\.\*|\|
 
 /// Lines containing a text (case-insensitive) or matching a /regex/, optionally limited to paths after '| in'.
 pub fn run_grep(arg: &str) {
-    let (arg, depth, vf) = split_search_modifiers(arg);
+    let (arg, why) = crate::engine::r3::duty::split_why(arg);
+    let (arg, depth, vf) = split_search_modifiers(&arg);
     // Comment (decision): '@GREP text | /file', written like @PROBE, searched the whole project for the text 'text | /file'; a last part that is a file of this project is where to search
     let named = || arg.rsplit_once(" | ").filter(|(_, f)| { let f = f.trim().trim_start_matches('/'); !f.is_empty() && std::path::Path::new(f).is_file() });
     let (text, flt) = arg.rsplit_once(" | in ").or_else(named).unwrap_or((arg.as_str(), ""));
@@ -299,6 +300,18 @@ pub fn run_grep(arg: &str) {
     if text.is_empty() {
         print("  [WARNING] @GREP needs a text or /regex/");
         return;
+    }
+    // Comment (decision): only a search limited to named files or folders is held; a search of the whole project or of a glob reads no one area
+    let fl = flt.trim();
+    if !fl.is_empty() && !fl.contains('*') && !fl.to_lowercase().starts_with("re:") {
+        for one in fl.split(',').map(str::trim).filter(|o| !o.is_empty()) {
+            if let Some((held, note)) = crate::engine::r3::duty::read_hold(one, &why) {
+                print(&note);
+                if held {
+                    return;
+                }
+            }
+        }
     }
     let mr = SLASHED.captures(text);
     let built = match &mr {
