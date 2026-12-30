@@ -124,6 +124,7 @@ pla's drafts are committed (PM-841, f35f6537): the owner's steps in plain words,
 
 - Pressing k on a review ends the trust of the leader and of all its workers; two of them stopped in the middle of tested work. The review should say so before the key, or the workers' trust should outlast it.
 - A compaction in the middle of a refused script costs about ten runs: the rules come in five or six parts, and @REDO cannot drop a @TEXT_REPLACE ('@DROP @FILE' matches only @FILE blocks).
+- A desk request that wakes a worker blocks the desk tab: the script with @DELEGATE and @MESSAGE (S-12911) had printed all it had to say after a few seconds, but stays RUNNING while the resumed worker lives, 7 minutes and more, and the review of the next round waits QUEUED behind it. The footer even tells the user to stop it with e. Likely cause, not proven: the worker started from there inherits the output pipe, so the tab waits for its end. Wanted: a worker woken from the desk tab is started fully apart, and the request ends with its own script. Test: such a request ends within seconds while the worker goes on.
 - @RETURN gives back everything; it should take file names.
 - The TEAM CHECK answered 'solo' for a bug the owner reported, so the leader read the code itself; the owner: "You're probing again". A bug report should first name a worker for the reading.
 
