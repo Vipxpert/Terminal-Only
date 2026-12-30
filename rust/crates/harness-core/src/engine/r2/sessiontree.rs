@@ -157,6 +157,22 @@ pub fn _foot_others(_why: &str) -> Value {
     json!(format!("OTHER SESSIONS: {} ({} active): {}{}{}{}", others.len(), active, names, unc, peer_list, gl))
 }
 
+/// Whether the owner talks to this session directly: a chat of its own took it up, and it is no background worker of a leader.
+pub fn own_chat(rec: &Value) -> bool {
+    !truthy(vget(rec, "unclaimed")) && !truthy(vget(rec, "swarm")) && ["host_session_id", "link", "claimed_at"].iter().any(|k| truthy(vget(rec, k)))
+}
+
+/// Who set this session up, when that is another session.
+pub fn set_up_by(name: &str, rec: &Value) -> Option<String> {
+    Some(vtext(vget(rec, "created_by"))).filter(|p| !p.is_empty() && p != name)
+}
+
+/// The session this one stands under in the tree, or None when it stands directly under the owner.
+pub fn tree_parent(name: &str, rec: &Value) -> Option<String> {
+    // Comment (decision): owner 2026-12-29 (N100): "the chat that has a chat interface would always be the one that connect direct to me in the tree node"; until then a chat stood under whoever set it up, and the owner took their silent review chat for the busy background worker beside it
+    if own_chat(rec) { None } else { set_up_by(name, rec) }
+}
+
 /// The sessions as a tree, from the registry alone: [(depth, name, record, note)] in drawing order.
 pub fn session_tree(reg: &Value) -> Vec<(usize, String, Value, String)> {
     // Comment (decision): owner 2026-12-15: the split tree is drawn by code from sessions.json, never written by a chat, so it cannot drift from what the harness enforces
@@ -166,8 +182,8 @@ pub fn session_tree(reg: &Value) -> Vec<(usize, String, Value, String)> {
     let mut kids: HashMap<String, Vec<String>> = HashMap::new();
     let mut roots: Vec<String> = vec![];
     for n in &names {
-        let p = vtext(vget(&o[n], "created_by"));
-        if !p.is_empty() && p != *n && vget(reg, &p).is_object() {
+        let p = tree_parent(n, &o[n]).unwrap_or_default();
+        if !p.is_empty() && vget(reg, &p).is_object() {
             kids.entry(p).or_default().push(n.clone());
         } else {
             roots.push(n.clone());
@@ -183,8 +199,11 @@ pub fn session_tree(reg: &Value) -> Vec<(usize, String, Value, String)> {
     fn walk(n: &str, depth: usize, reg: &Value, kids: &HashMap<String, Vec<String>>, newest: &dyn Fn(&[String]) -> Vec<String>, seen: &mut HashSet<String>, out: &mut Vec<(usize, String, Value, String)>) {
         seen.insert(n.to_string());
         let rec = vget(reg, n).clone();
-        let p = vtext(vget(&rec, "created_by"));
-        let note = if !p.is_empty() && p != n && !vget(reg, &p).is_object() { format!("split off by {p}, which has ended") } else { String::new() };
+        let note = match set_up_by(n, &rec) {
+            Some(p) if own_chat(&rec) => format!("set up by {p}"),
+            Some(p) if !vget(reg, &p).is_object() => format!("split off by {p}, which has ended"),
+            _ => String::new(),
+        };
         out.push((depth, n.to_string(), rec, note));
         for k in newest(kids.get(n).map(|v| v.as_slice()).unwrap_or(&[])) {
             if !seen.contains(&k) {
@@ -367,7 +386,7 @@ pub fn session_tree_one(reg: &Value, name: &str, current: Option<&str>, now_t: O
     let Some(nd) = find(d["tree"].as_array().map(|a| a.as_slice()).unwrap_or(&[]), name) else {
         return vec![format!("no session named {name} (@SESSIONS tree lists them)")];
     };
-    let parent = vtext(vget(vget(reg, name), "created_by"));
+    let parent = tree_parent(name, vget(reg, name)).unwrap_or_default();
     let at = py_float(&nd["at"]);
     let join_s = |v: &Value| v.as_array().map(|a| a.iter().map(vstr).collect::<Vec<_>>().join(", ")).unwrap_or_default();
     let or_d = |s: String, d: &str| if s.is_empty() { d.to_string() } else { s };
@@ -437,6 +456,17 @@ mod tests {
         let t: Vec<(usize, String)> = session_tree(&reg).into_iter().map(|(d, n, _, _)| (d, n)).collect();
         assert_eq!(t, vec![(0, "d".into()), (0, "a".into()), (1, "b".into()), (1, "c".into())]);
         assert_eq!(session_tree(&reg)[0].3, "split off by gone, which has ended");
+        // the owner's rule of 2026-12-29: a chat they talk to stands under them, whoever set it up; a background worker, and one no chat has taken up, stay under who set them up
+        let reg = json!({
+            "lead": {"last_active": 9.0, "host_session_id": "h1"},
+            "review": {"created_by": "lead", "last_active": 8.0, "host_session_id": "h2"},
+            "manual": {"created_by": "lead", "last_active": 7.0, "claimed_at": 5.0},
+            "worker": {"created_by": "lead", "last_active": 6.0, "host_session_id": "h3", "swarm": {"host": "antigravity"}},
+            "waiting": {"created_by": "lead", "last_active": 5.0, "unclaimed": true, "claimed_at": 1.0}
+        });
+        let t: Vec<(usize, String, String)> = session_tree(&reg).into_iter().map(|(d, n, _, note)| (d, n, note)).collect();
+        let row = |d: usize, n: &str, note: &str| (d, n.to_string(), note.to_string());
+        assert_eq!(t, vec![row(0, "lead", ""), row(1, "worker", ""), row(1, "waiting", ""), row(0, "review", "set up by lead"), row(0, "manual", "set up by lead")]);
         assert_eq!(session_tree_age(40.0), "40s");
         assert_eq!(session_tree_age(720.0), "12m");
         assert_eq!(session_tree_age(3.0 * 3600.0), "3h");

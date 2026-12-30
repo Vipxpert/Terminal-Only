@@ -82,6 +82,29 @@ pub fn block_end(lines: &[String], i: usize) -> Option<usize> {
     (lines[next].trim() == "@END_MESSAGE").then_some(next)
 }
 
+/// A one-line message and the lines of text right under it, as one message; its options may close the first line or the last. -> (the argument, the index of its last line), or None when no text follows.
+// Comment (decision): 2026-12-29: a review of 12 findings was sent without @END_MESSAGE, so only its first line went out and the rest was named as stray lines; text under a message can only be meant for it, so it goes along, up to the next directive
+pub fn with_text_below(arg: &str, lines: &[String], i: usize) -> Option<(String, usize)> {
+    let below = lines.get(i + 1..)?;
+    let end = below.iter().position(|l| l.starts_with('@')).unwrap_or(below.len());
+    let last = below[..end].iter().rposition(|l| !l.trim().is_empty())?;
+    // Comment (constraint): lines starting with '#' alone are a script's own comments, so they join only a message that goes on in plain text
+    if below[..=last].iter().all(|l| l.trim().is_empty() || l.starts_with('#')) {
+        return None;
+    }
+    let first = message_parts(arg);
+    let mut opts = String::new();
+    if let Some((how, secs)) = &first.wait {
+        opts = format!(" | wait {how}{}", secs.as_ref().map_or(String::new(), |s| format!(" {s}")));
+    }
+    if first.behind_ok {
+        opts.push_str(" | behind ok");
+    }
+    let body: Vec<String> = std::iter::once(first.text).chain(below[..=last].iter().cloned()).collect();
+    let end_marker = below.get(end).is_some_and(|l| l.trim() == "@END_MESSAGE");
+    Some((block_arg(&first.to, &body, &opts), if end_marker { i + 1 + end } else { i + 1 + last }))
+}
+
 /// A message's text in the footer: its first line after the header, every further line indented under it with its own indentation, bars and empty lines kept; past `max` lines it folds and says how much is hidden and how to open it.
 // Comment (decision): leader PM-463: a several-line message printed raw started its lines at the footer's left edge, where they read as harness lines (an '=== ' or '@RUN' line of a quoted script); the indent keeps them inside the message
 pub fn footer_text(text: &str, id: &str, max: usize) -> String {
@@ -122,6 +145,23 @@ mod tests {
         assert!(plain.iter().any(|l| l == "        let f = |a| a;") && plain.iter().any(|l| l == "    @RUN echo inside"), "{plain:#?}");
         assert!(plain.iter().any(|l| l.contains("a message of 3 line(s)")), "{plain:#?}");
         assert_eq!(plain.iter().filter(|l| l.contains("RUNS ON THIS COMPUTER")).count(), 1, "only the @RUN outside the message runs: {plain:#?}");
+    }
+
+    #[test]
+    fn text_under_a_one_line_message_goes_along_and_a_directive_ends_it() {
+        let lines = |s: &str| s.split('\n').map(String::from).collect::<Vec<_>>();
+        let s = lines("@MESSAGE lead | 12 findings: | wait none\n1. | a bar\n\n# heading\n2. two\n\n@RUN ls");
+        let (arg, last) = with_text_below("lead | 12 findings: | wait none", &s, 0).unwrap();
+        let m = message_parts(&arg);
+        assert_eq!((m.to.as_str(), m.text.as_str(), last), ("lead", "12 findings:\n1. | a bar\n\n# heading\n2. two", 4));
+        assert_eq!(m.wait, Some(("none".into(), None)));
+        let s = lines("@MESSAGE lead | first\nsecond | wait ack 30\n@END_MESSAGE\n@RUN ls");
+        let (arg, last) = with_text_below("lead | first", &s, 0).unwrap();
+        let m = message_parts(&arg);
+        assert_eq!((m.text.as_str(), m.wait, last), ("first\nsecond", Some(("ack".into(), Some("30".into()))), 2));
+        for alone in ["@MESSAGE lead | hi\n@RUN ls\nstray", "@MESSAGE lead | hi\n\n# a comment\n@RUN ls", "@MESSAGE lead | hi"] {
+            assert_eq!(with_text_below("lead | hi", &lines(alone), 0), None, "{alone}");
+        }
     }
 
     #[test]

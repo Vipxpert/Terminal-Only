@@ -82,6 +82,12 @@ pub fn registered_anywhere(session: &str) -> Option<String> {
     if hits.len() == 1 { Some(hits.remove(0).1) } else { None }
 }
 
+/// The refusal for a project folder that exists but can not be entered.
+fn cannot_enter(full: &str, e: &std::io::Error) -> String {
+    let why = if e.kind() == std::io::ErrorKind::PermissionDenied { "permission denied: the app or its sandbox may not enter it".to_string() } else { e.to_string() };
+    format!("workspace folder cannot be opened: {} ({}) -> tell the user: open that folder as its own project in the app; nothing was run", full, why)
+}
+
 /// chdir into the project a script names. Returns an error message, or '' on success (Python's None).
 pub fn enter_workspace(path: Option<&str>) -> String {
     let Some(path) = path.filter(|p| !p.is_empty()) else {
@@ -92,8 +98,9 @@ pub fn enter_workspace(path: Option<&str>) -> String {
     if !Path::new(&full).is_dir() {
         return format!("workspace folder does not exist: {}", full);
     }
-    if std::env::set_current_dir(&full).is_err() {
-        panic!("OSError: cannot chdir to {}", full);
+    // Comment (decision): owner 2026-12-29 (backlog): an app whose sandbox may not enter the folder got a bare OSError; the refusal says what the owner can do
+    if let Err(e) = std::env::set_current_dir(&full) {
+        return cannot_enter(&full, &e);
     }
     // Comment (invariant): a .git folder counts only with a HEAD inside it (or as a file, for a worktree); a folder holding only harness state is no repository, and every git command would fail in it
     set_mode(if os_path_isfile(&os_path_join(&[".git", "HEAD"])) || os_path_isfile(".git") { "git" } else { "nogit" });
@@ -113,5 +120,7 @@ mod tests {
         assert_eq!(expanduser("a/~b"), "a/~b");
         assert!(enter_workspace(None).starts_with("missing '@WORKSPACE <project folder>' line"));
         assert!(enter_workspace(Some("/no/such/dir/r4")).starts_with("workspace folder does not exist: "));
+        let refused = cannot_enter("/p", &std::io::Error::from(std::io::ErrorKind::PermissionDenied));
+        assert!(refused.contains("/p") && refused.contains("open that folder as its own project") && !refused.contains("OSError"));
     }
 }

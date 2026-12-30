@@ -228,7 +228,7 @@ pub fn swarm_launch(reg: &mut Value, me: &str, name: &str, aim: &str, brief: &st
         println!("  [WORKER NOT STARTED] {name}: {exe} could not start ({}); its session, worktree and branch are set up: close it with @SESSION_END {name}", py_str(vget(&entry, "error")));
         return;
     }
-    println!("  [WORKER {}] {name} on {host}{}{} (process {}) in {wt_path}, branch {wt_branch}: it claims session {name} itself and reports to you with @MESSAGE; its output goes to {log}; close it with @SESSION_END {name}", if resume.is_empty() { "OPENED" } else { "REOPENED" }, model.map_or(String::new(), |m| format!(", model {m}")), if resume.is_empty() { "" } else { ", in the chat it had before" }, py_int(&entry["pid"]));
+    println!("  [WORKER {}] {name} on {host}{}{} (process {}) in {wt_path}, branch {wt_branch}: it claims session {name} itself and reports to you with @MESSAGE; it runs in the background and is no chat in the app, so tell the user that, and that its own window shows it; its output goes to {log}; close it with @SESSION_END {name}", if resume.is_empty() { "OPENED" } else { "REOPENED" }, model.map_or(String::new(), |m| format!(", model {m}")), if resume.is_empty() { "" } else { ", in the chat it had before" }, py_int(&entry["pid"]));
     // Comment (workaround): Python names its own file (__file__); the Rust program names itself
     let me_file = std::env::current_exe().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default();
     println!("  [WATCH] {name}: {}{}", if truthy(vget(&entry, "watch_pid")) { "a window on the user's screen shows each script it sends and the harness's answer".to_string() } else { format!("the user can watch it with: python \"{me_file}\" --workspace \"{}\" --swarm-watch {name}", abspath(".")) },

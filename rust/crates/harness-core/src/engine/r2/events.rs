@@ -194,6 +194,19 @@ pub fn announce_scope_changes(me: &str, ack: bool) -> Result<(), String> {
     Ok(())
 }
 
+/// A session's name as its checkpoint branch spells it: what a branch name can not hold becomes '-'.
+pub fn branch_spelling(session: &str) -> String {
+    static NONWORD: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| regex::Regex::new(r"[^\w.-]+").unwrap());
+    NONWORD.replace_all(session, "-").into_owned()
+}
+
+/// Whether the checkpoint branch part `name` belongs to session `cur`, under its present name or one it had before.
+// Comment (decision): 2026-12-29: 'cli-leader+developer' could not commit on its own checkpoint 'trust/cli-leader-developer-...'; the branch's spelling counts as its own, unless another session really has that name
+fn owns_checkpoint(reg: &Value, cur: &str, name: &str) -> bool {
+    let named = |n: &str| n == name || (branch_spelling(n) == name && !vget(reg, name).is_object());
+    named(cur) || vget(vget(reg, cur), "aliases").as_array().is_some_and(|a| a.iter().filter_map(|n| n.as_str()).any(named))
+}
+
 /// A refusal reason if CURRENT_SESSION should not commit/push on branch, else ''.
 pub fn session_branch_mismatch(branch: &str) -> String {
     let cur = CURRENT_SESSION.lock().unwrap().clone().filter(|c| !c.is_empty());
@@ -204,15 +217,14 @@ pub fn session_branch_mismatch(branch: &str) -> String {
     if let Some(c) = regex::Regex::new(r"^trust/(.+)-\d{8}-\d{6}$").unwrap().captures(branch) {
         // Comment (decision): 2026-12-28: a session renamed on its owner's y could no longer commit on its own checkpoint, which keeps the name it was made under; the older names in its record are its own
         let reg = load_json(Path::new(&sessions_path()), json!({}));
-        let own_before = vget(vget(&reg, &cur), "aliases").as_array().is_some_and(|a| a.iter().any(|n| n.as_str() == Some(&c[1])));
-        if c[1] != cur && !own_before {
+        if !owns_checkpoint(&reg, &cur, &c[1]) {
             return format!("session '{cur}' cannot write to another session's trusted checkpoint branch '{branch}'");
         }
         return String::new();
     }
     let reg = load_json(Path::new(&sessions_path()), json!({}));
     let expected = or_empty(vget(vget(&reg, &cur), "branch"));
-    if !expected.is_empty() && expected != branch && !expected.starts_with(&format!("trust/{cur}-")) {
+    if !expected.is_empty() && expected != branch && !expected.starts_with(&format!("trust/{}-", branch_spelling(&cur))) {
         return format!("session '{cur}' expects branch '{expected}', but HEAD is on '{branch}'");
     }
     String::new()
@@ -419,6 +431,19 @@ pub fn log_event(mut event: Value) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_session_owns_its_checkpoint_however_the_branch_spells_it() {
+        let reg = json!({"a-lead+dev": {"aliases": ["old+name"]}, "b": {}});
+        assert!(owns_checkpoint(&reg, "a-lead+dev", "a-lead-dev"));
+        assert!(owns_checkpoint(&reg, "a-lead+dev", "old-name"));
+        assert!(owns_checkpoint(&reg, "b", "b"));
+        assert!(!owns_checkpoint(&reg, "b", "a-lead-dev"));
+        // Another session really named a-lead-dev keeps its own branch.
+        let both = json!({"a-lead+dev": {}, "a-lead-dev": {}});
+        assert!(!owns_checkpoint(&both, "a-lead+dev", "a-lead-dev"));
+        assert!(owns_checkpoint(&both, "a-lead-dev", "a-lead-dev"));
+    }
 
     #[test]
     fn small_helpers() {

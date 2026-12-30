@@ -216,11 +216,44 @@ pub fn on_end(ending: &str, named: Option<&str>) {
     }
 }
 
-/// The owner's y moved the duty to `to` (takes state_lock itself).
-pub fn apply_move(to: &str) {
-    let Some(_lock) = lock_unless_held("git_holder_move") else { return };
+/// Moves the shared git duty in `state` from `old` to `new`, only when `old` currently holds it; keeps its `since` and `by`. -> whether it moved.
+pub fn rename_holder(state: &mut Value, old: &str, new: &str) -> bool {
+    if old.is_empty() || new.is_empty() || old == new || holder(state).as_deref() != Some(old) {
+        return false;
+    }
+    if let Some(o) = state.get_mut(KEY).and_then(Value::as_object_mut) {
+        o.insert("session".into(), json!(new));
+        return true;
+    }
+    false
+}
+
+/// Hook for a session rename (`old` -> `new`): moves the shared git duty on disk only when `old` held it. -> whether it moved.
+pub fn on_rename(old: &str, new: &str) -> bool {
+    if g(&MODE) != "git" || old.is_empty() || new.is_empty() || old == new {
+        return false;
+    }
+    let Some(_lock) = lock_unless_held("git_holder_rename") else { return false };
+    let mut st = load();
+    if !rename_holder(&mut st, old, new) {
+        return false;
+    }
+    if let Some(rec) = record(&st) {
+        store_unlocked(&rec);
+        return true;
+    }
+    false
+}
+
+/// The owner's y moved the duty to `to` (takes state_lock itself). -> whether the state lock was acquired and the move saved.
+pub fn apply_move(to: &str) -> bool {
+    let Some(_lock) = lock_unless_held("git_holder_move") else {
+        println!("  [GIT HOLDER NOT MOVED] could not take the state lock to move the shared git duty to {to}");
+        return false;
+    };
     store_unlocked(&make(to, "owner", now()));
     println!("  [GIT HOLDER] {} now holds the shared git duty (moved by the owner)", to);
+    true
 }
 
 /// `me` asks for the duty: manual chat asks [y/N] at the terminal, auto-shell names the desk option; -> Ok(true) when it moved or is held.
@@ -234,8 +267,11 @@ pub fn take(reg: &Value, me: &str, explicit: bool) -> Result<bool, String> {
             }
             let ans = ask_line(&q).unwrap_or_default();
             if ans.trim().eq_ignore_ascii_case("y") || ans.trim().eq_ignore_ascii_case("yes") {
-                apply_move(me);
-                Ok(true)
+                if apply_move(me) {
+                    Ok(true)
+                } else {
+                    Err("could not take the state lock to move the shared git duty".into())
+                }
             } else {
                 Err("the owner did not move the git duty".into())
             }
@@ -567,7 +603,7 @@ pub fn git_holder_cli() -> Result<(), String> {
     let roster = load_json(Path::new(&super::swarm::swarm_path()), json!({}));
     match move_problem(&reg, &roster, &name) {
         Some(why) => println!("GIT HOLDER NOT MOVED: {why}"),
-        None => apply_move(&name),
+        None => { let _ = apply_move(&name); }
     }
     Ok(())
 }
@@ -813,5 +849,36 @@ mod tests {
         assert!(short[1].contains("h holds") && short[1].contains("1 other session(s)") && short[1].contains("3 file(s)"));
         assert!(shorten_rows(&rows, &reg, "h", Some("h")).is_none());
         assert!(shorten_rows(&rows, &json!({"me": {}}), "me", Some("h")).is_none());
+    }
+
+    #[test]
+    fn rename_moves_the_shared_git_duty_only_when_the_renamed_session_held_it() {
+        let mut st = json!({KEY: make("old-lead", "first", 42.0)});
+        assert!(rename_holder(&mut st, "old-lead", "new-lead"));
+        assert_eq!(holder(&st).as_deref(), Some("new-lead"));
+        assert_eq!(st[KEY]["since"], json!(42.0));
+        assert_eq!(st[KEY]["by"], json!("first"));
+
+        assert!(!rename_holder(&mut st, "other", "other-2"), "another session's rename never steals the duty");
+        assert_eq!(holder(&st).as_deref(), Some("new-lead"));
+
+        let mut empty = json!({});
+        assert!(!rename_holder(&mut empty, "old", "new"));
+        assert!(holder(&empty).is_none());
+
+        let mut handed = json!({KEY: {"session": "", "since": 10.0, "by": "handed", "from": "old"}});
+        assert!(!rename_holder(&mut handed, "old", "new"));
+        assert!(holder(&handed).is_none());
+    }
+
+    #[test]
+    fn git_holder_directive_always_reports_what_happened_or_why_not() {
+        assert!(!holder_line(Some("lead"), "w1").trim().is_empty());
+        assert!(!holder_line(Some("w1"), "w1").trim().is_empty());
+        assert!(!holder_line(None, "w1").trim().is_empty());
+        assert!(take_line(Ok(true), true, "w1").contains("[GIT HOLDER] w1 holds"));
+        assert!(take_line(Err("the owner moves the git duty: send '@DESK --git-holder w1'".into()), false, "w1").contains("@DESK --git-holder w1"));
+        assert!(holder_directive("bogus", "w1").contains("[GIT HOLDER"));
+        assert!(holder_directive("take", "").contains("[GIT HOLDER"));
     }
 }

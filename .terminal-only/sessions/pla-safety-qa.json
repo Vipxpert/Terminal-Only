@@ -1,0 +1,21 @@
+{
+ "name": "pla-safety-qa",
+ "owner": "vipxpert3721@gmail.com",
+ "machine": "Vipxpert",
+ "status": "active",
+ "aim": "safety review of the pla remote server, reading only",
+ "brief": "Owner, 2026-12-29: \"would you lie antiraity to take prt n this?\" You are that Antigravity chat, a second pair of eyes. GOAL: find what an outside chat holding one run's token could do that it should not. READ: docs/specs/mcp-worker.md first, then rust/crates/harness-mcp/src/http.rs, admin.rs, run.rs, then jobs.rs. LOOK FOR: leaving the run's folder (.., links, Windows reparse points, device names, races between check and use), reaching another run, tokens stored or printed in clear or still valid after a run ends, the order of the Host, Origin, token, rate and size checks, docker arguments a caller can influence, locks that can hang. DECISIONS: GET and DELETE on /mcp give 401 without a token and 405 with one; all four tool modules are hooked into http.rs; tool calls run in spawn_blocking. These changes are in the folder but not committed. LIMITS: drive E: is full, so change no file, start no build, test or Docker run, commit nothing. RESULT: findings by severity, each with file, line, how it is abused and the smallest fix; say plainly when a file is clean. Send them with @MESSAGE cli-redesign. LEFT: the whole review.",
+ "created_by": "cli-redesign",
+ "role": "advisor",
+ "roles": [
+  "advisor",
+  "worker"
+ ],
+ "lens": "qa",
+ "link": "",
+ "head": "5ba4bb970e23c57cd5236a7b368d70fe3521df42",
+ "branch": "trust/cli-redesign-20261229-200952",
+ "dirty_files": 0,
+ "updated_at": 1798550873.5267448,
+ "job": "qa"
+}

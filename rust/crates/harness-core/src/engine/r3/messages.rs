@@ -66,6 +66,10 @@ pub fn settle_deliveries(cut: &[String]) {
 }
 
 fn mark_now(me: &str, ids: &[String]) {
+    // Comment (constraint): N094: a background @WAIT_MSG inbox run's output is hidden from the chat on hosts like Claude Code, so its own footer must not mark messages delivered before the wake-up hook or next run delivers them
+    if crate::engine::r2::advisors::INBOX_WAITED.load(std::sync::atomic::Ordering::SeqCst) {
+        return;
+    }
     let Ok(_lock) = state_lock("mark_messages_delivered") else { return };
     let mut store = load_json(Path::new(&messages_path()), json!({"seq": 0, "msgs": []}));
     let mut changed = false;

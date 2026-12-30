@@ -202,6 +202,9 @@ pub fn parse_payload(txt: &str) -> Map<String, Value> {
                             arg = crate::engine::r3::msgtext::block_arg(&to, &lines[i + 1..j], &opts);
                             i = j;
                         }
+                    } else if let Some((whole, last)) = crate::engine::r3::msgtext::with_text_below(&arg, &lines, i) {
+                        arg = whole;
+                        i = last;
                     }
                 }
                 push(&mut p, "msgs", step_if.map_or_else(|| json!([kind, arg]), |s| json!([kind, arg, s])));
