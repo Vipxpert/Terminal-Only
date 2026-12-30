@@ -464,3 +464,22 @@ pub fn check_rule(rule: &Value, where_label: &str, schema: &RuleSchema) -> Vec<S
     check_exits("the rule", obj.get("exits"));
     out
 }
+
+// Comment (decision): owner 2026-12-29 ("layered content needs a variable injection", docs/specs/duty-split.md): a layer's text may name {{name}}, filled in only when it prints, so the rule itself, its hash and the layer a session stands at never change with the value
+/// A layer's text with each {{name}} the host knows filled in; a name the host does not know stays as written.
+pub fn fill_vars(text: &str, var: &dyn Fn(&str) -> Option<String>) -> String {
+    static VAR_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\{\{([\w-]+)\}\}").unwrap());
+    VAR_RE.replace_all(text, |c: &regex::Captures| var(&c[1]).unwrap_or_else(|| c[0].to_string())).into_owned()
+}
+
+#[cfg(test)]
+mod fill_vars_tests {
+    use super::fill_vars;
+
+    #[test]
+    fn known_names_are_filled_and_unknown_ones_stay() {
+        let var = |n: &str| (n == "holders").then(|| "dev has /a.rs".to_string());
+        assert_eq!(fill_vars("ask {{holders}}; {{other}} stays", &var), "ask dev has /a.rs; {{other}} stays");
+        assert_eq!(fill_vars("no names", &var), "no names");
+    }
+}

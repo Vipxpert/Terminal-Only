@@ -360,6 +360,77 @@ pub fn job_hint(name: &str, aim: &str) -> Option<&'static str> {
     from(&n).or_else(|| from(&a))
 }
 
+/// The signal that holds while work this session handed out is still held by another session.
+pub const DUTY_SIGNAL: &str = "duty:handed-out";
+
+/// One handed-out part as the origin's don't-do names it: who holds it, its role and that role's own L1 Duty text, the files and the tasks.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Holder {
+    pub name: String,
+    pub role: String,
+    pub duty: String,
+    pub paths: Vec<String>,
+    pub tasks: Vec<String>,
+}
+
+// Comment (decision): owner 2026-12-30 (docs/specs/duty-split.md): only files or duties really handed out count, and when they come back the "please do" returns by itself, so a hand-out whose files the holder no longer holds (@RETURN), or whose holder's role was handed on or ended, is no longer held
+/// What session record `rec` handed out that another session still holds, one Holder per session.
+pub fn duty_holders(rec: &Value, reg: &Value, roster: &Value, defs: &[DutyDef]) -> Vec<Holder> {
+    crate::engine::r2::footlines::live_handouts(vget(rec, "delegated"), reg)
+        .into_iter()
+        .filter(|h| !duty_closed(vget(reg, &h.to)))
+        .map(|h| {
+            let job = [vtext(vget(vget(reg, &h.to), "job")), vtext(vget(vget(roster, &h.to), "job")), vtext(vget(vget(roster, &h.to), "role"))].into_iter().find(|j| !j.trim().is_empty()).unwrap_or_default();
+            let duty = whole_duty(&job, defs).map(|d| d.text).unwrap_or_default();
+            Holder { name: h.to, role: job, duty, paths: h.paths, tasks: h.tasks }
+        })
+        .collect()
+}
+
+/// The holders as {{holders}} reads in the don't-do: each one's name, what it has, and its role's own duty text unchanged.
+pub fn holders_text(hs: &[Holder]) -> String {
+    hs.iter()
+        .map(|h| {
+            let ps: Vec<String> = h.paths.iter().map(|p| format!("/{p}")).collect();
+            let tasks = if h.tasks.is_empty() { String::new() } else { format!(" ({})", h.tasks.join("; ")) };
+            let role = if h.role.is_empty() { String::new() } else if h.duty.is_empty() { format!(", as {}", h.role) } else { format!(", as {}: {}", h.role, h.duty) };
+            format!("{} has {}{}{}", h.name, ps.join(", "), tasks, role)
+        })
+        .collect::<Vec<_>>()
+        .join(" ; ")
+}
+
+fn holders_of(me: &str) -> Vec<Holder> {
+    let reg = load_json(Path::new(&sessions_path()), json!({}));
+    let roster = load_json(Path::new(&swarm_path()), json!({}));
+    duty_holders(vget(&reg, me), &reg, &roster, &l1_duties(None))
+}
+
+/// The holders of what session `me` handed out, now ('' while nothing is held).
+pub fn holders_now(me: &str) -> String {
+    holders_text(&holders_of(me))
+}
+
+/// Why DUTY_SIGNAL holds for `me` ('' while nothing it handed out is held).
+pub fn handed_out_reason(me: &str) -> String {
+    let hs = holders_of(me);
+    if hs.is_empty() {
+        return String::new();
+    }
+    format!("this session handed work to {}", hs.iter().map(|h| h.name.as_str()).collect::<Vec<_>>().join(", "))
+}
+
+// Comment (decision): owner 2026-12-30: ONE duty text and its inverted view, never a second text: the holder's own L1 Duty line is its "please do" ([L1-Role]), and the origin's "don't do" wraps that same line through {{holders}}, filled in when it prints, so a holder's name never changes the rule's hash or resets where a session stands in it
+pub const DONT_DO: &str = "DON'T DO what you handed out, since another chat has it: {{holders}}. That part is theirs now, so do not do it yourself: what you need from it, ask its holder with @MESSAGE <holder> | <what you need>, and work from their result. It comes back to you by itself when they give it back (@RETURN) or their role ends.";
+
+/// The built-in layered rule 'duty/handed-out': empty while this session holds all its own work, the don't-do while DUTY_SIGNAL holds, and back by itself once it no longer does.
+pub fn duty_skill() -> Value {
+    json!({"id": "duty", "builtin": true, "rules": [{"id": "handed-out", "layers": [
+        {"id": "own", "text": "", "exits": [{"when": {"any": [DUTY_SIGNAL]}, "go": "next"}]},
+        {"id": "dont-do", "text": DONT_DO, "exits": [{"when": {"none": [DUTY_SIGNAL]}, "go": "first"}]}
+    ]}]})
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -513,5 +584,47 @@ mod tests {
         assert_eq!(job_hint("layered-guide-advisor", "design the rule editor page"), Some("ui-advisor"));
         assert_eq!(job_hint("page-ui-dev", ""), Some("developer"));
         assert_eq!(job_hint("rust-infra", "clean up"), None);
+    }
+}
+
+#[cfg(test)]
+mod duty_split_tests {
+    use super::*;
+
+    const RULES: &str = "- **L1 Duty - `[developer]`:** `delivers code; ends when merged`\n";
+
+    #[test]
+    fn a_handed_out_part_names_its_holder_with_its_own_duty_text_until_it_comes_back() {
+        let d = l1_duties(Some(RULES));
+        let reg = json!({"lead": {"job": "developer", "delegated": [{"to": "dev", "paths": ["a.rs"], "task": "build a"}, {"to": "gone", "paths": ["g.rs"], "task": "g"}]},
+                         "dev": {"job": "UI developer", "scope": {"paths": ["a.rs"]}}, "gone": {"job": "developer", "scope": null}});
+        let hs = duty_holders(&reg["lead"], &reg, &json!({}), &d);
+        assert_eq!(hs.len(), 1, "a hand-out whose files came back is no longer held");
+        assert_eq!(holders_text(&hs), "dev has /a.rs (build a), as UI developer: delivers code; ends when merged");
+        let mut ended = reg.clone();
+        ended["dev"]["duty"] = json!({"state": "handed", "to": "qa"});
+        assert!(duty_holders(&ended["lead"], &ended, &json!({}), &d).is_empty(), "a holder whose role ended holds nothing");
+        let mut back = reg.clone();
+        back["dev"]["scope"] = Value::Null;
+        assert!(duty_holders(&back["lead"], &back, &json!({}), &d).is_empty(), "@RETURN gives the please-do back");
+        let worker = json!({"lead": {"delegated": [{"to": "w1", "paths": ["b.rs"], "task": "b"}]}});
+        assert_eq!(holders_text(&duty_holders(&worker["lead"], &worker, &json!({"w1": {"role": "developer"}}), &d)), "w1 has /b.rs (b), as developer: delivers code; ends when merged", "a swarm worker's role comes from the roster");
+    }
+
+    #[test]
+    fn the_dont_do_moves_on_the_signal_and_its_hash_holds_no_name() {
+        use crate::engine::r4::layered::{layer_step, layer_view};
+        use crate::engine::r4::rule_ops::layer_rule_hash;
+        let r = duty_skill()["rules"][0].clone();
+        let h = layer_rule_hash(&r);
+        let (pos, _) = layer_step(&r, None, &[DUTY_SIGNAL.to_string()], None);
+        assert_eq!(pos["at"], json!("dont-do"));
+        let (texts, _) = layer_view(&r, Some(&pos));
+        let text = texts[0].as_str().unwrap().to_string();
+        let fill = |who: &str| layered_content::engine::fill_vars(&text, &|n: &str| (n == "holders").then(|| format!("{who} has /a.rs")));
+        assert!(fill("dev").contains("another chat has it: dev has /a.rs.") && fill("qa1").contains("qa1 has /a.rs"));
+        assert!(!text.contains("dev") && layer_rule_hash(&r) == h, "the rule keeps {{{{holders}}}}, so its hash never holds a name");
+        let (back, _) = layer_step(&r, Some(&pos), &[], None);
+        assert_eq!(back["at"], json!("own"), "nothing held any more: the don't-do goes by itself");
     }
 }

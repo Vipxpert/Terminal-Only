@@ -167,7 +167,18 @@ pub fn layer_signal_reason(name: &str) -> String {
         }
         return String::new();
     }
+    if name == crate::engine::r3::duty::DUTY_SIGNAL {
+        return cur().map(|me| crate::engine::r3::duty::handed_out_reason(&me)).unwrap_or_default();
+    }
     SIGNAL_CHECKS.get(name).map_or(String::new(), |f| f())
+}
+
+/// The value of a {{name}} in a layer's text, filled in when it prints (None: the name stays as written).
+pub fn layer_var(name: &str) -> Option<String> {
+    match name {
+        "holders" => cur().map(|me| crate::engine::r3::duty::holders_now(&me)).filter(|t| !t.is_empty()),
+        _ => None,
+    }
 }
 
 /// Why a rule with a brief is printed in full now ('' while the brief is enough), decided by the layered engine: its two layers (layer_brief_rule) stepped from the brief on the signals that hold now. A fresh step each run is exact for these, since the full rule's exit goes back as soon as none of its signals holds; the reason is the first that holds, in LAYER_SIGNALS order, as brief_reason gave it.
@@ -236,6 +247,7 @@ pub fn layer_skills_active() -> Vec<Value> {
     if let Some(core) = layer_core_case_skill(None) {
         out.push(core);
     }
+    out.push(crate::engine::r3::duty::duty_skill());
     for r in skills_all().0 {
         let (lj, _) = layer_skill_read(&py_str(&r["dir"]));
         let Some(mut sk) = lj else { continue };
