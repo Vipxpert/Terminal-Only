@@ -11,6 +11,8 @@ use harness_mcp::jobs::{
     LABEL_REQUEST_ID, LABEL_RUN_ID, LABEL_TIMEOUT_SECS, MAX_LOG_BYTES, MAX_LOG_SAVE_ATTEMPTS,
     MAX_STATUS_WAIT_MS,
 };
+use harness_mcp::admin::{CreateRunOptions, RunStore};
+use harness_mcp::http::{build_router, default_tool_modules, HttpConfig};
 use harness_mcp::run::{Run, RunConfig};
 use serde_json::json;
 use std::collections::{BTreeMap, HashMap};
@@ -1981,6 +1983,21 @@ fn job_start_tools_brief_and_refusals_advertise_catalog_and_argument_schemas() {
     let run = make_run(&tmp.0, "run-adv");
     fs::write(run.root.join("game.html"), "<html/>").unwrap();
     let docker = FakeDocker::new();
+    // Comment: repo_build needs a run with a repo, so the refusal checked below is the one for a missing path, not for a missing repo_dir
+    let repo_dir = tmp.0.join("game-repo");
+    fs::create_dir_all(&repo_dir).unwrap();
+    RunConfig {
+        goal: None,
+        edit_scope: None,
+        adjustment_prompt: None,
+        layers_dir: None,
+        stack: None,
+        repo: true,
+        repo_dir: Some(repo_dir),
+        checks: BTreeMap::new(),
+    }
+    .save(&run)
+    .unwrap();
 
     // Before a catalog is installed, brief_job_names returns an empty list.
     assert!(brief_job_names(&run).is_empty());
@@ -2201,4 +2218,56 @@ fn job_start_schema_brief_and_refusals_never_leak_image_mounts_host_paths_or_doc
             );
         }
     }
+}
+
+/// One MCP request over plain HTTP/1.0, so the answer comes whole and unchunked.
+async fn post_mcp(addr: std::net::SocketAddr, token: &str, payload: serde_json::Value) -> String {
+    let token = token.to_string();
+    tokio::task::spawn_blocking(move || {
+        use std::io::{Read, Write};
+        let body = serde_json::to_vec(&payload).unwrap();
+        let mut s = std::net::TcpStream::connect(addr).unwrap();
+        s.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
+        let head = format!(
+            "POST /mcp HTTP/1.0\r\nHost: {addr}\r\nAuthorization: Bearer {token}\r\nContent-Type: application/json\r\nAccept: application/json, text/event-stream\r\nContent-Length: {}\r\n\r\n",
+            body.len()
+        );
+        s.write_all(head.as_bytes()).unwrap();
+        s.write_all(&body).unwrap();
+        let mut raw = Vec::new();
+        let _ = s.read_to_end(&mut raw);
+        String::from_utf8_lossy(&raw).into_owned()
+    })
+    .await
+    .unwrap()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn tools_list_and_brief_over_http_name_the_runs_jobs() {
+    let tmp = TempDir::new("http-jobs");
+    let state_dir = tmp.0.join("runs");
+    let store = RunStore::new(&state_dir);
+    let created = store.create_run(CreateRunOptions::default()).unwrap();
+    save_run_catalog(&created.run, &JobCatalog::hala_pla_catalog("hala-pla-worker:latest")).unwrap();
+    let cfg = HttpConfig::loopback("127.0.0.1:0".parse().unwrap(), state_dir);
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let router = build_router(&cfg, default_tool_modules());
+    let server = tokio::spawn(async move {
+        let _ = axum::serve(listener, router).await;
+    });
+
+    let list = post_mcp(addr, &created.token, json!({"jsonrpc": "2.0", "id": 1, "method": "tools/list", "params": {}})).await;
+    assert!(list.starts_with("HTTP/1.") && list.contains(" 200 "), "tools/list: {list}");
+    for job in ["repo_build", "qa_browser", "package_networks"] {
+        assert!(list.contains(job), "tools/list does not name {job}: {list}");
+    }
+    let brief = post_mcp(
+        addr,
+        &created.token,
+        json!({"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": "brief", "arguments": {}}}),
+    )
+    .await;
+    assert!(brief.contains("jobs") && brief.contains("qa_browser") && brief.contains("package_networks"), "brief: {brief}");
+    server.abort();
 }

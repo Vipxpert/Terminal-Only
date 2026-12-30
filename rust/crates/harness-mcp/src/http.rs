@@ -189,11 +189,24 @@ impl ServerHandler for WorkerHandler {
     fn list_tools(
         &self,
         _request: Option<PaginatedRequestParams>,
-        _ctx: RequestContext<RoleServer>,
+        ctx: RequestContext<RoleServer>,
     ) -> impl std::future::Future<Output = Result<ListToolsResult, McpError>> + Send + '_ {
+        let run = ctx
+            .extensions
+            .get::<axum::http::request::Parts>()
+            .and_then(|parts| parts.extensions.get::<Run>())
+            .cloned();
+        // Comment (decision): with an authenticated run, a job tool is listed as jobs::tools_for_run gives it, so job_start names the run's own cataloged jobs and their path schemas; matched by tool name, so the module list and ToolModule stay as they are
+        let run_jobs: Vec<serde_json::Value> = run.as_ref().map(crate::jobs::tools_for_run).unwrap_or_default();
         let mut tools = Vec::new();
         for module in self.modules.iter() {
             for entry in (module.tools)() {
+                let name = entry.get("name").and_then(|n| n.as_str()).map(str::to_string);
+                let entry = run_jobs
+                    .iter()
+                    .find(|t| name.is_some() && t.get("name").and_then(|n| n.as_str()) == name.as_deref())
+                    .cloned()
+                    .unwrap_or(entry);
                 if let Some(tool) = json_to_tool(&entry) {
                     tools.push(tool);
                 }
