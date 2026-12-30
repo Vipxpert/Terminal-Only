@@ -127,6 +127,16 @@ pla's drafts are committed (PM-841, f35f6537): the owner's steps in plain words,
 - @RETURN gives back everything; it should take file names.
 - The TEAM CHECK answered 'solo' for a bug the owner reported, so the leader read the code itself; the owner: "You're probing again". A bug report should first name a worker for the reading.
 
+## More from the git-release chat of halagames-tools (PM-848, 2026-12-30)
+
+The push block is solved: the owner moved the duty, 271 commits went out, and the fix (c2cdf71) is installed. Proposals and bugs of that chat, not checked yet:
+
+1. BUG: a [REPLAY] shortened the unread message PM-826 to '(in full earlier)', though that chat had never seen it, and '@MORE S-5601' did not hold it either. An unread message is never shortened on a replay; a read-only way to print one message by its id.
+2. BUG: '@HELP MORE' says there is no directive of that name, while '@MORE' works; the same with '@HELP GIT_COMPARE'.
+3. '@LIST_DIR /.llm_harness' answers NOT FOUND while the folder exists, and the [MEMORY FOLDER] line tells the user to look into just that folder: a read-only comparison with .terminal-only, or a safe helper that moves what is needed.
+4. UNFINISHED WORK shows the age of an unreviewed trust checkpoint or parked branch and how far it is behind (one lay there for 21 days, another was 516 commits behind main), and past a limit the exact command to look at it.
+5. '@GIT_STASH': list, show, apply; dropping one only after the user's yes.
+
 ## Found by team claude-swarm-2 (2026-12-30)
 
 - gap: a leader with no file rights can not open a worker with files: its @SPLIT is refused, so the owner's approved files never reach the worker; they should go to it directly from the approval.
