@@ -459,7 +459,8 @@ pub fn split_why(spec: &str) -> (String, String) {
 /// The notice for a read of `rel` that one of `hs` holds, with the ready line to its holder (None: nobody holds it).
 pub fn read_hold_text(hs: &[Holder], rel: &str) -> Option<String> {
     let rel = rel.trim().trim_start_matches('/');
-    let h = hs.iter().find(|h| h.paths.iter().any(|p| { let p = p.trim_start_matches('/'); scope_path_covers(rel, p) || scope_path_covers(p, rel) }))?;
+    // Comment (decision): only a read that lies inside a handed-out area waits; a search of a wider folder that merely contains one handed-out file goes on, or a chat with many hand-outs could hardly search at all
+    let h = hs.iter().find(|h| h.paths.iter().any(|p| scope_path_covers(rel, p.trim_start_matches('/'))))?;
     let role = if h.role.is_empty() { String::new() } else { format!(" ({})", h.role) };
     let task = if h.tasks.is_empty() { String::new() } else { format!(", {}", h.tasks.join("; ")) };
     Some(format!("\n=== FILE: /{rel} (HELD: you handed it to {}) ===\n  [READ HELD] {}{role} holds /{rel} now{task}: what you need from it, ask {} instead, with this line (fill in your question):\n  -> @MESSAGE {} | about /{rel}: <what you need to know>\n  -> to read it anyway, end this read line with '| why: <reason>' (a read for a brief, a merge or a conflict is never held)", h.name, h.name, h.name, h.name))
@@ -686,6 +687,7 @@ mod duty_split_tests {
         assert!(t.contains("[READ HELD] dev (developer) holds /src/a.rs now, build a") && t.contains("-> @MESSAGE dev | about /src/a.rs: <what you need to know>") && t.contains("'| why: <reason>'"), "{t}");
         assert!(read_hold_text(&hs, "web/page.vue").is_some(), "a file inside a handed-out folder is held too");
         assert!(read_hold_text(&hs, "src/b.rs").is_none() && read_hold_text(&[], "src/a.rs").is_none());
+        assert!(read_hold_text(&hs, "src").is_none(), "a search of a folder that only contains a handed-out file goes on");
         assert_eq!(split_why("/a.rs | Lines | all | why: the merge result"), ("/a.rs | Lines | all".to_string(), "the merge result".to_string()));
         assert_eq!(split_why("/a.rs | Lines | all"), ("/a.rs | Lines | all".to_string(), String::new()));
         assert!(script_frees_reads(&json!({"msgs": [["split", "w | a | | b"]]})) && script_frees_reads(&json!({"git": [{"kind": "merge", "ref": "x"}]})));
