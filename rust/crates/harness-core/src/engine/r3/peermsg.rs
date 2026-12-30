@@ -67,17 +67,18 @@ pub fn record_peer_message(from_ws: &str, from_session: &str, to_ws: &str, to_al
         "time": now_t,
         "receipt": {"state": "queued", "note": "", "time": now_t},
     });
-    // Comment (decision): the chat IDs ride on the message, so a later run reads them from the bus without opening either project's folder (C points to to_link; a reply matches by from_chat)
+    // Comment (decision): the IDs ride on the message, so a later run reads them from the bus without opening either project's folder (C points to to_link; a reply matches when its from_chat is one of to_chats, the IDs of every session of the target's chat)
     let to_rec = super::chatid::record_at(to_ws, to_session);
-    if let Some(id) = super::chatid::chat_id(&to_rec) {
-        rec["to_chat"] = json!(id.text());
-        if id.is_manual() {
-            rec["to_link"] = json!(id.text());
-            rec["to_owner"] = vget(&to_rec, "owner").clone();
-        }
+    let to_ids = super::chatid::ids_of_chat(to_ws, to_session);
+    if !to_ids.is_empty() {
+        rec["to_chats"] = json!(to_ids);
+    }
+    if let Some(link) = super::chatid::manual_link(&to_rec) {
+        rec["to_link"] = json!(link);
+        rec["to_owner"] = vget(&to_rec, "owner").clone();
     }
     if let Some(id) = super::chatid::chat_id(&super::chatid::record_at(from_ws, from_session)) {
-        rec["from_chat"] = json!(id.text());
+        rec["from_chat"] = json!(id);
     }
     let mut all = all;
     all.push(rec);
@@ -256,12 +257,13 @@ pub fn redirect_back_ws(me: &str, to: &str, text: &str, known_here: bool) -> Opt
     all.iter().rev().find(|m| fits(m)).map(|m| vtext(vget(m, "from_ws")))
 }
 
-/// The chat IDs of the sessions `me` (in folder `here`) waits on, as stamped on what it sent them: a reply from that chat counts under any of its names.
+/// The IDs of the sessions of the chats `me` (in folder `here`) waits on, as stamped on what it sent them: a reply from that chat counts under any of its names.
 pub fn awaited_chats(store: &Value, me: &str, here: &str, sessions: &[String]) -> HashSet<String> {
     msgs(store)
         .iter()
         .filter(|m| vtext(vget(m, "from_session")).eq_ignore_ascii_case(me) && _norm_ws(&vtext(vget(m, "from_ws"))) == _norm_ws(here) && sessions.iter().any(|s| s.eq_ignore_ascii_case(&vtext(vget(m, "to_session")))))
-        .map(|m| vtext(vget(m, "to_chat")))
+        .flat_map(|m| vget(m, "to_chats").as_array().cloned().unwrap_or_default())
+        .map(|c| vtext(&c))
         .filter(|c| !c.is_empty())
         .collect()
 }

@@ -1,6 +1,7 @@
 // /llm_harness/rust/crates/harness-core/src/engine/r3/chatid.rs
-//! A chat's fixed ID: what names one chat whatever its session is called now.
+//! A session's fixed ID, stored in its record, and the lookups that find the chat working as a record.
 // Comment (decision): owner 2026-12-30: "Bruh https://gemini.google.com/app/27c50c25039b0857 poses itself as hooks-developer and persist. This say something about needing an ID instead of mutable session name."; a name, role and task hang on the ID and may change, the ID does not
+// Comment (decision): owner 2026-12-30 (PM-806): "Meh ID is ID, should not have any business rule attached to it. Otherwise it'd be troublesome to maintain." So the ID is a plain generated token, given once and never read for meaning; the host session id, the page address and the name are fields that may change, used only to FIND a record
 
 use super::peers::{_norm_ws, messages_path};
 use crate::engine::common::*;
@@ -10,41 +11,65 @@ use crate::engine::r2::state::state_lock;
 use serde_json::Value;
 use std::path::Path;
 
-/// One chat, by what its host or its user gave it.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum ChatId {
-    /// An auto-shell chat: the session id its host app gives it.
-    Host(String),
-    /// A manual chat: the web address of its page.
-    Address(String),
+/// The record field that holds a session's ID.
+pub const ID_FIELD: &str = "chat_id";
+
+/// A new ID: 128 random bits as hex, from the OS's randomness (util::uuid4_hex); it carries no time, app, machine or name.
+pub fn new_id() -> String {
+    super::util::uuid4_hex()
 }
 
-impl ChatId {
-    /// Whether the user opens this chat as a web page (a manual chat).
-    pub fn is_manual(&self) -> bool {
-        matches!(self, ChatId::Address(_))
+/// Gives session record `rec` an ID when it has none; an ID once given is never changed. -> whether one was given now.
+pub fn ensure_id(rec: &mut Value) -> bool {
+    if !rec.is_object() || chat_id(rec).is_some() {
+        return false;
     }
+    rec[ID_FIELD] = serde_json::json!(new_id());
+    true
+}
 
-    /// The ID as text: the host session id or the address.
-    pub fn text(&self) -> &str {
-        match self {
-            ChatId::Host(s) | ChatId::Address(s) => s,
-        }
+/// The ID stored in session record `rec`; None before it got one.
+// Comment (invariant): the ID is only read and compared, never parsed, and never made from the record's other fields
+pub fn chat_id(rec: &Value) -> Option<String> {
+    let id = vtext(vget(rec, ID_FIELD)).trim().to_string();
+    (!id.is_empty()).then_some(id)
+}
+
+/// Gives the record of session `me` in this folder its ID the first time a run of it passes here; reads only, unless it has none.
+pub fn give_own_id(me: &str) {
+    let reg = load_json(Path::new(&sessions_path()), serde_json::json!({}));
+    let rec = rec_of(&reg, me);
+    if !rec.is_object() || chat_id(&rec).is_some() {
+        return;
+    }
+    let Ok(_lock) = state_lock("give_own_id") else { return };
+    let mut reg = load_json(Path::new(&sessions_path()), serde_json::json!({}));
+    let Some(key) = reg.as_object().and_then(|o| o.keys().find(|k| k.eq_ignore_ascii_case(me)).cloned()) else { return };
+    if ensure_id(&mut reg[&key]) {
+        let _ = save_json(Path::new(&sessions_path()), &reg);
     }
 }
 
-/// The ID of the chat that works as this session record: its host session id, else the address of its page; None when no chat holds it or neither is known.
-// Comment (invariant): the input is the record only, never a session name, so no ID is ever guessed from a name; with no ID every caller keeps today's behaviour
-pub fn chat_id(rec: &Value) -> Option<ChatId> {
+/// What finds the chat working as a record: its host session id, else the address of its page; None when no chat holds it or neither is known. A lookup that may change, never the ID.
+// Comment (invariant): the input is the record only, never a session name, so no chat is ever guessed from a name; with no key every caller keeps today's behaviour
+fn chat_key(rec: &Value) -> Option<String> {
     if !rec.is_object() || truthy(vget(rec, "unclaimed")) {
         return None;
     }
     let host = vtext(vget(rec, "host_session_id")).trim().to_string();
     if !host.is_empty() {
-        return Some(ChatId::Host(host));
+        return Some(format!("host {host}"));
+    }
+    manual_link(rec).map(|l| format!("page {l}"))
+}
+
+/// The address a manual chat opens at: the record's valid link, when no host session id says an app runs it; None otherwise.
+pub fn manual_link(rec: &Value) -> Option<String> {
+    if !rec.is_object() || truthy(vget(rec, "unclaimed")) || !vtext(vget(rec, "host_session_id")).trim().is_empty() {
+        return None;
     }
     let link = vtext(vget(rec, "link")).trim().to_string();
-    valid_link(Some(&link)).then_some(ChatId::Address(link))
+    valid_link(Some(&link)).then_some(link)
 }
 
 /// The address of the manual chat working as record `target` when it is another chat of the same user as `mine`; None otherwise.
@@ -53,8 +78,17 @@ pub fn other_manual_chat(mine: &Value, target: &Value) -> Option<String> {
     if owner(mine).is_empty() || owner(mine) != owner(target) {
         return None;
     }
-    let theirs = chat_id(target).filter(|i| i.is_manual())?;
-    (chat_id(mine).as_ref() != Some(&theirs)).then(|| theirs.text().to_string())
+    let theirs = manual_link(target)?;
+    (chat_key(mine) != chat_key(target)).then_some(theirs)
+}
+
+/// The IDs of every session of the chat working as `name` in folder `folder`: its own and those of its other sessions there (found by chat_key).
+pub fn ids_of_chat(folder: &str, name: &str) -> Vec<String> {
+    let state = crate::storage::own_state_dir(Path::new(folder)).to_string_lossy().into_owned();
+    let reg = load_json(Path::new(&join(&[&state, "sessions.json"])), serde_json::json!({}));
+    let mut names = vec![name.to_string()];
+    names.extend(same_chat_names(&reg, name));
+    names.iter().filter_map(|n| chat_id(&rec_of(&reg, n))).collect()
 }
 
 /// The record of session `name` in the registry of the project folder `folder`.
@@ -139,7 +173,7 @@ pub fn waiting_elsewhere(me: &str) -> Vec<String> {
     let own_reg = load_json(Path::new(&sessions_path()), serde_json::json!({}));
     let mine = rec_of(&own_reg, me);
     // Comment (constraint): the hint is for a person who opened the wrong browser chat, so an auto-shell run reads nothing extra
-    if me.is_empty() || !chat_id(&mine).is_some_and(|i| i.is_manual()) || vtext(vget(&mine, "owner")).trim().is_empty() {
+    if me.is_empty() || manual_link(&mine).is_none() || vtext(vget(&mine, "owner")).trim().is_empty() {
         return vec![];
     }
     let here = abspath(&std::env::current_dir().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default());
@@ -167,11 +201,11 @@ pub fn waiting_elsewhere(me: &str) -> Vec<String> {
     found.into_iter().zip(fresh).filter(|(_, f)| *f).map(|((_, s, link, folder), _)| format!("  [MESSAGE IN ANOTHER CHAT] a message waits for {s} in your manual chat {link} (project folder {folder}), not in this one: open that chat to read it")).collect()
 }
 
-/// The other sessions of registry `reg` that the very chat working as `me` also works as: exactly the same ID; none when `me` has no ID.
-// Comment (invariant): two auto-shell chats never share a host session id, so they are never merged; a name alone never makes two records one chat
+/// The other sessions of registry `reg` that the very chat working as `me` also works as: the same host session id, or the same page address; none when neither is known.
+// Comment (invariant): two auto-shell chats never share a host session id, so they are never merged; a name alone never makes two records one chat; each session keeps its own ID
 pub fn same_chat_names(reg: &Value, me: &str) -> Vec<String> {
-    let Some(id) = chat_id(&rec_of(reg, me)) else { return vec![] };
-    reg.as_object().into_iter().flatten().filter(|(n, r)| !n.eq_ignore_ascii_case(me) && chat_id(r).as_ref() == Some(&id)).map(|(n, _)| n.clone()).collect()
+    let Some(key) = chat_key(&rec_of(reg, me)) else { return vec![] };
+    reg.as_object().into_iter().flatten().filter(|(n, r)| !n.eq_ignore_ascii_case(me) && chat_key(r).as_ref() == Some(&key)).map(|(n, _)| n.clone()).collect()
 }
 
 /// Unread bus messages to one of the older names `olds` of `me` in folder `here` are addressed to `me`. -> their ids.
@@ -204,7 +238,7 @@ fn show_for(name: &str, here: &str) -> Vec<(String, String)> {
 pub fn chat_mail(me: &str) -> Vec<String> {
     let reg = load_json(Path::new(&sessions_path()), serde_json::json!({}));
     let rec = rec_of(&reg, me);
-    if me.is_empty() || chat_id(&rec).is_none() {
+    if me.is_empty() || chat_key(&rec).is_none() {
         return vec![];
     }
     let here = abspath(&std::env::current_dir().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default());
@@ -266,28 +300,35 @@ mod tests {
     use serde_json::json;
 
     #[test]
-    fn host_id_names_an_auto_shell_chat() {
-        assert_eq!(chat_id(&json!({"host": "claude-code", "host_session_id": " abc-1 "})), Some(ChatId::Host("abc-1".into())));
+    fn an_id_is_given_once_and_never_changed() {
+        let mut rec = json!({"host_session_id": "h1"});
+        assert!(ensure_id(&mut rec));
+        let id = chat_id(&rec).unwrap();
+        assert_eq!(id.len(), 32);
+        assert!(!ensure_id(&mut rec), "given once");
+        rec["host_session_id"] = json!("h2");
+        rec["link"] = json!("https://chat.example.test/app/other");
+        assert!(!ensure_id(&mut rec));
+        assert_eq!(chat_id(&rec).as_deref(), Some(id.as_str()), "the fields that find it change, the ID does not");
+        let mut other = json!({"host_session_id": "h1"});
+        ensure_id(&mut other);
+        assert_ne!(chat_id(&other), Some(id), "each record its own");
+        assert!(!ensure_id(&mut json!(null)));
     }
 
     #[test]
-    fn address_names_a_manual_chat() {
-        let id = chat_id(&json!({"link": "https://chat.example.test/app/one"})).unwrap();
-        assert!(id.is_manual());
-        assert_eq!(id.text(), "https://chat.example.test/app/one");
-    }
-
-    #[test]
-    fn host_id_wins_over_an_address() {
-        assert_eq!(chat_id(&json!({"host_session_id": "h", "link": "https://chat.example.test/x"})), Some(ChatId::Host("h".into())));
-    }
-
-    #[test]
-    fn no_id_without_a_chat_or_a_valid_address() {
-        assert_eq!(chat_id(&json!({"link": "not a link"})), None);
-        assert_eq!(chat_id(&json!({})), None);
+    fn the_id_is_only_the_stored_field() {
+        assert_eq!(chat_id(&json!({"host_session_id": "h", "link": "https://chat.example.test/x"})), None, "never made from the lookups");
+        assert_eq!(chat_id(&json!({"chat_id": " abc "})).as_deref(), Some("abc"));
         assert_eq!(chat_id(&json!(null)), None);
-        assert_eq!(chat_id(&json!({"unclaimed": true, "link": "https://chat.example.test/x"})), None);
+    }
+
+    #[test]
+    fn a_manual_chat_is_found_by_its_page_address_and_no_host_id() {
+        assert_eq!(manual_link(&json!({"link": "https://chat.example.test/app/one"})).as_deref(), Some("https://chat.example.test/app/one"));
+        assert_eq!(manual_link(&json!({"host_session_id": "h", "link": "https://chat.example.test/x"})), None, "an app runs it");
+        assert_eq!(manual_link(&json!({"link": "not a link"})), None);
+        assert_eq!(manual_link(&json!({"unclaimed": true, "link": "https://chat.example.test/x"})), None);
     }
 
     #[test]
@@ -318,12 +359,12 @@ mod tests {
     fn a_reply_from_the_same_chat_counts_by_its_stamped_id() {
         let here = "/w/beta";
         let store = json!({"msgs": [
-            {"id": "PM-1", "from_ws": here, "from_session": "blead", "to_ws": "/w/alpha", "to_session": "qa", "to_chat": "https://chat.example.test/app/g1"},
-            {"id": "PM-2", "from_ws": "/w/alpha", "from_session": "hooks", "to_ws": here, "to_session": "blead", "from_chat": "https://chat.example.test/app/g1"}
+            {"id": "PM-1", "from_ws": here, "from_session": "blead", "to_ws": "/w/alpha", "to_session": "qa", "to_chats": ["id-qa", "id-hooks"]},
+            {"id": "PM-2", "from_ws": "/w/alpha", "from_session": "hooks", "to_ws": here, "to_session": "blead", "from_chat": "id-hooks"}
         ]});
         let chats = super::super::peermsg::awaited_chats(&store, "blead", here, &["qa".to_string()]);
-        assert!(chats.contains("https://chat.example.test/app/g1"));
-        assert!(!super::super::peermsg::awaited_chats(&store, "blead", here, &["other".to_string()]).contains("https://chat.example.test/app/g1"));
+        assert!(chats.contains("id-hooks") && chats.contains("id-qa"));
+        assert!(!super::super::peermsg::awaited_chats(&store, "blead", here, &["other".to_string()]).contains("id-hooks"));
     }
 
     #[test]

@@ -84,7 +84,7 @@ pub fn chat_at(rec: Option<&Value>, name: &str, folder: &str) -> Option<String> 
 /// The address that opens a manual chat, from its session record; None for an auto-shell chat or one with no address.
 // Comment (decision): owner 2026-12-30: PM-739 waited in one Gemini chat while the owner looked in another, since the sender's output named only the folder and the session
 pub fn open_at(rec: &Value) -> Option<String> {
-    super::chatid::chat_id(rec).filter(|id| id.is_manual()).map(|id| id.text().to_string())
+    super::chatid::manual_link(rec)
 }
 
 /// Under a sent message: the line with the address that opens the manual chat working as `name` in `folder`; None when that chat has no address or is an auto-shell chat.

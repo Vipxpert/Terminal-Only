@@ -79,6 +79,8 @@ try:
     set_records(alpha, pla={"link": PLA, "owner": OWNER}, hooks={"link": HOOKS, "owner": OWNER}, qa={"link": HOOKS, "owner": OWNER}, a1={"owner": OWNER}, a2={"owner": OWNER})
     set_records(beta, bx={"link": BX, "owner": OWNER}, blead={"owner": OWNER})
     run(alpha, "pla")
+    ids = {n: r.get("chat_id") for n, r in json.load(open(regp(alpha))).items() if isinstance(r, dict)}
+    check("every session gets a plain generated ID on its first run, each its own", all(re.fullmatch(r"[0-9a-f]{32}", i or "") for i in ids.values()) and len(set(ids.values())) == len(ids), ids)
 
     out = run(beta, "blead", "@MESSAGE alpha:pla | secret plan one | wait none")
     check("a message to a manual chat of another project names the address that opens it", "[SENT] peer message" in out and PLA in out, out)
@@ -113,6 +115,7 @@ try:
     run(beta, "blead", "@MESSAGE alpha:pla | after the rename | wait none")
     out = run(alpha, "pla-new")
     check("a rename loses no message: mail to the older name reaches the chat", "[MAIL FOLLOWS THE CHAT]" in out and "after the rename" in out, out)
+    check("a rename keeps the session's ID", json.load(open(regp(alpha)))["pla-new"].get("chat_id") == ids["pla"], json.load(open(regp(alpha)))["pla-new"])
 
     run(alpha, "lead", "@MESSAGE a2 | only for a2 | wait none")
     out = run(alpha, "a1", host="host-one")
@@ -137,6 +140,9 @@ try:
     check("after a rename an auto-shell chat gets its own old mail and never another host session's", "to the old name of a1" in out and "bus mail for a2 only" not in out and "[FOR a2" not in out, out)
     out = run(alpha, "a2", host="host-two")
     check("and the other auto-shell chat keeps its own", "bus mail for a2 only" in out and "to the old name of a1" not in out, out)
+    set_records(alpha, a2={"host_session_id": "host-two-continued", "link": HOOKS})
+    run(alpha, "a2", host="host-two-continued")
+    check("the fields that find a session may change, its ID does not", json.load(open(regp(alpha)))["a2"].get("chat_id") == ids["a2"], json.load(open(regp(alpha)))["a2"])
 finally:
     shutil.rmtree(base, ignore_errors=True)
 

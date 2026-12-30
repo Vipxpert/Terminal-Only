@@ -457,6 +457,8 @@ pub fn auto_redirect(me: &str) {
     if me.is_empty() {
         return;
     }
+    // Comment (decision): owner 2026-12-30 (PM-806): a record from before gets its ID once, the first time a run of it passes here
+    super::chatid::give_own_id(me);
     // Comment (order): every run passes here before it shows its messages, so a message that waits in another manual chat of this user is named first; it takes and frees the locks itself, before the one below
     for line in super::chatid::waiting_elsewhere(me) {
         println!("\n{line}");
