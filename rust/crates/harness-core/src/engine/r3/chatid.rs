@@ -57,6 +57,13 @@ pub fn other_manual_chat(mine: &Value, target: &Value) -> Option<String> {
     (chat_id(mine).as_ref() != Some(&theirs)).then(|| theirs.text().to_string())
 }
 
+/// The folders of the projects registered with @PEER that are on disk.
+fn registered_projects() -> Vec<String> {
+    let doc = load_json(Path::new(&super::peers::peers_path()), serde_json::json!({"peers": {}}));
+    let path = |i: &Value| if i.is_object() { vtext(vget(i, "path")) } else { vtext(i) };
+    vget(&doc, "peers").as_object().into_iter().flatten().map(|(_, i)| path(i)).filter(|p| !p.is_empty() && Path::new(p).is_dir()).collect()
+}
+
 /// The record of session `name` in a registry, whatever the case of its name.
 fn rec_of(reg: &Value, name: &str) -> Value {
     reg.as_object().and_then(|o| o.iter().find(|(n, _)| n.eq_ignore_ascii_case(name)).map(|(_, r)| r.clone())).unwrap_or(Value::Null)
@@ -130,7 +137,15 @@ pub fn waiting_elsewhere(me: &str) -> Vec<String> {
     if let Ok(_lock) = state_lock("waiting_elsewhere") {
         let own_reg = load_json(Path::new(&sessions_path()), serde_json::json!({}));
         found.extend(look_local(me, &mine, true, &own_reg, &messages_path()).into_iter().map(|(s, l)| (s, l, here.clone())));
-        for (folder, state) in super::messages::sibling_checkouts() {
+        let mut seen = vec![_norm_ws(&here)];
+        let sibs = super::messages::sibling_checkouts().into_iter();
+        // Comment (decision): the brief says "also across projects": a message kept in another registered project's own mailbox is read there too, each folder once
+        let peers = registered_projects().into_iter().map(|f| (f.clone(), crate::storage::own_state_dir(Path::new(&f)).to_string_lossy().into_owned()));
+        for (folder, state) in sibs.chain(peers) {
+            if seen.contains(&_norm_ws(&folder)) {
+                continue;
+            }
+            seen.push(_norm_ws(&folder));
             let reg = load_json(Path::new(&join(&[&state, "sessions.json"])), serde_json::json!({}));
             found.extend(look_local(me, &mine, false, &reg, &join(&[&state, "messages.json"])).into_iter().map(|(s, l)| (s, l, folder.clone())));
         }
