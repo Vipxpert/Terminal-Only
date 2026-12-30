@@ -793,3 +793,18 @@ fn a_link_to_a_secret_file_is_refused_like_the_file() {
     let t = call_ok(&run, "find", json!({"path": "repo", "max_depth": 3}))["text"].as_str().unwrap().to_string();
     assert!(!t.contains("notes.txt") && !t.contains("cert.txt"), "{t}");
 }
+
+#[test]
+fn grep_takes_one_glob_as_a_plain_string() {
+    let tmp = TempDir::new("grep-glob-string");
+    let run = make_run(&tmp.0, "run-1");
+    fs::write(run.root.join("a.txt"), "needle\n").unwrap();
+    fs::write(run.root.join("b.md"), "needle\n").unwrap();
+    let one = call_ok(&run, "grep", json!({"pattern": "needle", "globs": "*.txt"}));
+    let list = call_ok(&run, "grep", json!({"pattern": "needle", "globs": ["*.txt"]}));
+    assert_eq!(one["text"], list["text"]);
+    let t = one["text"].as_str().unwrap();
+    assert!(t.contains("a.txt") && !t.contains("b.md"), "{t}");
+    let e = call_err(&run, "grep", json!({"pattern": "needle", "globs": 5}));
+    assert!(e.contains("e.g.") && e.contains("\"*.json\""), "{e}");
+}
