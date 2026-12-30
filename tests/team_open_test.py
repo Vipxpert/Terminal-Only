@@ -216,5 +216,59 @@ with tempfile.TemporaryDirectory() as base:
         out_unapp_a,
     )
 
+    # Part C: '--session-role <session> leader' is refused for held files BEFORE the question reaches the desk tab (and before manual terminal confirmation).
+    def desk_role_items(folder, needle):
+        found = []
+        for d, _, names in os.walk(folder):
+            if "desk" not in d:
+                continue
+            for f in names:
+                if not f.endswith(".json"):
+                    continue
+                try:
+                    item = json.load(open(os.path.join(d, f), encoding="utf-8", errors="replace"))
+                except ValueError:
+                    continue
+                if isinstance(item, dict) and needle in json.dumps(item):
+                    found.append(item)
+        return found
+
+    chat("@ROLE developer", "@SCOPE hold c | /src/c.rs", e=agent, sess="held-lead")
+    out_desk_ref = chat(
+        "@DESK --recommend y | switch to leader",
+        "@DESK --session-role held-lead leader",
+        e=agent,
+        sess="held-lead",
+    )
+    queued_bad = desk_role_items(base, "--session-role held-lead leader")
+    check(
+        "Part C (auto-shell): @DESK --session-role <session> leader is refused for held files before reaching the desk tab",
+        "[REFUSED]" in out_desk_ref and "held-lead holds files (/src/c.rs)" in out_desk_ref and "take leader+worker" in out_desk_ref and not queued_bad,
+        out_desk_ref + "\nqueued=" + str(queued_bad),
+    )
+    out_desk_ok = chat(
+        "@DESK --recommend y | keep files as leader+worker",
+        "@DESK --session-role held-lead leader+worker",
+        e=agent,
+        sess="held-lead",
+    )
+    check(
+        "Part C (auto-shell): @DESK --session-role <session> leader+worker is allowed when holding files",
+        "holds files (/src/c.rs)" not in out_desk_ok and "[DESK]" in out_desk_ok,
+        out_desk_ok,
+    )
+    out_manual_role = chat("@ROLE leader", e=manual, sess="held-lead")
+    check(
+        "Part C (manual chat): @ROLE leader is refused for held files before asking at the terminal",
+        "[ROLE REFUSED]" in out_manual_role and "held-lead holds files (/src/c.rs)" in out_manual_role and "take leader+worker" in out_manual_role,
+        out_manual_role,
+    )
+    out_cli_role = cli("--session-role", "held-lead", "leader")
+    check(
+        "Part C (CLI): --session-role <session> leader prints the same held-file refusal",
+        "SESSION ROLE NOT CHANGED:" in out_cli_role and "held-lead holds files (/src/c.rs)" in out_cli_role and "take leader+worker" in out_cli_role,
+        out_cli_role,
+    )
+
 print("team open: %d/%d checks passed" % (sum(RESULTS), len(RESULTS)))
 sys.exit(0 if all(RESULTS) else 1)
