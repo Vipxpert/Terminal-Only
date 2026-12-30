@@ -399,3 +399,39 @@ fn concurrent_edits_and_windows_names() {
     drop(server);
     let _ = std::fs::remove_dir_all(&base);
 }
+
+// Finding from trial A (hala:pla-worker-developer, 2026-12-30): scoped_edit said "scope segment 'LEVEL' not found" for
+// 'var LEVEL = {...}' inside a script tag of base.html and fell back to the exact line. edits.rs resolves a scope with
+// scoped_edit::scope::resolve_scope, whose DATA_DEF pattern takes a data constant only when its line ends at the
+// opening bracket ('= {' then a line break), so a one-line object, or one whose first entry is on the same line, is no scope.
+// Comment (decision): the two failing cases are #[ignore]d so the suite stays green while the finding is open;
+// run them with --ignored to see them fail. The fix belongs in rust/crates/scoped-edit/src/scope.rs (DATA_DEF).
+fn lines_of(text: &str) -> Vec<String> {
+    text.split('\n').map(String::from).collect()
+}
+
+#[test]
+fn data_constant_scope_found_when_its_line_ends_at_the_bracket() {
+    let page = "<html><body>\n<script>\n  var LEVEL = {\n    rows: 5,\n    cols: 7\n  };\n  start(LEVEL);\n</script>\n</body></html>";
+    let (lo, hi, note) = scoped_edit::scope::resolve_scope("base.html", &lines_of(page), Some("LEVEL"));
+    assert_eq!(note, None);
+    assert_eq!((lo, hi), (2, 6), "LEVEL spans its four lines");
+}
+
+#[test]
+#[ignore = "open finding: one-line data constant is no scope (scoped-edit DATA_DEF)"]
+fn data_constant_scope_found_on_one_line() {
+    let page = "<html><body>\n<script>\n  var LEVEL = {\"rows\": 5, \"cols\": 7};\n  start(LEVEL);\n</script>\n</body></html>";
+    let (lo, hi, note) = scoped_edit::scope::resolve_scope("base.html", &lines_of(page), Some("LEVEL"));
+    assert_eq!(note, None, "one-line var LEVEL = {{...}} must resolve");
+    assert_eq!((lo, hi), (2, 3));
+}
+
+#[test]
+#[ignore = "open finding: data constant whose first entry shares the line is no scope (scoped-edit DATA_DEF)"]
+fn data_constant_scope_found_when_first_entry_shares_the_line() {
+    let page = "<script>\n  var LEVEL = { rows: 5,\n    cols: 7 };\n  start(LEVEL);\n</script>";
+    let (lo, hi, note) = scoped_edit::scope::resolve_scope("base.html", &lines_of(page), Some("LEVEL"));
+    assert_eq!(note, None, "var LEVEL = {{ rows: 5, ... must resolve");
+    assert_eq!((lo, hi), (1, 3));
+}

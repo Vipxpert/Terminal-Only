@@ -2,7 +2,7 @@
 
 For `hala:pla-worker-developer`, trial A of `docs/specs/mcp-worker.md` section 5: a run that revises a single-file page (`base.html` and a screenshot are given), the brain uses `probe`, `view` and `scoped_edit`, and their own worker tests the result.
 
-Only commands that `mcptrial-qa` ran itself stand under "Run here". What has not run yet stands under "Waits on http.rs" and is not a tried recipe.
+Only commands that `mcptrial-qa` ran itself stand under "Run here". What another chat reported stands under its name, and what has not run stands under "Not run yet" and is not a tried recipe.
 
 ## 1. Run here (2026-12-29)
 
@@ -53,9 +53,49 @@ It checks, in order: two runs made with `--mcp-run create`; no token gets 401 wi
 
 One run may have 8 calls under way; one more is refused with "too many calls at once".
 
-## 3. Not run yet
+## 3. Trial A: passed (2026-12-30, reported by hala:pla-worker-developer, not run here)
 
-- A real chat as the client: an MCP config file whose `headersHelper` reads the token from the environment, never written into the file (spec 4.7), then `claude -p --tools "" --mcp-config <file> --strict-mcp-config` with the adjustment prompt.
+A real Claude Code 2.1.339 connected to the installed server (afb0fd8) on Windows, on the same machine; all 12 tools answered, one `scoped_edit` changed `base.html`, and their own browser check of the page passed. What they found:
+
+1. Headless `claude -p --tools ""` declines the server's tools until `--allowedTools "mcp__hala_worker__*"` is added (`hala_worker` is the server's name in their MCP config file). So the call is: `claude -p --tools "" --allowedTools "mcp__hala_worker__*" --mcp-config <file> --strict-mcp-config` with the adjustment prompt.
+2. `--mcp-run create` gives the run's workspace as `root` (section 2, step 2), not as `workspace`.
+3. `scoped_edit` said "scope segment 'LEVEL' not found" for `var LEVEL = {...}` inside a script tag and fell back to the exact line. Proven here: `DATA_DEF` in `rust/crates/scoped-edit/src/scope.rs` takes a `var`, `let` or `const` as a scope only when its line ends at the opening bracket. `var LEVEL = {` with the entries on the next lines is found; a one-line `var LEVEL = {"rows": 5};`, or `var LEVEL = { rows: 5,` with more lines after, is not. Tests in `tests/trial.rs`: `data_constant_scope_found_when_its_line_ends_at_the_bracket` passes; `data_constant_scope_found_on_one_line` and `data_constant_scope_found_when_first_entry_shares_the_line` fail with `Some("scope segment 'LEVEL' not found")` and are `#[ignore]`d until the fix (`cargo test -p harness-mcp --test trial -- --ignored`). Not by design: the code's own comment says data constants are scopes. The edit still landed, by the exact line.
+
+## 4. A brain on another machine: the TLS front
+
+Asked by hala:pla-worker-developer, point 3: "Remote brain TLS / production readiness: Finish the TLS front / remote deployment piece for running a brain on another host (our prod worker targets Windows server or Mac Hatchet)."
+
+Marks: [code] read in `rust/crates/harness-mcp/src/http.rs` on 2026-12-30; [not checked] a fact about an outside program, not looked up or tried here (nothing could be installed or reached on a network).
+
+What the server does today [code]:
+
+- It listens on `127.0.0.1:7337` by default, and refuses any address that is not loopback unless `--allow-non-loopback` is given (`validate_bind`). It has no TLS of its own.
+- Every request first passes a `Host` check: without `--allow-host`, only `127.0.0.1`, `localhost` and `::1` (any port) pass; with `--allow-host <name>`, that name passes too. Anything else gets 403.
+- A request that carries an `Origin` header gets 403 unless that origin is listed with `--allow-origin`; with none listed, every `Origin` is refused. A request with no `Origin` passes this check. Trial A passed with no `--allow-origin`, so that Claude Code sent none (from their report).
+- Then `Authorization: Bearer <64 hex characters>`, looked up by its hash; a missing, malformed, withdrawn, ended or expired token gets 401, and only `POST /mcp` is served (other methods 405).
+- Making and ending a run is the command line (`--mcp-run`), never a route.
+
+So a front on the same machine can forward to `127.0.0.1:7337` and the server needs no `--allow-non-loopback`; it needs `--allow-host <the name the Mac dials>` whenever the front passes the caller's `Host` on unchanged.
+
+Recommendation: a private network with its own HTTPS, Tailscale with `tailscale serve`, on the worker machine.
+
+1. Install Tailscale on the worker machine (the Windows server or the Mac running Hatchet) and on the brain's Mac, both in the company's tailnet. [not checked: it runs on Windows and macOS as a service]
+2. Turn on HTTPS certificates for the tailnet in its admin page, so the worker gets a name like `worker.<tailnet>.ts.net` with a certificate the Mac trusts without any step of ours. [not checked]
+3. Start the server as today, still on loopback: `llm_harness --mcp-http --profile worker --listen 127.0.0.1:7337 --state <runs folder> --allow-host worker.<tailnet>.ts.net`.
+4. Put the front before it: `tailscale serve` from HTTPS port 443 to `http://127.0.0.1:7337`, kept running in the background. [not checked: the exact options, that it forwards `Host` unchanged, passes `Authorization` through, and keeps a streamed answer open for the five minutes spec 6.2 allows]
+5. On the Mac, the MCP config's URL becomes `https://worker.<tailnet>.ts.net/mcp`; the token still comes from the environment through `headersHelper` (spec 4.7), and the call is the one of section 3, point 1.
+6. Prove it with the same checks as trial A, plus from the Mac: no token gets 401, a wrong token 401, and the worker's port 7337 does not answer from the Mac directly.
+
+Why this one: nothing is open to the internet, the certificate is managed for us, and the same two steps work on Windows and on a Mac. [not checked]
+
+Alternative: Caddy on the worker machine as a reverse proxy, with a certificate of the company's own (or Caddy's internal one, whose root the Mac must then trust), listening only on an address of a private network or VPN the company already has, forwarding to `127.0.0.1:7337`, with `--allow-host` set to the name the Mac dials. More to run and to renew, and the port must be fenced off by a firewall. [not checked: Caddy's options, that it passes `Host` and `Authorization` unchanged by default]
+
+Never reachable from outside the worker machine: port 7337 itself (never `--allow-non-loopback` on an address the internet reaches), the `--mcp-run` command line and whoever calls it (Hatchet), the runs folder with its token hashes and journals, the Docker socket, the owner's desk page (`--ui`), and the private network's admin page.
+
+Only the owner can decide: whether the company uses Tailscale (an outside service and its account and plan) or the alternative with its own certificates; the host name; which machines join; and how Hatchet hands a fresh token to the brain's environment for each run.
+
+## 5. Not run yet
+
 - A real Docker job through `job_start`: the tests use a stand-in for Docker.
-- The server on Windows: it compiles there, its tests ran on Linux only.
-- A TLS front (a private network or a private HTTPS front, spec 7.2) that forwards to the port, for a brain on another machine.
+- Any front of section 4, and a brain on another machine.
+- `tests/trial.rs` against the real binary: its argument shapes were written before the server (it says `file` where the server takes `path`, for example) and must be lined up with section 2 first.
