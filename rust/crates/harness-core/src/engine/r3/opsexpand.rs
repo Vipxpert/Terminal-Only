@@ -999,6 +999,12 @@ pub fn expand_redo(raw: &str) -> (String, Option<String>) {
     let Some(i) = lines.iter().position(|l| REDO.is_match(l.trim())) else { return (raw.to_string(), None) };
     let num: i64 = lines[i].split_whitespace().nth(1).and_then(|n| n.parse().ok()).unwrap_or(0);
     let run = find_run(num);
+    // Comment (decision): owner, 2026-12-30: a chat that moved to another worktree (another computer, a swarm worker's folder) sent @REDO of a script it ran in the first one and was told no text was saved; the text is in that worktree's runs, and running it here would apply it to the wrong files, so the refusal names the folder it needs
+    if run.is_none() {
+        if let Some((_, folder)) = find_run_elsewhere(num) {
+            return (raw.to_string(), Some(redo_elsewhere(num, &folder)));
+        }
+    }
     let payload = run.as_ref().map(|r| vtext(vget(r, "payload"))).unwrap_or_default();
     if payload.is_empty() {
         return (raw.to_string(), Some(format!("@REDO {num}: no saved text for script {num} (only scripts run by a harness that keeps script text, and only the newest {RUNS_KEEP} runs)")));
@@ -1220,6 +1226,47 @@ pub fn find_run(num: i64) -> Option<Value> {
     found.first().map(|f| load_json(Path::new(f), Value::Null)).filter(|v| !v.is_null())
 }
 
+/// Another checkout's state folder as it stands (terminal-only, else the older llm_harness).
+// Comment (constraint): never git_state_subdir here: it renames an old llm_harness folder, and this folder is another checkout's state
+fn state_dir_as_is(git_dir: &str) -> Option<String> {
+    [crate::storage::STATE_DIR, crate::storage::OLD_STATE_DIR].iter().map(|n| join(&[git_dir, n])).find(|d| isdir(d))
+}
+
+/// Script num as another checkout of this project saved it: (the saved run, the folder it ran in, or "" when that is not on file).
+// Comment (constraint): a start stays fast and no folder on a network drive is looked into: this reads only the common git folder (its state folder and worktrees/<name>/gitdir), with no git call and nothing inside the other checkouts' own folders
+pub fn find_run_elsewhere(num: i64) -> Option<(Value, String)> {
+    use crate::engine::r1::consts::{gv, HARNESS_DIR, SHARED_DIR};
+    let (own, shared) = (gv(&HARNESS_DIR), gv(&SHARED_DIR));
+    if shared.is_empty() || normcase(&abspath(&own)) == normcase(&abspath(&shared)) && !isdir(&join(&[&dirname(&abspath(&shared)), "worktrees"])) {
+        return None;
+    }
+    let common = dirname(&abspath(&shared));
+    let main = if basename(&common) == ".git" { dirname(&common) } else { String::new() };
+    let mut places = vec![(abspath(&shared), main)];
+    let wts = join(&[&common, "worktrees"]);
+    let mut names: Vec<String> = std::fs::read_dir(&wts).map(|d| d.flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect()).unwrap_or_default();
+    names.sort();
+    for n in names {
+        let gd = join(&[&wts, &n]);
+        if let Some(sd) = state_dir_as_is(&gd) {
+            let folder = std::fs::read_to_string(join(&[&gd, "gitdir"])).map(|t| dirname(t.trim())).unwrap_or_default();
+            places.push((sd, folder));
+        }
+    }
+    places.into_iter().filter(|(sd, _)| normcase(&abspath(sd)) != normcase(&abspath(&own))).find_map(|(sd, folder)| {
+        let found = py_glob(&join(&[&sd, "runs", &format!("{num:06}_*.json")]));
+        found.first().map(|f| load_json(Path::new(f), Value::Null)).filter(|v| !v.is_null()).map(|v| (v, folder))
+    })
+}
+
+/// The refusal of @REDO num whose script another checkout ran: the folder it needs and the script that reruns it there.
+fn redo_elsewhere(num: i64, folder: &str) -> String {
+    if folder.is_empty() {
+        return format!("@REDO {num}: script {num} ran in another checkout of this project whose folder is not on file, and @REDO runs a script only in the folder it ran in: send @REDO {num} from that folder");
+    }
+    format!("@REDO {num}: script {num} ran in another worktree of this project, {folder}, and @REDO runs a script in the folder it ran in, so its files are not changed here; send it as its own script with that folder on line 2:\n  @SCRIPT [R: redo {num}]\n  @WORKSPACE {folder}\n  @REDO {num}")
+}
+
 /// The session a saved script ran under, and its first line that does something.
 fn saved_script(payload: &str) -> (String, String) {
     let line = |d: &str| payload.lines().find_map(|l| l.trim().strip_prefix(d).map(|r| r.trim().to_string()));
@@ -1284,14 +1331,19 @@ pub fn print_saved_run(which: &str, me: &str) {
         println!("\n=== MORE: '{which}' is neither 'runs', a run such as S-6519 (with '| 2' for its second part), nor a message such as PM-184 or M-012 ===");
         return;
     };
-    let Some(run) = find_run(num) else {
+    let Some((run, from)) = find_run(num).map(|r| (r, None)).or_else(|| find_run_elsewhere(num).map(|(r, f)| (r, Some(f)))) else {
         println!("\n=== MORE: no saved output for S-{num}: it is still running, was stopped, went to the desk tab, or is older than the newest {RUNS_KEEP} runs; @MORE runs lists this chat's ===");
         return;
     };
     let text = vtext(vget(&run, "output"));
+    let where_ = match from.as_deref() {
+        Some("") => "; it ran in another checkout of this project".to_string(),
+        Some(f) => format!("; it ran in {f}"),
+        None => String::new(),
+    };
     match saved_part(&text, part, crate::engine::r2::output::MORE_PART) {
         Some((t, all)) => {
-            println!("\n=== OUTPUT OF S-{num}, as it ended (part {part} of {all}{}) ===", if part < all { format!("; @MORE S-{num} | {} for the next", part + 1) } else { String::new() });
+            println!("\n=== OUTPUT OF S-{num}, as it ended (part {part} of {all}{}{where_}) ===", if part < all { format!("; @MORE S-{num} | {} for the next", part + 1) } else { String::new() });
             println!("{}", t.trim_end_matches('\n'));
         }
         None => println!("\n=== MORE: S-{num} has no part {part} ==="),
@@ -1411,5 +1463,42 @@ mod tests {
         let n: usize = walk(&w.to_string_lossy()).iter().map(|(_, _, f)| f.len()).sum();
         assert_eq!(n, 2);
         let _ = std::fs::remove_dir_all(&w);
+    }
+
+    /// @REDO of a script another worktree of the project ran names the folder it ran in; this folder's own runs come first, and find_run (replay of an identical paste) stays this folder's own.
+    #[test]
+    fn redo_finds_other_worktree_run() {
+        use crate::engine::r1::consts::{gset, gv, HARNESS_DIR, SHARED_DIR};
+        let _g = crate::engine::suite_ports::SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+        let base = std::env::temp_dir().join(format!("redo-wt-{}", super::super::util::uuid4_hex()));
+        let common = base.join("proj").join(".git");
+        let mine = common.join("worktrees").join("me").join("terminal-only");
+        let other = common.join("worktrees").join("other");
+        let other_folder = base.join("proj.other");
+        crate::storage::make_dirs(mine.join("runs")).unwrap();
+        crate::storage::make_dirs(other.join("terminal-only").join("runs")).unwrap();
+        crate::storage::make_dirs(common.join("terminal-only").join("runs")).unwrap();
+        std::fs::write(other.join("gitdir"), format!("{}\n", other_folder.join(".git").to_string_lossy())).unwrap();
+        std::fs::write(other.join("terminal-only").join("runs").join("000042_S-42.json"), json!({"payload": "@SESSION w | x\n@RUN ls"}).to_string()).unwrap();
+        std::fs::write(common.join("terminal-only").join("runs").join("000043_S-43.json"), json!({"payload": "@RUN pwd"}).to_string()).unwrap();
+        let (prev_h, prev_s) = (gv(&HARNESS_DIR), gv(&SHARED_DIR));
+        gset(&HARNESS_DIR, &mine.to_string_lossy());
+        gset(&SHARED_DIR, &common.join("terminal-only").to_string_lossy());
+        let (_, err42) = expand_redo("@REDO 42");
+        let (_, err43) = expand_redo("@REDO 43");
+        let (_, err44) = expand_redo("@REDO 44");
+        let local = find_run(42);
+        std::fs::write(mine.join("runs").join("000042_S-42.json"), json!({"payload": "@RUN mine"}).to_string()).unwrap();
+        let (txt_own, err_own) = expand_redo("@REDO 42");
+        gset(&HARNESS_DIR, &prev_h);
+        gset(&SHARED_DIR, &prev_s);
+        let _ = std::fs::remove_dir_all(&base);
+        let wt = other_folder.to_string_lossy().into_owned();
+        let main = base.join("proj").to_string_lossy().into_owned();
+        assert!(err42.as_deref().is_some_and(|e| e.contains(&wt) && e.contains(&format!("@WORKSPACE {wt}")) && e.contains("@REDO 42")), "a run of another worktree names its folder and the line that reruns it there: {err42:?}");
+        assert!(err43.as_deref().is_some_and(|e| e.contains(&format!("@WORKSPACE {main}"))), "a run of the main checkout names the main checkout: {err43:?}");
+        assert!(err44.as_deref().is_some_and(|e| e.contains("no saved text")), "a number no checkout saved is still refused as before: {err44:?}");
+        assert!(local.is_none(), "find_run stays this folder's own, since an identical re-paste replays only this folder's run");
+        assert!(err_own.is_none() && txt_own.contains("@RUN mine"), "this folder's own run of that number comes first: {txt_own} {err_own:?}");
     }
 }
