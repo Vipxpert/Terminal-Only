@@ -9,7 +9,10 @@ import tempfile
 import time
 
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-HARNESS = os.path.abspath(sys.argv[1]) if len(sys.argv) > 1 else os.path.join(REPO_ROOT, "harness.py")
+# Comment (decision): harness.py moved to archive/ and is frozen (N035, f51d52d), so this test, written at home against REPO_ROOT/harness.py, found nothing to run in a checkout; it runs the Rust engine (argv[1], LLM_HARNESS_ENGINE or the debug build), and a path ending in .py still runs that Python harness
+ENGINE = next((p for p in ((sys.argv[1:] or [""])[0], os.environ.get("LLM_HARNESS_ENGINE", ""), "/tmp/cargo-target/debug/llm_harness_engine", os.path.join(REPO_ROOT, "rust", "target", "debug", "llm_harness_engine")) if p and os.path.isfile(p)), "")
+HARNESS = os.path.abspath(ENGINE) if ENGINE else os.path.join(REPO_ROOT, "archive", "harness.py")
+CALL = [sys.executable, HARNESS] if HARNESS.endswith(".py") else [HARNESS]
 RESULTS = []
 
 
@@ -48,6 +51,11 @@ def program():
     }
     home = tempfile.mkdtemp(prefix="wake-content-home-")
     base.update(LLM_HARNESS_HOME=home, LLM_HARNESS_PEER_DIR=home, LLM_SKIP_DOCKER="1")
+    if CALL == [HARNESS]:
+        inst = tempfile.mkdtemp(prefix="wake-content-install-")
+        open(os.path.join(inst, "harness.py"), "w").write("# the engine only takes the folder of this name\n")
+        open(os.path.join(inst, "workflow_commands.txt"), "w").write("- **L1 Rule - `[L1-Alpha]`:** `one rule`\n")
+        base.update(LLM_HARNESS_SELF=os.path.join(inst, "harness.py"), LLM_HARNESS_NO_COPY="1", LLM_HARNESS_FETCH="0")
     ws = tempfile.mkdtemp(prefix="wake-content-ws-")
     for args in (
         ["init", "-q"],
@@ -66,7 +74,7 @@ def program():
 
     def run(s, line, env):
         return subprocess.run(
-            [sys.executable, HARNESS],
+            CALL,
             input=text(s, line),
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
@@ -77,7 +85,7 @@ def program():
 
     def new_turn(env, event_id):
         return subprocess.run(
-            [sys.executable, HARNESS, "--workspace", ws, "--new-turn", event_id],
+            CALL + ["--workspace", ws, "--new-turn", event_id],
             stdin=subprocess.DEVNULL,
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
@@ -88,7 +96,7 @@ def program():
 
     def waiting(s, secs, during, extra="", env=None):
         p = subprocess.Popen(
-            [sys.executable, HARNESS],
+            CALL,
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
@@ -104,11 +112,13 @@ def program():
         return out
 
     # Bind worker-a and worker-b sessions.
-    run("worker-a", "@LIST_DIR /", chat("worker-a"))
+    first = run("worker-a", "@LIST_DIR /", chat("worker-a"))
     run("worker-b", "@LIST_DIR /", base)
     state_root = os.path.join(ws, ".git")
     sessions_file = find_file(state_root, "sessions.json")
-    check("sessions.json created under workspace git state", bool(sessions_file), state_root)
+    check("sessions.json created under workspace git state", bool(sessions_file), state_root + "\n" + first)
+    if not sessions_file:
+        return
     state_dir = os.path.dirname(sessions_file)
     msgs_file = os.path.join(state_dir, "messages.json")
     turn_file = find_file(state_root, "agent_turn.json")
@@ -444,7 +454,7 @@ def program():
 
     def bind_in(folder, s, hid):
         return subprocess.run(
-            [sys.executable, HARNESS],
+            CALL,
             input=("@WORKSPACE %s\n@SESSION %s | wake\n@LIST_DIR /\n" % (folder, s)).encode("utf-8"),
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
@@ -516,9 +526,82 @@ def program():
         "twin payload" not in hook_twin and "M-931" not in hook_twin and os.path.exists(woke_wt),
         hook_twin,
     )
+    # Leader PM-805, seen live 2026-12-30: the chat's only session lives in a worktree, the main folder holds no record of its host id at all, and the hook runs in the main folder after a task notification.
+    hid_solo = "host-solo-leader"
+    wt_c = add_worktree("solo-wt")
+    bind_in(wt_c, "wt-solo", hid_solo)
+    solo_state = os.path.dirname(find_file(os.path.join(ws, ".git", "worktrees", os.path.basename(wt_c)), "sessions.json"))
+    sreg = load_json(os.path.join(solo_state, "sessions.json"), {})
+    sreg["wt-solo"]["host_session_id"] = hid_solo
+    save_json(os.path.join(solo_state, "sessions.json"), sreg)
+    queue(solo_state, "M-940", "wt-solo", "reply for the leader in its worktree")
+    woke_solo = os.path.join(common_state, "inbox_woke_wt-solo.txt")
+    with open(woke_solo, "w", encoding="utf-8") as f:
+        f.write("10:26:59 1 message(s) for wt-solo from worker-b")
+    held = load_json(sessions_file, {})
+    check("set-up: the main folder holds no record of that host chat", not any(isinstance(r, dict) and r.get("host_session_id") == hid_solo for r in held.values()), json.dumps(held)[:600])
+    notify = dict(chat("x", hid=hid_solo), LLM_HARNESS_TRANSCRIPT="")
+    hook_solo = new_turn(notify, "ev-solo-1")
+    state_solo = [m for m in load_json(os.path.join(solo_state, "messages.json"), {}).get("msgs", []) if m["id"] == "M-940"]
+    check(
+        "the hook in the main folder names the session that lives only in a worktree and brings its message whole, with id and sender",
+        "harness session: wt-solo" in hook_solo
+        and "none yet" not in hook_solo
+        and "M-940" in hook_solo
+        and "worker-b" in hook_solo
+        and "reply for the leader in its worktree" in hook_solo
+        and not os.path.exists(woke_solo)
+        and state_solo and state_solo[0]["receipts"]["wt-solo"]["state"] == "delivered",
+        hook_solo + "\nstate=" + json.dumps(state_solo),
+    )
+    hook_solo2 = new_turn(notify, "ev-solo-2")
+    check("and the next hook names it again and brings nothing twice", "harness session: wt-solo" in hook_solo2 and "reply for the leader in its worktree" not in hook_solo2, hook_solo2)
+
+
+def engine_resume():
+    """On the Rust engine: a swarm worker its leader resumes (the prompt hook sets LLM_HARNESS_WAKE) gets what waits for it with the turn, once; without that reason and without an ended listener the turn line stays bare."""
+    engine = next((p for p in (os.environ.get("LLM_HARNESS_ENGINE", ""), "/tmp/cargo-target/debug/llm_harness_engine") if p and os.path.isfile(p)), None)
+    if not engine or os.name == "nt":
+        print("SKIP engine resume check: needs a built rust engine on Linux or macOS")
+        return
+    base_dir = tempfile.mkdtemp(prefix="wake-resume-")
+    ws, home, inst = (os.path.join(base_dir, n) for n in ("ws", "home", "install"))
+    for d in (home, inst):
+        os.makedirs(d)
+    open(os.path.join(inst, "harness.py"), "w").write("# the engine only takes the folder of this name\n")
+    open(os.path.join(inst, "workflow_commands.txt"), "w").write("- **L1 Rule - `[L1-Alpha]`:** `one rule`\n")
+    env = {k: v for k, v in os.environ.items() if not k.startswith(("LLM_HARNESS", "CLAUDE", "CODEX", "OPENCODE"))}
+    env.update(HOME=home, LLM_HARNESS_HOME=home, LLM_HARNESS_PEER_DIR=home, LLM_HARNESS_NO_COPY="1", LLM_SKIP_DOCKER="1", LLM_HARNESS_FETCH="0", LLM_HARNESS_SELF=os.path.join(inst, "harness.py"), GIT_CONFIG_GLOBAL=os.path.join(home, "gitconfig"))
+    subprocess.run(["git", "init", "-q", "-b", "main", ws], check=True, env=env)
+    for k, v in (("user.name", "t"), ("user.email", "t@example.test")):
+        subprocess.run(["git", "config", "--global", k, v], check=True, env=env)
+    os.makedirs(os.path.join(ws, ".llm_harness"))
+    json.dump({"version": 1, "work_mode": "solo"}, open(os.path.join(ws, ".llm_harness", "git.json"), "w"))
+    subprocess.run(["git", "commit", "-q", "--allow-empty", "-m", "chore: start"], cwd=ws, check=True, env=env)
+    worker = dict(env, LLM_HARNESS_AGENT="claude-code", LLM_HARNESS_HOST_SESSION="host-w1", CLAUDE_CODE_SESSION_ID="host-w1", LLM_HARNESS_NO_PROMPT="1")
+    n = [0]
+
+    def script(s, line, e):
+        n[0] += 1
+        return subprocess.run([engine], input="@WORKSPACE %s\n@SESSION %s | wake %d\n%s\n" % (ws, s, n[0], line), cwd=ws, env=e, capture_output=True, text=True, timeout=120).stdout
+
+    def turn(ev, why=None):
+        e = dict(worker, LLM_HARNESS_WAKE=why) if why else worker
+        r = subprocess.run([engine, "--workspace", ws, "--new-turn", ev], cwd=ws, env=e, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=120)
+        return r.stdout + r.stderr
+
+    script("w1", "@LIST_DIR /", worker)
+    script("lead", "@MESSAGE w1 | resume payload from the leader | wait none", env)
+    bare = turn("ev-r1")
+    check("engine: a turn with no ended listener and no resume stays bare", "AGENT TURN" in bare and "resume payload from the leader" not in bare, bare)
+    woke = turn("ev-r2", "your swarm leader lead sent messages")
+    check("engine: a swarm resume brings the waiting message with the turn", "WOKE: your swarm leader lead sent messages" in woke and "resume payload from the leader" in woke, woke)
+    again = turn("ev-r3", "your swarm leader lead sent messages")
+    check("engine: what a resume brought is not brought again", "resume payload from the leader" not in again, again)
 
 
 def main():
+    engine_resume()
     program()
     print("wake content: %d/%d checks passed" % (sum(RESULTS), len(RESULTS)))
     sys.exit(0 if all(RESULTS) else 1)

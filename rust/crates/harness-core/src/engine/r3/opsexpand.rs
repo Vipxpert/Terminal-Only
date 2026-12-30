@@ -992,12 +992,13 @@ pub fn side_run_path(raw_txt: &str) -> String {
 
 /// @REDO <n>, optionally followed by corrections: script n's saved text, corrected, replaces the @REDO block. -> (text, error).
 pub fn expand_redo(raw: &str) -> (String, Option<String>) {
-    static REDO: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^@REDO\s+\d+\s*$").unwrap());
+    // Comment (decision): leader, PM-796: footers and @MORE print a run as S-<n>, so chats copy '@REDO S-<n>'; it is the same as '@REDO <n>'
+    static REDO: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^@REDO\s+(?:[Ss]-)?\d+\s*$").unwrap());
     static HEAD: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^@(SCRIPT|SESSION|WORKSPACE)\b").unwrap());
     static CLOSE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^=== \[END [A-Z ]+\] ===$").unwrap());
     let lines: Vec<&str> = raw.split('\n').collect();
     let Some(i) = lines.iter().position(|l| REDO.is_match(l.trim())) else { return (raw.to_string(), None) };
-    let num: i64 = lines[i].split_whitespace().nth(1).and_then(|n| n.parse().ok()).unwrap_or(0);
+    let num: i64 = lines[i].split_whitespace().nth(1).and_then(|n| n.trim_start_matches(['S', 's']).trim_start_matches('-').parse().ok()).unwrap_or(0);
     let run = find_run(num);
     // Comment (decision): owner, 2026-12-30: a chat that moved to another worktree (another computer, a swarm worker's folder) sent @REDO of a script it ran in the first one and was told no text was saved; the text is in that worktree's runs, and running it here would apply it to the wrong files, so the refusal names the folder it needs
     if run.is_none() {
@@ -1500,5 +1501,24 @@ mod tests {
         assert!(err44.as_deref().is_some_and(|e| e.contains("no saved text")), "a number no checkout saved is still refused as before: {err44:?}");
         assert!(local.is_none(), "find_run stays this folder's own, since an identical re-paste replays only this folder's run");
         assert!(err_own.is_none() && txt_own.contains("@RUN mine"), "this folder's own run of that number comes first: {txt_own} {err_own:?}");
+    }
+
+    /// '@REDO S-<n>', the number as footers and @MORE print it, is @REDO <n>.
+    #[test]
+    fn redo_takes_the_number_as_footers_print_it() {
+        use crate::engine::r1::consts::{gset, gv, HARNESS_DIR};
+        let _g = crate::engine::suite_ports::SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+        let base = std::env::temp_dir().join(format!("redo-s-{}", super::super::util::uuid4_hex()));
+        let mine = base.join("terminal-only");
+        crate::storage::make_dirs(mine.join("runs")).unwrap();
+        std::fs::write(mine.join("runs").join("000042_S-42.json"), json!({"payload": "@RUN mine"}).to_string()).unwrap();
+        let prev = gv(&HARNESS_DIR);
+        gset(&HARNESS_DIR, &mine.to_string_lossy());
+        let got: Vec<(String, String, Option<String>)> = ["@REDO S-42", "@REDO s-42", "@REDO 42"].iter().map(|l| { let (t, e) = expand_redo(l); (l.to_string(), t, e) }).collect();
+        gset(&HARNESS_DIR, &prev);
+        let _ = std::fs::remove_dir_all(&base);
+        for (line, txt, err) in got {
+            assert!(err.is_none() && txt.contains("@RUN mine"), "{line} runs script 42 again: {txt} {err:?}");
+        }
     }
 }

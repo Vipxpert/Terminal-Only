@@ -72,10 +72,45 @@ pub fn same_repo(a: &str, b: &str) -> bool {
 pub fn chat_at(rec: Option<&Value>, name: &str, folder: &str) -> Option<String> {
     let rec = rec.filter(|r| !truthy(vget(r, "unclaimed")))?;
     let app = match vtext(vget(rec, "host")).as_str() {
-        "" => "the manual chat".to_string(),
+        "" => match open_at(rec) {
+            Some(link) => format!("the manual chat at {link}"),
+            None => "the manual chat".to_string(),
+        },
         h => format!("the {} chat", app_name(h)),
     };
     Some(format!("{app} of the project folder {folder} (its session: {name})"))
+}
+
+/// The address that opens a manual chat, from its session record; None for an auto-shell chat or one with no address.
+// Comment (decision): owner 2026-12-30: PM-739 waited in one Gemini chat while the owner looked in another, since the sender's output named only the folder and the session
+pub fn open_at(rec: &Value) -> Option<String> {
+    super::chatid::manual_link(rec)
+}
+
+/// Under a sent message: the line with the address that opens the manual chat working as `name` in `folder`; None when that chat has no address or is an auto-shell chat.
+pub fn open_line(name: &str, folder: &str) -> Option<String> {
+    let state = crate::storage::own_state_dir(Path::new(folder)).to_string_lossy().into_owned();
+    let link = open_at(&record_in(&state, name)?)?;
+    Some(format!("    {name} is a manual chat: it opens at {link}"))
+}
+
+#[cfg(test)]
+mod chat_link_tests {
+    use super::*;
+
+    #[test]
+    fn chat_at_gives_a_manual_chat_its_address() {
+        let rec = json!({"link": "https://chat.example.test/app/a1"});
+        let at = chat_at(Some(&rec), "pla", "D:/work/alpha").unwrap();
+        assert!(at.starts_with("the manual chat at https://chat.example.test/app/a1 of the project folder D:/work/alpha"), "{at}");
+    }
+
+    #[test]
+    fn chat_at_without_an_address_stays_as_it_was() {
+        let at = chat_at(Some(&json!({"link": "x"})), "pla", "D:/work/alpha").unwrap();
+        assert_eq!(at, "the manual chat of the project folder D:/work/alpha (its session: pla)");
+        assert_eq!(open_at(&json!({"host": "claude-code", "host_session_id": "h1", "link": "https://chat.example.test/b"})), None);
+    }
 }
 
 /// Under a sent message: which chat reads it, and how the user wakes that chat when it is idle.

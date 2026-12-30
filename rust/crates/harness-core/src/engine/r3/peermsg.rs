@@ -54,7 +54,7 @@ pub fn record_peer_message(from_ws: &str, from_session: &str, to_ws: &str, to_al
     let seq = py_int(vget(&store, "seq")) + 1;
     store["seq"] = json!(seq);
     let mid = format!("PM-{seq:03}");
-    let rec = json!({
+    let mut rec = json!({
         "id": mid,
         "from_ws": abspath(from_ws),
         "from_alias": from_alias,
@@ -67,6 +67,19 @@ pub fn record_peer_message(from_ws: &str, from_session: &str, to_ws: &str, to_al
         "time": now_t,
         "receipt": {"state": "queued", "note": "", "time": now_t},
     });
+    // Comment (decision): the IDs ride on the message, so a later run reads them from the bus without opening either project's folder (C points to to_link; a reply matches when its from_chat is one of to_chats, the IDs of every session of the target's chat)
+    let to_rec = super::chatid::record_at(to_ws, to_session);
+    let to_ids = super::chatid::ids_of_chat(to_ws, to_session);
+    if !to_ids.is_empty() {
+        rec["to_chats"] = json!(to_ids);
+    }
+    if let Some(link) = super::chatid::manual_link(&to_rec) {
+        rec["to_link"] = json!(link);
+        rec["to_owner"] = vget(&to_rec, "owner").clone();
+    }
+    if let Some(id) = super::chatid::chat_id(&super::chatid::record_at(from_ws, from_session)) {
+        rec["from_chat"] = json!(id);
+    }
     let mut all = all;
     all.push(rec);
     let start = all.len().saturating_sub(500);
@@ -244,6 +257,17 @@ pub fn redirect_back_ws(me: &str, to: &str, text: &str, known_here: bool) -> Opt
     all.iter().rev().find(|m| fits(m)).map(|m| vtext(vget(m, "from_ws")))
 }
 
+/// The IDs of the sessions of the chats `me` (in folder `here`) waits on, as stamped on what it sent them: a reply from that chat counts under any of its names.
+pub fn awaited_chats(store: &Value, me: &str, here: &str, sessions: &[String]) -> HashSet<String> {
+    msgs(store)
+        .iter()
+        .filter(|m| vtext(vget(m, "from_session")).eq_ignore_ascii_case(me) && _norm_ws(&vtext(vget(m, "from_ws"))) == _norm_ws(here) && sessions.iter().any(|s| s.eq_ignore_ascii_case(&vtext(vget(m, "to_session")))))
+        .flat_map(|m| vget(m, "to_chats").as_array().cloned().unwrap_or_default())
+        .map(|c| vtext(&c))
+        .filter(|c| !c.is_empty())
+        .collect()
+}
+
 pub fn _new_peer_replies_since(me: &str, peer_ws: &str, peer_sessions: &[String], since_ts: f64) -> Vec<Value> {
     if !isfile(&peer_messages_path()) {
         return vec![];
@@ -252,12 +276,13 @@ pub fn _new_peer_replies_since(me: &str, peer_ws: &str, peer_sessions: &[String]
     let here_norm = _norm_ws(&std::env::current_dir().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default());
     let peer_norm = _norm_ws(peer_ws);
     let sender_set: HashSet<String> = peer_sessions.iter().filter(|s| !s.is_empty()).map(|s| s.to_lowercase()).collect();
+    let chats = awaited_chats(&store, me, &here_norm, peer_sessions);
     msgs(&store)
         .into_iter()
         .filter(|m| {
             py_float(vget(m, "time")) >= since_ts
                 && _norm_ws(&vtext(vget(m, "to_ws"))) == here_norm
-                && sender_set.contains(&vtext(vget(m, "from_session")).to_lowercase())
+                && (sender_set.contains(&vtext(vget(m, "from_session")).to_lowercase()) || chats.contains(&vtext(vget(m, "from_chat"))))
                 && vtext(vget(m, "to_session")).to_lowercase() == me.to_lowercase()
                 // Comment (invariant): the message may have been passed on to another checkout of that repository, and the answer comes from there
                 && super::address::same_repo(&vtext(vget(m, "from_ws")), &peer_norm)

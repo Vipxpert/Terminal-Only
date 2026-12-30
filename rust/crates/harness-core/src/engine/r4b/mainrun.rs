@@ -231,7 +231,7 @@ fn main_run() -> Result<i32, String> {
     if has(&argv, "--skills") { return Ok(skills_cli()); }
     if has(&argv, "--inspect") { inspect_cli(); return Ok(0); }
     if has(&argv, "--link") { link_cli()?; return Ok(0); }
-    if has(&argv, "--pick") { pick_cli(); return Ok(0); }
+    if has(&argv, "--pick") { return Ok(if pick_cli() { 0 } else { 1 }); }
     if has(&argv, "--tell") { tell_cli(); return Ok(0); }
     if has(&argv, "--unfinished") { unfinished_cli(); return Ok(0); }
     if has(&argv, "--context-view") { return Ok(crate::engine::r3::ctxview::context_view_cli()); }
@@ -433,8 +433,7 @@ fn script_run(mut p: Value, mut raw_txt: String, shell: String) -> Result<i32, S
             place = Some(d);
         }
     } else if place.is_none() {
-        static REDO_LINE: std::sync::LazyLock<Regex> = std::sync::LazyLock::new(|| Regex::new(r"(?m)^@REDO\s+(\d+)\s*$").unwrap());
-        if let Some(cap) = REDO_LINE.captures(&raw_txt) {
+        if let Some(cap) = REDO_NUM.captures(&raw_txt) {
             if let Ok(num) = cap[1].parse::<i64>() {
                 let mut d = abspath(".");
                 while !d.is_empty() && !(isdir(&join(&[&d, crate::storage::project_dir_name(Path::new(&d))])) || Path::new(&join(&[&d, ".git"])).exists()) {
@@ -491,7 +490,7 @@ fn script_run(mut p: Value, mut raw_txt: String, shell: String) -> Result<i32, S
     }
     let mut state = load_state();
     // Comment (invariant): the wait comes before trust is read; called after the number was assigned, it waited out the owner's p (12s, 2026-12-12) and then ran with the NOT TRUSTED it had read before the wait, so its @RUN went to the desk
-    let needs_trust = ["ops", "runs", "git", "undo", "git_init", "picks", "desk", "desk_cmds", "desk_runs", "desk_ops", "msgs", "team", "group", "scope_end", "session_end"].iter().any(|k| t(&p, k)) || !vget(&p, "scope").is_null() || Regex::new(r"(?m)^@REDO\s+\d+\s*$").unwrap().is_match(&raw_txt);
+    let needs_trust = ["ops", "runs", "git", "undo", "git_init", "picks", "desk", "desk_cmds", "desk_runs", "desk_ops", "msgs", "team", "group", "scope_end", "session_end"].iter().any(|k| t(&p, k)) || !vget(&p, "scope").is_null() || REDO_NUM.is_match(&raw_txt);
     if !review_wait(needs_trust) {
         return footer(&state);
     }
@@ -527,7 +526,7 @@ fn script_run(mut p: Value, mut raw_txt: String, shell: String) -> Result<i32, S
     }
     // Comment (invariant): expand @REDO before role_hold, desk_cmds/COMMIT_RECOMMEND, WORK MODE, tree-prune, desk_send, and untrusted-edit guards so a @REDO targeting a @GIT_COMMIT + @DESK --recommend, edit, tree_sync, or desk_ops script sees its expanded directives and cannot bypass guards
     name_session(&p);
-    if Regex::new(r"(?m)^@REDO\s+\d+\s*$").unwrap().is_match(&raw_txt) {
+    if REDO_NUM.is_match(&raw_txt) {
         let (txt, redo_err) = expand_redo(&raw_txt);
         if let Some(e) = redo_err {
             println!("  [REFUSED] {e}. Nothing was run.");
@@ -549,6 +548,7 @@ fn script_run(mut p: Value, mut raw_txt: String, shell: String) -> Result<i32, S
         name_session(&p);
         println!("  [REDO] runs the saved text of an earlier script, with its corrections");
     }
+    free_reads(&p);
     // Comment (decision): PM-335 (rename-qa, 2026-12-24): the desk path ran before the role gate, so the owner was asked to approve the work of a session with no role; before a role is picked only the owner's answer about the role itself reaches the desk
     if agent_mode() && !t(&p, "role") && !t(&p, "side") {
         if let Some(line) = crate::engine::r3::messages::carry_role(&vtext(vget(&p, "session"))) {
@@ -1050,9 +1050,8 @@ fn script_body(mut p: Value, raw_txt: String, shell: String, mut state: Value, t
     let few = loose_before.len() <= 50;
     let made_by_runs = |x: &String| few && std::fs::metadata(x).and_then(|m| m.created()).is_ok_and(|t| t >= runs_began);
     let left: Vec<String> = untracked().into_iter().filter(|x| (!loose_before.contains(x) || made_by_runs(x)) && !touched.contains(x)).collect();
-    if !left.is_empty() {
-        let named: Vec<String> = left.iter().take(8).map(|x| format!("/{x}")).collect();
-        println!("\n  [LEFT BEHIND] this script's @RUN lines left new untracked files in the project: {}{} -> if they are only run output, remove them with @DELETE_FILE (or write such output under /tmp next time); if they belong to the work, commit them", named.join(", "), if left.len() > 8 { format!(" and {} more", left.len() - 8) } else { String::new() });
+    if let Some(line) = left_behind_line(&left, watched.as_ref().map_or(&[][..], |w| &w.pats[..])) {
+        println!("{line}");
     }
     let late = arr(&p, "deferred_git");
     let late_repo = arr(&p, "late_repo");
@@ -1139,6 +1138,26 @@ fn script_body(mut p: Value, raw_txt: String, shell: String, mut state: Value, t
         crate::engine::r1::git::git_conflicts_report();
     }
     script_reads(p, raw_txt, shell, state, t_start, start)
+}
+
+/// '@REDO <n>' as a line of its own; the number may come as footers and @MORE print it, S-<n> or s-<n> (as expand_redo takes it).
+static REDO_NUM: std::sync::LazyLock<Regex> = std::sync::LazyLock::new(|| Regex::new(r"(?m)^@REDO\s+(?:[Ss]-)?(\d+)\s*$").unwrap());
+
+/// Reads of a script that briefs another chat or works a merge are never held (docs/specs/duty-split.md, decision 3); set once the script's lines are final, after @REDO expansion and before any read.
+fn free_reads(p: &Value) {
+    crate::engine::r3::duty::READS_FREE.store(crate::engine::r3::duty::script_frees_reads(p), std::sync::atomic::Ordering::Relaxed);
+}
+
+/// The [LEFT BEHIND] line for the untracked files a script's @RUN lines left; a file inside another session's scope (`others`: session, pattern) is that session's work and is never named. None: nothing to name.
+// Comment (decision): leader, PM-854 (P0-1): the line told chats to @DELETE_FILE what they found, and a file another session was writing was removed; a chat names its own leftovers to commit or to tell the user, and never deletes on this line's word
+fn left_behind_line(left: &[String], others: &[(String, String)]) -> Option<String> {
+    let held = |x: &String| others.iter().any(|(_, gp)| crate::engine::r2::scopes::scope_path_covers(x, gp.trim_start_matches('/')));
+    let mine: Vec<&String> = left.iter().filter(|x| !held(x)).collect();
+    if mine.is_empty() {
+        return None;
+    }
+    let named: Vec<String> = mine.iter().take(8).map(|x| format!("/{x}")).collect();
+    Some(format!("\n  [LEFT BEHIND] this script's @RUN lines left new untracked files in the project: {}{} -> commit them, or tell the user (and write run output under /tmp next time)", named.join(", "), if mine.len() > 8 { format!(" and {} more", mine.len() - 8) } else { String::new() }))
 }
 
 /// The end of main: the reads (or the pure leader's refusal), waits, help, memory, the run record and the footer.
@@ -1630,6 +1649,40 @@ pub(crate) fn prior_was_refused(pr: &Value) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// PM-854 (P0-1): a file inside another session's scope is never named, and the rest are to be committed or told, never deleted.
+    #[test]
+    fn left_behind_names_only_this_chats_files_and_never_says_delete() {
+        let others = vec![("qa".to_string(), "/tests/qa_out.txt".to_string()), ("dev".to_string(), "src/b.rs".to_string())];
+        let left = vec!["tests/qa_out.txt".to_string(), "src/b.rs".to_string(), "result.txt".to_string()];
+        let line = left_behind_line(&left, &others).unwrap_or_default();
+        assert!(line.contains("/result.txt") && !line.contains("qa_out") && !line.contains("b.rs"), "{line}");
+        assert!(line.contains("commit them, or tell the user") && !line.contains("DELETE_FILE"), "{line}");
+        assert!(left_behind_line(&left[..2], &others).is_none(), "only other sessions' files: nothing to name");
+    }
+
+    /// PM-854: '@REDO S-<n>' and '@REDO s-<n>' are '@REDO <n>' to the runner too, as c96c5bb made them to expand_redo.
+    #[test]
+    fn redo_number_takes_the_s_form() {
+        for l in ["@REDO 12", "@REDO S-12", "@REDO s-12"] {
+            assert_eq!(REDO_NUM.captures(l).map(|c| c[1].to_string()), Some("12".to_string()), "{l}");
+        }
+        assert!(!REDO_NUM.is_match("@REDO X-12"));
+    }
+
+    /// PM-854: a script that briefs another chat or merges frees its reads; one that does neither does not.
+    #[test]
+    fn a_briefing_script_frees_its_reads() {
+        let _g = crate::engine::suite_ports::SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+        use std::sync::atomic::Ordering::Relaxed;
+        let free = &crate::engine::r3::duty::READS_FREE;
+        free_reads(&json!({"msgs": [["message", "lead", "hi"]]}));
+        let briefs = free.load(Relaxed);
+        free_reads(&json!({"probes": ["/a.rs"]}));
+        let reads = free.load(Relaxed);
+        free.store(false, Relaxed);
+        assert!(briefs && !reads, "briefs {briefs}, plain reads {reads}");
+    }
 
     #[test]
     fn prior_was_refused_skips_replay_for_pure_refusals_only() {
