@@ -59,6 +59,9 @@ pub struct RunConfig {
     /// Host path to the read-only game repository mounted at `/repo` for `repo_build`.
     #[serde(default)]
     pub repo_dir: Option<PathBuf>,
+    /// Docker volume holding the repo, mounted read-only at `/repo` for jobs in place of `repo_dir` (`--repo-volume`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub repo_volume: Option<String>,
     /// Server-set checks per lowercase file extension without leading dot
     /// (e.g. `"html" => ["node", "/opt/check.js"]`: element 0 is program, rest are args).
     #[serde(default)]
@@ -1101,6 +1104,7 @@ mod tests {
             stack: Some("phaser".to_string()),
             repo: true,
             repo_dir: Some(PathBuf::from("/opt/game-repo")),
+            repo_volume: Some("pla-game-repo".to_string()),
             checks,
         };
         cfg.save(&run).unwrap();

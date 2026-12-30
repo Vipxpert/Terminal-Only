@@ -52,6 +52,7 @@ pub struct CreateRunOptions {
     pub stack: Option<String>,
     pub repo: bool,
     pub repo_dir: Option<PathBuf>,
+    pub repo_volume: Option<String>,
     pub jobs_catalog: Option<PathBuf>,
     pub checks: BTreeMap<String, Vec<String>>,
 }
@@ -231,6 +232,18 @@ impl RunStore {
                 (None, opts.repo)
             };
 
+            // Comment (constraint): the volume is only for jobs; the chat's reading tools read repo_dir, so a volume comes with --repo-dir
+            if let Some(ref vol) = opts.repo_volume {
+                if repo_dir.is_none() {
+                    return Err(
+                        "--repo-volume needs --repo-dir: the chat's reading tools read the repo from that folder"
+                            .to_string(),
+                    );
+                }
+                crate::jobs::check_repo_volume(&crate::jobs::SystemDocker, vol)
+                    .map_err(|e| format!("--repo-volume: {e}"))?;
+            }
+
             let cfg = RunConfig {
                 goal: opts.goal,
                 edit_scope: opts.edit_scope,
@@ -239,6 +252,7 @@ impl RunStore {
                 stack: opts.stack,
                 repo: repo_flag,
                 repo_dir,
+                repo_volume: opts.repo_volume,
                 checks: opts.checks,
             };
             cfg.save(&run)?;
@@ -649,6 +663,10 @@ pub fn run_cli(args: &[String]) -> Result<String, String> {
                 opts.repo = true;
                 i += 2;
             }
+            "--repo-volume" => {
+                opts.repo_volume = Some(need_val(args, i, arg)?.to_string());
+                i += 2;
+            }
             "--jobs-catalog" => {
                 opts.jobs_catalog = Some(PathBuf::from(need_val(args, i, arg)?));
                 i += 2;
@@ -664,7 +682,7 @@ pub fn run_cli(args: &[String]) -> Result<String, String> {
                 i += 1;
             }
             other if other.starts_with("--") => {
-                return Err(format!("unknown --mcp-run option: '{other}'"));
+                return Err(format!("unknown --mcp-run option: '{other}'\n{MCP_RUN_USAGE}"));
             }
             other => {
                 if subcmd.is_none() {
@@ -755,9 +773,20 @@ pub fn run_cli(args: &[String]) -> Result<String, String> {
         Some(other) => Err(format!(
             "unknown --mcp-run subcommand '{other}' (expected create|withdraw|end)"
         )),
-        None => Err("usage: --mcp-run <create|withdraw|end> [options]".to_string()),
+        None => Err(MCP_RUN_USAGE.to_string()),
     }
 }
+
+const MCP_RUN_USAGE: &str = "usage: --mcp-run <create|withdraw|end> [options]
+  create [--state <dir>] [--workspace <dir>] [--id <run_id>] [--root <dir>] [--ttl <secs>] [--goal <text>]
+         [--from-page <page.html> [--page-sha256 <hash>]] [--edit-scope <scope>] [--adjustment-prompt <text>]
+         [--layers <dir>] [--stack <name>] [--repo] [--repo-dir <dir> [--repo-volume <name>]]
+         [--jobs-catalog <file>] [--check <spec>] [--json]
+    --repo-dir <dir>      the project, read only: the chat reads it as repo/, jobs mount it at /repo
+    --repo-volume <name>  an existing Docker volume holding the same project: jobs mount it read-only at /repo
+                          in place of --repo-dir (the chat still reads --repo-dir); the server never writes to it
+  withdraw <run_id> [--state <dir>]
+  end <run_id> [--state <dir>]";
 
 fn need_val<'a>(args: &'a [String], idx: usize, flag: &str) -> Result<&'a str, String> {
     args.get(idx + 1)
@@ -971,6 +1000,56 @@ mod tests {
         assert_eq!(end_val["revoked"], serde_json::json!(true));
         assert_eq!(store.authenticate(&token), Err(AuthError::Invalid));
         assert!(store.list_active_runs().unwrap().is_empty());
+    }
+
+    #[test]
+    fn cli_repo_volume_needs_repo_dir_and_a_plain_name() {
+        let tmp = TempDir::new("repo-volume");
+        let state_dir = tmp.0.join("runs-state");
+        let repo_dir = tmp.0.join("game-repo");
+        fs::create_dir_all(&repo_dir).unwrap();
+        let store = RunStore::new(&state_dir);
+
+        let err = store
+            .create_run_at(
+                CreateRunOptions { repo_volume: Some("pla-game-repo".into()), ..Default::default() },
+                3_000,
+            )
+            .unwrap_err();
+        assert!(err.contains("--repo-volume needs --repo-dir"), "{err}");
+
+        // The name is checked before any docker call, so these need no Docker.
+        for bad in ["a:b", "-x", "../x", "a,b", "a b", r"C:\repo", "/var/lib/docker/volumes/x"] {
+            let err = store
+                .create_run_at(
+                    CreateRunOptions {
+                        repo_dir: Some(repo_dir.clone()),
+                        repo_volume: Some(bad.into()),
+                        ..Default::default()
+                    },
+                    3_001,
+                )
+                .unwrap_err();
+            assert!(err.contains("--repo-volume") && err.contains("is not allowed"), "{bad}: {err}");
+        }
+
+        let args: Vec<String> = [
+            "--mcp-run", "create",
+            "--state", state_dir.to_str().unwrap(),
+            "--repo-dir", repo_dir.to_str().unwrap(),
+            "--repo-volume", "a:b",
+            "--json",
+        ]
+        .iter()
+        .map(|s| s.to_string())
+        .collect();
+        let err = run_cli(&args).unwrap_err();
+        assert!(err.contains("is not allowed"), "{err}");
+
+        let usage = run_cli(&["--mcp-run".to_string()]).unwrap_err();
+        assert!(usage.contains("--repo-volume <name>") && usage.contains("--repo-dir <dir>"), "{usage}");
+        let unknown = run_cli(&["--mcp-run".to_string(), "create".to_string(), "--repo-volumes".to_string()]).unwrap_err();
+        assert!(unknown.contains("unknown --mcp-run option") && unknown.contains("--repo-volume <name>"), "{unknown}");
     }
 
     #[test]

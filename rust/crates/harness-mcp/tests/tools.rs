@@ -596,6 +596,7 @@ fn with_repo(run: &Run, repo: &Path) {
         repo: true,
         repo_dir: Some(repo.to_path_buf()),
         checks: BTreeMap::new(),
+        ..Default::default()
     }
     .save(run)
     .unwrap();
