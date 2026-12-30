@@ -106,6 +106,27 @@ What is known to be missing, deferred, unverified or worth doing, so that nothin
 - P1-6, noise of TREE SYNC PENDING and @TREE check (DPG-5561, DGN-5563, P-5568, CRGP-5569 to DG-5577): name the owning tree file and (+N more), clear after the commit, honour an upright '# tree-scope:' and inline [Methods], fix '+0 added commit mismatch', place *_test.go by its neighbour's prefix, add @TREE check --only <file>.
 - P2: release an empty @SCOPE () after [SHARED COMMITTED] (P-5568, P-5576); parked branches with how far behind, whether contained, and no doubles; backlog.md less strictly append-only (DGP-5103); @HELP GIT_COMPARE missing (P-5547) and @HELP TAG DESK empty (P-5540); read-only looks at .terminal-only and .llm_harness; [MEMORY FOLDER] once per session, with a cleanup helper; names in @RULE_GO, since the numbers of task-stage shift (P-5578); notice a missing CHANGELOG.md before asking for a Release-Note (DGP-5579); UNPUSHED split into this session's and others'; no git-only nagging of a chat that waits.
 
+## Cloudflare Tunnel and Access in front of the pla server: what ChatGPT found (2026-12-30, given by the owner, not tried yet)
+
+Belongs to 'How other computers reach the pla server'. All of this is ChatGPT's reading of the documentation; the trial from the Mac decides.
+
+- Login of a program: a service token and an Access policy with the action 'Service Auth' (Include, Service Token), sent in the headers CF-Access-Client-Id and CF-Access-Client-Secret. Do not switch on reading the token from Authorization, since the run token uses that header. That Authorization passes through unchanged is not documented: test it.
+- Claude Code: `.mcp.json` with type http takes headers with `${VAR}`; for --mcp-config that is not clearly promised, headersHelper is. Neutral variable names.
+- Tunnel: set originRequest.httpHostHeader explicitly and give the server the same name with --allow-host.
+- Long calls: the first answer must come within 125 s (Proxy Read Timeout). How long an open stream may stay silent is not documented; a sign of life every 10 to 15 s is suggested. Streams pass at once with Content-Type text/event-stream.
+- The free Bot Fight Mode cannot be skipped for one hostname, only for the whole zone.
+- Cost: Zero Trust Free is $0 for 50 users, service tokens included; no limit to personal use was found.
+- Order: service token, Access application, policy, check, and only then the tunnel route, so the address is never open without the check.
+
+pla's drafts are committed (PM-841, f35f6537): the owner's steps in plain words, a check script for the Mac with five checks, the headersHelper for `claude -p`. The owner decides first: the exact hostname (proposed pla-worker-mcp.<domain>) and which machine runs both cloudflared and the server.
+
+## Frictions of the leader's round on 2026-12-30
+
+- Pressing k on a review ends the trust of the leader and of all its workers; two of them stopped in the middle of tested work. The review should say so before the key, or the workers' trust should outlast it.
+- A compaction in the middle of a refused script costs about ten runs: the rules come in five or six parts, and @REDO cannot drop a @TEXT_REPLACE ('@DROP @FILE' matches only @FILE blocks).
+- @RETURN gives back everything; it should take file names.
+- The TEAM CHECK answered 'solo' for a bug the owner reported, so the leader read the code itself; the owner: "You're probing again". A bug report should first name a worker for the reading.
+
 ## Found by team claude-swarm-2 (2026-12-30)
 
 - gap: a leader with no file rights can not open a worker with files: its @SPLIT is refused, so the owner's approved files never reach the worker; they should go to it directly from the approval.
