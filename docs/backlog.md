@@ -70,6 +70,12 @@ What is known to be missing, deferred, unverified or worth doing, so that nothin
 - Not worth taking: their closed server, automatic changes nobody approves, forgetting by similarity in place of an exact ID, raw transcripts sent out unfiltered, recalled text placed among instructions without a mark that it is data.
 - Warning: ChatGPT reports that the current Antigravity plugin sends the raw transcript without removing secrets, against its README. On the Claude Code plugin its answer contradicts itself (first 'not redacted', later corrected to 'redacted'), so that stays open. Do not install either on a work project before it is checked.
 
+### pla's trial B passed; what was awkward for the remote chat (2026-12-30)
+
+- pla-worker-developer's report (PM-808), against the installed 76259f3 on Windows: repo_build 60 s, qa_browser 9 s, package_networks 4 s, job_stop and the one-line LEVEL edit all passed, the repo folder unchanged, the token refused after the run ended. Reported by pla, not repeated by us.
+- With mcpjobs-developer now: job_status that can wait, a cursor that moves while the job runs, elapsed_ms, output given once, check_stdout_json_ok explained.
+- Later: scoped_edit answers with a warnings field, so a clean match shows; grep's files_searched count is off in folders with binary PNG files (qa_shots/**), cause not looked at; the server loads no job list by itself, so docs/specs/mcp-worker-trial.md must say that --jobs-catalog is needed (docs/specs/pla_jobs_catalog.json, printed by the example pla_catalog).
+
 ## Found by team claude-swarm-2 (2026-12-30)
 
 - gap: a leader with no file rights can not open a worker with files: its @SPLIT is refused, so the owner's approved files never reach the worker; they should go to it directly from the approval.
