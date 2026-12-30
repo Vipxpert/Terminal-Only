@@ -5,6 +5,7 @@ use super::io::{load_json, save_json};
 use super::pyos::os_path_dirname;
 use super::stubs::{cut_results, hold_max_s, page_output, paint_line, split_footer_rules, spool_path};
 use serde_json::{json, Value};
+use std::collections::HashSet;
 use std::io::Write;
 use std::sync::{Arc, Mutex};
 
@@ -43,6 +44,73 @@ fn now() -> f64 {
 
 /// Results up to this many characters are shown whole, ahead of the footer's last standing rules.
 const RESULTS_FIRST: usize = 4000;
+
+/// The line of a full rules print (a chat's first run, a refresh, the run after a compaction): what was printed before it may be gone from the chat.
+const FULL_PRINT: &str = "[L1-Compact] full L1 printed";
+/// Lines that only head carried text: they print only with something under them, and never count as printed.
+const WRAPS: [&str; 4] = ["=== BRIEF, CONTINUED", "=== FOOTER, CONTINUED", "=== STANDING RULES, CONTINUED", OLDER];
+
+/// An output's parts: each line at column 0 that opens a section ('=== ') or a rule ('['), with the lines under it.
+fn parts(text: &str) -> Vec<&str> {
+    let (mut out, mut start, mut pos) = (Vec::new(), 0, 0);
+    for ln in text.split_inclusive('\n') {
+        if pos > start && (ln.starts_with("=== ") || ln.starts_with('[')) {
+            out.push(&text[start..pos]);
+            start = pos;
+        }
+        pos += ln.len();
+    }
+    if pos > start {
+        out.push(&text[start..]);
+    }
+    out
+}
+
+/// A part's exact text as a key: one character of difference (a changed rule, a new message, a refused step) is another part.
+fn part_key(p: &str) -> String {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    p.trim_end().hash(&mut h);
+    format!("{:016x}", h.finish())
+}
+
+fn is_wrap(p: &str) -> bool {
+    WRAPS.iter().any(|w| p.starts_with(w))
+}
+
+/// The keys of the parts this chat was given whole since its last full rules print, as its spool data keeps them.
+pub fn seen_parts(data: &Value) -> HashSet<String> {
+    data.get("seen").and_then(Value::as_array).map(|a| a.iter().filter_map(|v| v.as_str().map(String::from)).collect()).unwrap_or_default()
+}
+
+/// Carried text (held back, moved on or cut) without the parts the chat already has: given whole since its last full rules print (seen), whole in the output it goes with (here), or earlier in the same carried text.
+// Comment (decision): owner, 2026-12-30: "The purpose of a refresh is to give back the exact text that would get lost", so only a part equal to the character is left out; text under a heading line always stays, and a heading line goes only when nothing under it is left
+// Comment (decision): a brief a run deferred (the syntax card, the workflow) leads the held text with no heading line, and is what that run asked for, so with all_seen false it is checked against the output it goes with only, never against what was printed before (brief_size_held_output: a second run that defers the card again)
+pub fn drop_had(carried: &str, here: &str, seen: &HashSet<String>, all_seen: bool) -> String {
+    let have: HashSet<String> = parts(here).into_iter().map(part_key).collect();
+    let mut kept: HashSet<String> = HashSet::new();
+    let (mut out, mut head) = (String::new(), String::new());
+    let mut headed = all_seen;
+    for p in parts(carried) {
+        if is_wrap(p) {
+            headed = true;
+            let cut = p.find('\n').map_or(p.len(), |i| i + 1);
+            head = p[..cut].to_string();
+            if !p[cut..].trim().is_empty() {
+                out.push_str(&std::mem::take(&mut head));
+                out.push_str(&p[cut..]);
+            }
+            continue;
+        }
+        let k = part_key(p);
+        if p.trim().is_empty() || (headed && seen.contains(&k)) || have.contains(&k) || !kept.insert(k) {
+            continue;
+        }
+        out.push_str(&std::mem::take(&mut head));
+        out.push_str(p);
+    }
+    out
+}
 
 /// The try body of _page: page the text against the spool, cut the results, note unread ones, and save what waits.
 fn page_spool(text: &str, budget: usize, force: bool, part: bool) -> String {
@@ -93,7 +161,12 @@ fn page_spool(text: &str, budget: usize, force: bool, part: bool) -> String {
     let spool = data.get("text").and_then(Value::as_str).unwrap_or("").to_string();
     // Comment (decision): PM-461: a run that only waits (the listener) pages against nothing, keeps the spool ahead of what it moves itself, and says nothing of unread results, so all of it reaches the chat's next ordinary run in order
     let quiet = crate::engine::r4b::mainrun::WAIT_ONLY.load(std::sync::atomic::Ordering::SeqCst);
-    let (spool, held_back) = if quiet { (String::new(), spool) } else { (spool, String::new()) };
+    // Comment (decision): owner, 2026-12-30 (S-12485 to S-12493): right after a compaction the notes and the session lists came whole twice in a row, since parts moved on were put in front of the next output, whose own footer prints them again; a carried part the chat already has is left out, and a full rules print starts the count again, since what came before it may be gone from the chat
+    let full = text.contains(FULL_PRINT);
+    let mut seen = if full { HashSet::new() } else { seen_parts(&data) };
+    let raw = spool.clone();
+    // Comment (constraint): a forced output is not paged and may pass the host's limit, so nothing in it can stand in for a carried part
+    let (spool, held_back) = if quiet { (String::new(), spool) } else if force { (spool, String::new()) } else { (drop_had(&spool, text, &seen, false), String::new()) };
     // Comment (constraint): PM-458 (2026-12-24): the host counts the output's bytes as well, and page_output, cut_results and split_footer_rules count characters; text past ASCII takes up to three bytes each, so their budget is scaled to this text's bytes per character, and the guard below measures bytes
     let cb = if text.is_empty() { budget } else { (budget as u128 * text.chars().count() as u128 / text.len() as u128) as usize };
     let (shown, mut rest) = page_output(text, &spool, Some(cb), force, part);
@@ -150,8 +223,17 @@ fn page_spool(text: &str, budget: usize, force: bool, part: bool) -> String {
             }
         }
     }
-    let (rest, spool) = if quiet { (held_back.clone() + &rest, held_back) } else { (rest, spool) };
-    if rest != spool || more.is_some() || tell {
+    let (rest, _) = if quiet { (held_back.clone() + &rest, held_back) } else { (rest, spool) };
+    // Comment (invariant): never count as printed what was cut off: only an output under the host's limit reaches the chat whole, and its cut results, rules and footer lines moved on are not in it
+    let before = seen.len();
+    if !quiet && shown.len() <= budget {
+        seen.extend(parts(&shown).into_iter().filter(|p| !is_wrap(p) && !p.trim().is_empty()).map(part_key));
+    }
+    let seen_changed = seen.len() != before || (full && !seen_parts(&data).is_empty());
+    if seen_changed {
+        data["seen"] = json!(seen.iter().collect::<Vec<_>>());
+    }
+    if rest != raw || more.is_some() || tell || seen_changed {
         if tell {
             data["told"] = json!(waits);
         }
@@ -703,5 +785,109 @@ mod tests {
         for line in notes.iter().chain(kb.iter()).chain(rules.iter()) {
             assert_eq!(all.matches(line.as_str()).count(), 1, "comes once, whole: {}", &line[..40]);
         }
+    }
+
+    /// Runs f with a throwaway harness home, so the spool it reads and writes is its own.
+    fn in_home<T>(name: &str, f: impl FnOnce() -> T) -> T {
+        let _g = crate::engine::suite_ports::SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+        let home = std::env::temp_dir().join(format!("{name}_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&home);
+        crate::storage::make_dirs(&home).unwrap();
+        let old_home = std::env::var("LLM_HARNESS_HOME").ok();
+        #[allow(unused_unsafe)]
+        unsafe {
+            std::env::set_var("LLM_HARNESS_HOME", &home);
+            std::env::remove_var("CLAUDE_CODE_SESSION_ID");
+        }
+        let r = f();
+        #[allow(unused_unsafe)]
+        unsafe {
+            match &old_home {
+                Some(h) => std::env::set_var("LLM_HARNESS_HOME", h),
+                None => std::env::remove_var("LLM_HARNESS_HOME"),
+            }
+        }
+        let _ = std::fs::remove_dir_all(&home);
+        r
+    }
+
+    /// @MORE from the spool, after the "more" and "text" given are saved there.
+    fn more_with(more: &str, held: &str) -> String {
+        let path = spool_path();
+        let mut d = load_json(&path, json!({}));
+        d["more"] = json!(more);
+        d["text"] = json!(held);
+        let _ = save_json(&path, &d);
+        let mut d = load_json(&path, json!({}));
+        crate::engine::r2::output::more_part(&mut d)
+    }
+
+    fn notes_and_rules(changed: Option<usize>) -> (Vec<String>, Vec<String>) {
+        let notes = (0..8).map(|i| format!("=== NOTE N{i:03} (the user's): {}===", format!("{}{i} ", if Some(i) == changed { "changed" } else { "n" }).repeat(330))).collect();
+        let rules = (0..20).map(|i| format!("[L1-R{i}] {}", format!("r{i} ").repeat(450))).collect();
+        (notes, rules)
+    }
+
+    // 2026-12-30 (S-12485 to S-12493): after a compaction the notes and the session lists came whole twice in a row: footer lines moved on to the next run were put in front of that run's own footer, which prints them again
+    #[test]
+    fn a_footer_part_moved_on_is_not_printed_beside_the_same_part_of_the_next_footer() {
+        let (notes, rules) = notes_and_rules(None);
+        let first = format!("=== THIS SESSION: s1 | aim: x ===\n=== RUN TIME: 0.1s ===\n{}\n=== L1 CONTRACT (standing rules; apply, never echo) ===\n{}\n=== UNFINISHED WORK: none ===\n", notes.join("\n"), rules.join("\n"));
+        let again = format!("=== THIS SESSION: s1 | aim: y ===\n=== RUN TIME: 0.2s ===\n{}\n", notes.join("\n"));
+        let (a, b) = in_home("tee_twice", || (page_held(&first, 7000, false, true), page_held(&again, 60000, false, true)));
+        assert!(a.contains("=== FOOTER CONTINUED"), "the first run moves footer lines on: {}", &a[a.len().saturating_sub(400)..]);
+        for n in &notes {
+            assert_eq!(b.matches(n.as_str()).count(), 1, "the next run prints {} once", &n[..24]);
+        }
+        for r in &rules {
+            assert_eq!(b.matches(r.as_str()).count(), 1, "a rule that did not fit still comes: {}", &r[..12]);
+        }
+    }
+
+    // NEVER drop a changed rule, proposal or message as a repeat: a carried part that differs in one character still prints
+    #[test]
+    fn a_carried_part_that_changed_since_still_prints() {
+        let (notes, rules) = notes_and_rules(None);
+        let (now, _) = notes_and_rules(Some(7));
+        let first = format!("=== THIS SESSION: s1 | aim: x ===\n=== RUN TIME: 0.1s ===\n{}\n=== L1 CONTRACT (standing rules; apply, never echo) ===\n{}\n=== UNFINISHED WORK: none ===\n", notes.join("\n"), rules.join("\n"));
+        let again = format!("=== THIS SESSION: s1 | aim: y ===\n=== RUN TIME: 0.2s ===\n{}\n", now.join("\n"));
+        let (a, b) = in_home("tee_changed", || (page_held(&first, 7000, false, true), page_held(&again, 60000, false, true)));
+        assert!(a.contains("=== FOOTER CONTINUED") && !a.contains(notes[7].as_str()), "the first run moved the last note on");
+        assert!(b.contains(notes[7].as_str()) && b.contains(now[7].as_str()), "the carried note and the changed one both print");
+    }
+
+    // 2026-12-30: one @MORE gave PM-631 whole several times, and 385814 characters of old cut results waited while the rules the chat needed stayed behind them
+    #[test]
+    fn more_gives_the_held_rules_first_and_leaves_out_what_was_printed_whole() {
+        let msg = "=== PEER MESSAGES FOR THIS SESSION ===\n  [PM-631] from x: the same message\n";
+        let (shown, part) = in_home("tee_more", || {
+            let shown = page_held(&format!("=== GREP: a ===\n  hit\n{msg}=== THIS SESSION: s1 | aim: x ===\n"), OUTPUT_BUDGET, false, true);
+            let cut = format!("{msg}=== GREP: b ===\n  only the cut holds this\n{msg}=== (cut results of S-1, an earlier run of this prompt, not read yet) ===\n{msg}");
+            (shown, more_with(&cut, "=== STANDING RULES, CONTINUED (the rest of the L1 CONTRACT above) ===\n[L1-Late] a rule that did not fit\n"))
+        });
+        assert!(shown.contains("[PM-631]"));
+        assert!(!part.contains("[PM-631]"), "a message printed whole since the last full rules print is not printed again: {part}");
+        assert!(part.contains("only the cut holds this"), "a cut result keeps what only it holds: {part}");
+        let (rule, cut) = (part.find("[L1-Late]"), part.find("only the cut holds this"));
+        assert!(rule.is_some() && rule < cut, "the held rules come before the cut results: {part}");
+    }
+
+    // never count something as printed that was cut off, and what came before a full rules print may be gone from the chat
+    #[test]
+    fn nothing_counts_as_printed_past_the_limit_or_before_a_full_rules_print() {
+        let msg = "=== PEER MESSAGES FOR THIS SESSION ===\n  [PM-632] from x: a message\n";
+        let (a, b, c) = in_home("tee_seen", || {
+            let pad = format!("=== GREP: big ===\n{}", "  line\n".repeat(5000));
+            page_held(&format!("{pad}{msg}=== THIS SESSION: s1 | aim: x ===\n"), 20000, true, false);
+            let a = more_with(&format!("{msg}=== GREP: c ===\n  x\n"), "");
+            page_held(&format!("=== GREP: d ===\n{msg}=== THIS SESSION: s1 | aim: x ===\n"), OUTPUT_BUDGET, false, true);
+            let b = more_with(&format!("{msg}=== GREP: c ===\n  x\n"), "");
+            page_held("=== THIS SESSION: s1 | aim: x ===\n[L1-Compact] full L1 printed (reason: refresh)\n", OUTPUT_BUDGET, false, true);
+            let c = more_with(&format!("{msg}=== GREP: c ===\n  x\n"), "");
+            (a, b, c)
+        });
+        assert!(a.contains("[PM-632]"), "an output past the limit counts as not printed: {a}");
+        assert!(!b.contains("[PM-632]"), "printed whole under the limit, it is not printed again: {b}");
+        assert!(c.contains("[PM-632]"), "after a full rules print it prints again: {c}");
     }
 }
