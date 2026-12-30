@@ -126,6 +126,7 @@ pub fn worker_hint_here(arg: &str) -> String {
 }
 
 pub fn run_probe(spec: &str) {
+    let (spec, why) = crate::engine::r3::duty::split_why(spec);
     let parts: Vec<String> = spec.split('|').map(|p| p.trim().to_string()).collect();
     let mode = parts.get(1).map_or(String::new(), |m| m.to_lowercase());
     let target = parts.get(2).cloned().unwrap_or_default();
@@ -133,6 +134,12 @@ pub fn run_probe(spec: &str) {
         print(&format!("\n=== FILE: /{} ({}){} ===", parts[0].trim_start_matches('/'), not_found_label(parts[0].trim().trim_start_matches('/')), worker_hint_here(&parts[0])));
         return;
     };
+    if let Some((held, note)) = crate::engine::r3::duty::read_hold(&rel, &why) {
+        print(&note);
+        if held {
+            return;
+        }
+    }
     if rel.to_ascii_lowercase().ends_with(".zip") {
         probe_zip(&rel, &mode, &target);
         return;

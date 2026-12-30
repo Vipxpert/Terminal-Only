@@ -208,7 +208,7 @@ pub fn layered_skill_rules() -> Vec<(String, String)> {
             let at = ids.iter().position(|i| *i == new["at"]).unwrap_or_else(|| panic!("ValueError: {} is not in list", py_str(&new["at"])));
             let why = new.get("why").filter(|w| truthy(w)).map_or(String::new(), |w| format!("; {}", py_str(w)));
             let exits = if words.is_empty() { String::new() } else { format!(" | when one of these holds, send @RULE_GO {} <n> | <why>: {}", key, layer_words_list(&words)) };
-            out.push((format!("[{}]", key), format!("(layer {}, {} of {}{}) {}{}", py_str(&new["at"]), at + 1, ids.len(), why, texts.iter().map(py_str).collect::<Vec<_>>().join(" || "), exits)));
+            out.push((format!("[{}]", key), format!("(layer {}, {} of {}{}) {}{}", py_str(&new["at"]), at + 1, ids.len(), why, texts.iter().map(layer_text_filled).collect::<Vec<_>>().join(" || "), exits)));
         }
     }
     if !waiting.is_empty() {
@@ -314,7 +314,7 @@ pub fn layer_rule_go(op: &Value, key: &str, r: &Value, src_skill_id: &str) {
         layer_fan_out(Some(&fired), src_skill_id, &why);
     }
     if r.get("kind") == Some(&json!("note")) && !off && !layer_view(r, Some(&new)).0.is_empty() {
-        print(&format!("  === NOTE {}, now: {} ===", py_str(&r["id"]), layer_view(r, Some(&new)).0.iter().map(py_str).collect::<Vec<_>>().join(" || ")));
+        print(&format!("  === NOTE {}, now: {} ===", py_str(&r["id"]), layer_view(r, Some(&new)).0.iter().map(layer_text_filled).collect::<Vec<_>>().join(" || ")));
     }
     if r.get("kind") == Some(&json!("case")) && !off && new.get("at") != Some(&r["layers"][0]["id"]) {
         let texts = layer_view(r, Some(&new)).0;
@@ -323,6 +323,12 @@ pub fn layer_rule_go(op: &Value, key: &str, r: &Value, src_skill_id: &str) {
             print_named_syntax(&py_str(last), "");
         }
     }
+}
+
+// Comment (invariant): every place that prints a layer's text fills its {{name}}s here (the rules print, a refresh, a moved note), so no print shows a placeholder and the rule itself keeps it
+/// A layer's text as printed: its {{name}}s filled in now.
+pub fn layer_text_filled(t: &Value) -> String {
+    layered_content::engine::fill_vars(&py_str(t), &super::rule_ops::layer_var)
 }
 
 /// PM-356: for a refresh, each layered rule this session moved past its first layer (a skill's rule, a case, a note) with the reached layer's text and its exits; read only, since a refresh moves no layer.
@@ -363,7 +369,7 @@ pub fn reached_layers_text() -> Vec<String> {
             continue;
         }
         let kind = if r.get("kind").map_or(false, truthy) { py_str(&r["kind"]).to_uppercase() } else { "RULE".to_string() };
-        out.push(format!("  === {kind} {key}, at layer {}: {} | its exits: {} ===", py_str(&p["at"]), texts.iter().map(py_str).collect::<Vec<_>>().join(" || "), if exits.is_empty() { "none a chat reports".to_string() } else { layer_words_list(&exits) }));
+        out.push(format!("  === {kind} {key}, at layer {}: {} | its exits: {} ===", py_str(&p["at"]), texts.iter().map(layer_text_filled).collect::<Vec<_>>().join(" || "), if exits.is_empty() { "none a chat reports".to_string() } else { layer_words_list(&exits) }));
     }
     out
 }
