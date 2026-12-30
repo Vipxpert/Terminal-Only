@@ -2,6 +2,7 @@
   "jobs": [
     {
       "name": "repo_build",
+      "description": "Build the playable bundle from the mounted game repo into the workspace.",
       "image": "hala-pla-worker:latest",
       "command": [
         "./node_modules/.bin/tsx",
@@ -58,12 +59,16 @@
         "/home/node"
       ],
       "mount_repo_ro": true,
+      "repo_tmpfs": [
+        "node_modules/.cache"
+      ],
       "path_list_params": [],
       "option_params": [],
       "check_stdout_json_ok": false
     },
     {
       "name": "qa_browser",
+      "description": "Run headless browser QA checks and capture screenshots for built HTML pages.",
       "image": "hala-pla-worker:latest",
       "command": [
         "/opt/venv/bin/python",
@@ -195,6 +200,7 @@
     },
     {
       "name": "package_networks",
+      "description": "Package a built playable HTML file into ad-network deliverables.",
       "image": "hala-pla-worker:latest",
       "command": [
         "./node_modules/.bin/tsx",

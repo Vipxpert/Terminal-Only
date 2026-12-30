@@ -83,6 +83,7 @@ struct FakeState {
     fail_next_run_without_start: bool,
     run_delay_ms: u64,
     stop_delay_ms: u64,
+    volumes: Vec<String>,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -93,6 +94,14 @@ struct FakeDocker {
 impl FakeDocker {
     fn new() -> Self {
         Self::default()
+    }
+
+    fn calls(&self) -> Vec<Vec<String>> {
+        self.state.lock().unwrap().calls.clone()
+    }
+
+    fn add_volume(&self, name: &str) {
+        self.state.lock().unwrap().volumes.push(name.to_string());
     }
 
     fn run_call_count(&self) -> usize {
@@ -237,6 +246,22 @@ impl DockerRunner for FakeDocker {
                         exit_code: Some(1),
                         stdout: Vec::new(),
                         stderr: format!("Error: No such container: {name}").into_bytes(),
+                    })
+                }
+            }
+            Some("volume") => {
+                let name = args.last().cloned().unwrap_or_default();
+                if args.get(1).map(|s| s.as_str()) == Some("inspect") && st.volumes.contains(&name) {
+                    Ok(DockerOutput {
+                        exit_code: Some(0),
+                        stdout: format!("{name}\n").into_bytes(),
+                        stderr: Vec::new(),
+                    })
+                } else {
+                    Ok(DockerOutput {
+                        exit_code: Some(1),
+                        stdout: Vec::new(),
+                        stderr: format!("Error response from daemon: get {name}: no such volume").into_bytes(),
                     })
                 }
             }
@@ -1466,6 +1491,7 @@ fn hala_pla_catalog_repo_build_qa_browser_and_package_networks_args_and_guards()
             repo: true,
             repo_dir: Some(dir),
             checks: BTreeMap::new(),
+        ..Default::default()
         }
         .save(&run)
         .unwrap();
@@ -1915,7 +1941,7 @@ fn check_stdout_json_ok_omitted_when_false_and_tools_expose_wait_ms() {
     let tmp = TempDir::new("json-ok-flag");
     let run = make_run(&tmp.0, "run-flag");
     let repo_dir = tmp.0.join("repo");
-    fs::create_dir_all(&repo_dir).unwrap();
+    fs::create_dir_all(repo_dir.join("node_modules/.cache")).unwrap();
     fs::write(run.root.join("plan.json"), "{}").unwrap();
     fs::write(run.root.join("page.html"), "<html/>").unwrap();
     RunConfig {
@@ -1927,6 +1953,7 @@ fn check_stdout_json_ok_omitted_when_false_and_tools_expose_wait_ms() {
         repo: true,
         repo_dir: Some(repo_dir),
         checks: BTreeMap::new(),
+        ..Default::default()
     }
     .save(&run)
     .unwrap();
@@ -1995,6 +2022,7 @@ fn job_start_tools_brief_and_refusals_advertise_catalog_and_argument_schemas() {
         repo: true,
         repo_dir: Some(repo_dir),
         checks: BTreeMap::new(),
+        ..Default::default()
     }
     .save(&run)
     .unwrap();
@@ -2116,6 +2144,7 @@ fn job_start_schema_brief_and_refusals_never_leak_image_mounts_host_paths_or_doc
         repo: true,
         repo_dir: Some(repo_dir),
         checks: BTreeMap::new(),
+        ..Default::default()
     }
     .save(&run)
     .unwrap();
@@ -2270,4 +2299,219 @@ async fn tools_list_and_brief_over_http_name_the_runs_jobs() {
     .await;
     assert!(brief.contains("jobs") && brief.contains("qa_browser") && brief.contains("package_networks"), "brief: {brief}");
     server.abort();
+}
+
+fn set_run_json(run: &Run, key: &str, value: serde_json::Value) {
+    let path = run.state.join("run.json");
+    let mut val: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
+    val[key] = value;
+    fs::write(&path, serde_json::to_string(&val).unwrap()).unwrap();
+}
+
+fn flag_values<'a>(args: &'a [String], flag: &str) -> Vec<&'a str> {
+    args.windows(2).filter(|w| w[0] == flag).map(|w| w[1].as_str()).collect()
+}
+
+fn pla_repo_run(tmp: &TempDir, id: &str) -> (Run, PathBuf) {
+    let run = make_run(&tmp.0, id);
+    let repo_dir = tmp.0.join(format!("{id}-repo"));
+    fs::create_dir_all(&repo_dir).unwrap();
+    fs::write(run.root.join("plan.json"), "{}").unwrap();
+    RunConfig {
+        goal: None,
+        edit_scope: None,
+        adjustment_prompt: None,
+        layers_dir: None,
+        stack: None,
+        repo: true,
+        repo_dir: Some(repo_dir.clone()),
+        checks: BTreeMap::new(),
+        ..Default::default()
+    }
+    .save(&run)
+    .unwrap();
+    save_run_catalog(&run, &JobCatalog::hala_pla_catalog("hala-pla-worker:latest")).unwrap();
+    (run, repo_dir)
+}
+
+fn rb_request(id: &str) -> JobStartRequest {
+    let mut paths = BTreeMap::new();
+    paths.insert("plan".into(), "plan.json".into());
+    paths.insert("out_dir".into(), "out".into());
+    JobStartRequest { request_id: id.into(), job: "repo_build".into(), paths, ..Default::default() }
+}
+
+const PLA_TMPFS: &str = "/repo/node_modules/.cache:rw,nosuid,nodev,size=256m,uid=1000,gid=1000";
+
+#[test]
+fn repo_volume_is_mounted_read_only_in_place_of_the_bind_and_checked_before_start() {
+    let tmp = TempDir::new("repo-volume");
+    let (run, repo_dir) = pla_repo_run(&tmp, "run-vol");
+    let catalog = JobCatalog::hala_pla_catalog("hala-pla-worker:latest");
+    let spec = catalog.get("repo_build").unwrap();
+    let req = rb_request("req-vol");
+
+    // Without the option the repo folder is bound as before.
+    let bind_args =
+        build_docker_run_args_for_request(&run, spec, "hmcp-v-1", "job-v", 5000, &req).unwrap();
+    let mounts = flag_values(&bind_args, "--mount");
+    assert_eq!(mounts.len(), 2, "{mounts:?}");
+    assert!(mounts[0].starts_with("type=bind,source=") && mounts[0].ends_with(",target=/work"), "{mounts:?}");
+    assert!(mounts[1].starts_with("type=bind,source=") && mounts[1].ends_with(",target=/repo,readonly"), "{mounts:?}");
+    assert_eq!(flag_values(&bind_args, "--tmpfs"), vec!["/tmp", "/home/node", PLA_TMPFS]);
+
+    set_run_json(&run, "repo_volume", json!("pla-game-repo"));
+    let args = build_docker_run_args_for_request(&run, spec, "hmcp-v-1", "job-v", 5000, &req).unwrap();
+    let mounts = flag_values(&args, "--mount");
+    assert_eq!(mounts.len(), 2, "{mounts:?}");
+    assert!(mounts[0].starts_with("type=bind,source=") && mounts[0].ends_with(",target=/work"), "{mounts:?}");
+    assert_eq!(mounts[1], "type=volume,source=pla-game-repo,target=/repo,readonly,volume-nocopy");
+    assert!(!args.iter().any(|a| a.contains(repo_dir.to_str().unwrap())), "{args:?}");
+    assert_eq!(flag_values(&args, "--tmpfs"), vec!["/tmp", "/home/node", PLA_TMPFS]);
+    assert_eq!(flag_values(&args, "--network"), vec!["none"]);
+    assert_eq!(flag_values(&args, "--user"), vec!["1000:1000"]);
+    assert!(args.iter().any(|a| a == "--read-only"));
+
+    for bad in ["a", "-v", "../x", "/var/lib/docker/volumes/x", r"C:\repo", "c:x", "a:b", "a,b", "a b", "vol/x", "x\n"] {
+        set_run_json(&run, "repo_volume", json!(bad));
+        assert!(
+            matches!(
+                build_docker_run_args_for_request(&run, spec, "hmcp-v-1", "job-v", 5000, &req),
+                Err(JobError::InvalidConfig(_))
+            ),
+            "{bad:?}"
+        );
+    }
+    set_run_json(&run, "repo_volume", json!(7));
+    assert!(matches!(
+        build_docker_run_args_for_request(&run, spec, "hmcp-v-1", "job-v", 5000, &req),
+        Err(JobError::InvalidConfig(_))
+    ));
+
+    // A volume Docker does not have is refused before anything starts.
+    set_run_json(&run, "repo_volume", json!("pla-game-repo"));
+    let docker = FakeDocker::new();
+    let err = job_start_with(&run, &catalog, &req, &docker, 1000).unwrap_err().to_string();
+    assert!(
+        err.contains("'pla-game-repo' does not exist") && err.contains("docker volume create pla-game-repo"),
+        "{err}"
+    );
+    assert_eq!(docker.run_call_count(), 0);
+    let inspect: Vec<String> = ["volume", "inspect", "--format", "{{.Name}}", "pla-game-repo"]
+        .iter()
+        .map(|s| s.to_string())
+        .collect();
+    assert!(docker.calls().contains(&inspect));
+
+    // With the volume there the job starts on it; repo_dir needs no node_modules/.cache, since only a bind is checked.
+    docker.add_volume("pla-game-repo");
+    let started = job_start_with(&run, &catalog, &req, &docker, 1000).unwrap();
+    assert_eq!(started.job.state, JobState::Running);
+    let run_args = docker
+        .calls()
+        .into_iter()
+        .find(|c| c.first().map(String::as_str) == Some("run"))
+        .unwrap();
+    assert!(run_args.iter().any(|a| a == "type=volume,source=pla-game-repo,target=/repo,readonly,volume-nocopy"));
+}
+
+#[test]
+fn repo_tmpfs_comes_only_from_the_catalog_and_names_a_missing_folder() {
+    let catalog = JobCatalog::hala_pla_catalog("hala-pla-worker:latest");
+    let base = catalog.get("repo_build").unwrap().clone();
+    let refusal = |f: &dyn Fn(&mut harness_mcp::jobs::JobSpec)| -> String {
+        let mut s = base.clone();
+        f(&mut s);
+        s.validate().err().map(|e| e.to_string()).unwrap_or_default()
+    };
+    for bad in ["", ".", "/repo/x", "/x", "..", "a/../b", "./a", "a/", "a//b", "a:b", "a,b", "a b", r"a\b", "a\tb"] {
+        let e = refusal(&|s| s.repo_tmpfs = vec![bad.to_string()]);
+        assert!(e.contains("repo_tmpfs"), "{bad:?}: {e}");
+    }
+    for e in [
+        refusal(&|s| s.repo_tmpfs = vec!["a".into(), "a".into()]),
+        refusal(&|s| s.repo_tmpfs = (0..9).map(|i| format!("d{i}")).collect()),
+        refusal(&|s| s.mount_repo_ro = false),
+        refusal(&|s| s.user = Some("node".into())),
+        refusal(&|s| s.user = Some("1000".into())),
+        refusal(&|s| {
+            s.user = None;
+            s.allow_image_default_user = true;
+        }),
+        refusal(&|s| s.limits.repo_tmpfs_mb = Some(0)),
+        refusal(&|s| s.limits.repo_tmpfs_mb = Some(s.limits.memory_mb + 1)),
+        refusal(&|s| s.limits.memory_mb = 128),
+    ] {
+        assert!(e.contains("repo_tmpfs"), "{e}");
+    }
+    assert_eq!(refusal(&|s| s.repo_tmpfs = vec!["node_modules/.cache".into(), ".vite".into()]), "");
+
+    // A bound repo without the folder is refused, naming it, before anything starts.
+    let tmp = TempDir::new("repo-tmpfs");
+    let (run, repo_dir) = pla_repo_run(&tmp, "run-tmpfs");
+    let docker = FakeDocker::new();
+    let err = job_start_with(&run, &catalog, &rb_request("req-t1"), &docker, 1000).unwrap_err().to_string();
+    assert!(err.contains("'node_modules/.cache' is missing in the repo") && err.contains("create it there"), "{err}");
+    assert_eq!(docker.run_call_count(), 0);
+    assert!(!docker.calls().iter().any(|c| c[0] == "volume"));
+    fs::create_dir_all(repo_dir.join("node_modules/.cache")).unwrap();
+    job_start_with(&run, &catalog, &rb_request("req-t1"), &docker, 1000).unwrap();
+    assert_eq!(docker.run_call_count(), 1);
+    let run_args = docker.calls().into_iter().find(|c| c[0] == "run").unwrap();
+    assert!(flag_values(&run_args, "--tmpfs").contains(&PLA_TMPFS), "{run_args:?}");
+
+    // The size comes from the catalog's limits.repo_tmpfs_mb.
+    let mut small = base.clone();
+    small.limits.repo_tmpfs_mb = Some(64);
+    let a = build_docker_run_args_for_request(&run, &small, "hmcp-t-2", "job-t2", 5000, &rb_request("req-t2")).unwrap();
+    assert!(flag_values(&a, "--tmpfs").contains(&"/repo/node_modules/.cache:rw,nosuid,nodev,size=64m,uid=1000,gid=1000"));
+
+    // In a volume the server cannot look, so a failed docker run names the folders.
+    let (vol_run, _) = pla_repo_run(&tmp, "run-tmpfs-vol");
+    set_run_json(&vol_run, "repo_volume", json!("pla-game-repo"));
+    let docker = FakeDocker::new();
+    docker.add_volume("pla-game-repo");
+    docker.state.lock().unwrap().fail_next_run_without_start = true;
+    let err = job_start_with(&vol_run, &catalog, &rb_request("req-t3"), &docker, 1000).unwrap_err().to_string();
+    assert!(
+        err.contains("simulated docker run failure")
+            && err.contains("/repo/node_modules/.cache")
+            && err.contains("Docker volume 'pla-game-repo'"),
+        "{err}"
+    );
+}
+
+#[test]
+fn the_chat_can_set_no_volume_tmpfs_or_docker_option() {
+    let tmp = TempDir::new("no-chat-docker");
+    let (run, repo_dir) = pla_repo_run(&tmp, "run-chat");
+    fs::create_dir_all(repo_dir.join("node_modules/.cache")).unwrap();
+    let docker = FakeDocker::new();
+    let base = json!({"request_id": "req-c", "job": "repo_build", "paths": {"plan": "plan.json", "out_dir": "out"}});
+    for (key, val) in [
+        ("repo_volume", json!("other-vol")),
+        ("repo_tmpfs", json!(["x"])),
+        ("tmpfs", json!(["/x"])),
+        ("mounts", json!(["/etc"])),
+        ("docker_args", json!(["--privileged"])),
+        ("network", json!(true)),
+        ("user", json!("0:0")),
+    ] {
+        let mut a = base.clone();
+        a[key] = val.clone();
+        assert!(call_with(&run, "job_start", &a, &docker, 1000).unwrap().is_err(), "{key}");
+        let mut a = base.clone();
+        let mut opts = serde_json::Map::new();
+        opts.insert(key.to_string(), val);
+        a["options"] = serde_json::Value::Object(opts);
+        assert!(call_with(&run, "job_start", &a, &docker, 1000).unwrap().is_err(), "options.{key}");
+    }
+    assert_eq!(docker.run_call_count(), 0);
+
+    let listed = serde_json::to_string(&tools_for_run(&run)).unwrap()
+        + &serde_json::to_string(&brief_job_names(&run)).unwrap();
+    for word in ["repo_tmpfs", "repo_volume", "tmpfs", "volume", "node_modules/.cache"] {
+        assert!(!listed.contains(word), "{word} is offered to the chat");
+    }
 }

@@ -305,9 +305,11 @@ pub fn tools() -> Vec<Value> {
                         "description": "Optional workspace-relative or repo/-prefixed folder/file to restrict the search."
                     },
                     "globs": {
-                        "type": "array",
-                        "items": { "type": "string" },
-                        "description": "Optional relative glob filters (e.g. [\"*.rs\", \"repo/src/**/*.ts\"])."
+                        "anyOf": [
+                            { "type": "array", "items": { "type": "string" } },
+                            { "type": "string" }
+                        ],
+                        "description": "Optional relative glob filters: one as a string (e.g. \"*.json\") or several as a list (e.g. [\"*.rs\", \"repo/src/**/*.ts\"])."
                     },
                     "case_insensitive": {
                         "type": "boolean",
@@ -418,19 +420,24 @@ fn opt_bool(map: &Map<String, Value>, key: &str) -> Result<bool, String> {
 }
 
 fn opt_string_vec(map: &Map<String, Value>, key: &str) -> Result<Vec<String>, String> {
+    let wrong = || {
+        format!(
+            "argument '{key}' must be a string or a list of strings, e.g. \"*.json\" or [\"*.rs\", \"repo/src/**/*.ts\"]"
+        )
+    };
     match map.get(key) {
         None | Some(Value::Null) => Ok(Vec::new()),
+        Some(Value::String(s)) if s.is_empty() => Ok(Vec::new()),
+        Some(Value::String(s)) => Ok(vec![s.clone()]),
         Some(Value::Array(items)) => {
             let mut out = Vec::with_capacity(items.len());
             for item in items {
-                let s = item
-                    .as_str()
-                    .ok_or_else(|| format!("argument '{key}' must be an array of strings"))?;
+                let s = item.as_str().ok_or_else(wrong)?;
                 out.push(s.to_string());
             }
             Ok(out)
         }
-        Some(_) => Err(format!("argument '{key}' must be an array of strings")),
+        Some(_) => Err(wrong()),
     }
 }
 

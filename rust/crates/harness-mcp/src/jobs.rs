@@ -23,6 +23,9 @@ use std::process::{Command, Stdio};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 pub const DEFAULT_CONTAINER_USER: &str = "1000:1000";
+/// Size of each tmpfs a job puts below /repo (`repo_tmpfs`) when its `limits.repo_tmpfs_mb` names none.
+pub const DEFAULT_REPO_TMPFS_MB: u64 = 256;
+pub const MAX_REPO_TMPFS_DIRS: usize = 8;
 pub const DEFAULT_MAX_RUNNING_JOBS: usize = 4;
 pub const DEFAULT_OUTPUT_CHUNK_BYTES: usize = 32_768;
 pub const MAX_OUTPUT_CHUNK_BYTES: usize = 40_000;
@@ -103,6 +106,9 @@ pub struct JobLimits {
     pub timeout_secs: u64,
     #[serde(default)]
     pub shm_size_mb: Option<u64>,
+    /// Size in MiB of each `repo_tmpfs` folder (default `DEFAULT_REPO_TMPFS_MB`, at most `memory_mb`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub repo_tmpfs_mb: Option<u64>,
 }
 
 /// A named path parameter accepted by a job (always resolved inside `run.root`).
@@ -184,6 +190,9 @@ pub struct JobSpec {
     pub tmpfs: Vec<String>,
     #[serde(default)]
     pub mount_repo_ro: bool,
+    /// Folders below the read-only /repo that become a tmpfs owned by the job's user (catalog only).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub repo_tmpfs: Vec<String>,
     #[serde(default)]
     pub path_list_params: Vec<PathListParam>,
     #[serde(default)]
@@ -642,6 +651,46 @@ impl JobSpec {
             )));
         }
 
+        if !self.repo_tmpfs.is_empty() {
+            if !self.mount_repo_ro {
+                return Err(JobError::InvalidConfig(format!(
+                    "job '{}' lists repo_tmpfs but does not mount the repo (mount_repo_ro is false)",
+                    self.name
+                )));
+            }
+            if self.repo_tmpfs.len() > MAX_REPO_TMPFS_DIRS {
+                return Err(JobError::InvalidConfig(format!(
+                    "job '{}' lists more than {MAX_REPO_TMPFS_DIRS} repo_tmpfs folders",
+                    self.name
+                )));
+            }
+            if self.user.as_deref().and_then(numeric_user_ids).is_none() {
+                return Err(JobError::InvalidConfig(format!(
+                    "job '{}' lists repo_tmpfs, which needs a numeric user 'uid:gid' to own the folders",
+                    self.name
+                )));
+            }
+            let mut seen_repo_tmpfs = BTreeSet::new();
+            for d in &self.repo_tmpfs {
+                validate_repo_tmpfs_dir(&self.name, d)?;
+                if !seen_repo_tmpfs.insert(d.as_str()) {
+                    return Err(JobError::InvalidConfig(format!(
+                        "job '{}' has duplicate repo_tmpfs folder '{d}'",
+                        self.name
+                    )));
+                }
+            }
+        }
+        if self.limits.repo_tmpfs_mb.is_some() || !self.repo_tmpfs.is_empty() {
+            let mb = self.limits.repo_tmpfs_mb.unwrap_or(DEFAULT_REPO_TMPFS_MB);
+            if mb == 0 || mb > self.limits.memory_mb {
+                return Err(JobError::InvalidConfig(format!(
+                    "job '{}' repo_tmpfs_mb {mb} must be between 1 and memory_mb ({})",
+                    self.name, self.limits.memory_mb
+                )));
+            }
+        }
+
         for pl in &self.path_list_params {
             if pl.name.is_empty()
                 || !pl
@@ -827,6 +876,7 @@ impl JobCatalog {
                 pids_limit: pids,
                 timeout_secs: timeout,
                 shm_size_mb: shm,
+                repo_tmpfs_mb: None,
             },
             network: net,
             read_only_mounts: tools_mount.clone(),
@@ -838,6 +888,7 @@ impl JobCatalog {
             read_only_rootfs: true,
             tmpfs: default_tmpfs_mounts(),
             mount_repo_ro: false,
+            repo_tmpfs: vec![],
             path_list_params: vec![],
             option_params: vec![],
             check_stdout_json_ok: false,
@@ -905,7 +956,7 @@ impl JobCatalog {
                     "--cache-dir".into(),
                     "/tmp/vite-cache".into(),
                 ],
-                limits: JobLimits { memory_mb: 2048, cpus: 2.0, pids_limit: 256, timeout_secs: 300, shm_size_mb: None },
+                limits: JobLimits { memory_mb: 2048, cpus: 2.0, pids_limit: 256, timeout_secs: 300, shm_size_mb: None, repo_tmpfs_mb: None },
                 network: false,
                 read_only_mounts: vec![],
                 path_params: vec![
@@ -921,6 +972,8 @@ impl JobCatalog {
                 read_only_rootfs: true,
                 tmpfs: default_tmpfs_mounts(),
                 mount_repo_ro: true,
+                // Comment (decision): pla's game tools write node_modules/.cache, which fails on the read-only repo (PM-899); the folder must exist in the repo
+                repo_tmpfs: vec!["node_modules/.cache".into()],
                 path_list_params: vec![],
                 option_params: vec![],
                 check_stdout_json_ok: false,
@@ -937,7 +990,7 @@ impl JobCatalog {
                     "src/qa_browser.py".into(),
                     "{page}".into(),
                 ],
-                limits: JobLimits { memory_mb: 2048, cpus: 2.0, pids_limit: 256, timeout_secs: 180, shm_size_mb: Some(256) },
+                limits: JobLimits { memory_mb: 2048, cpus: 2.0, pids_limit: 256, timeout_secs: 180, shm_size_mb: Some(256), repo_tmpfs_mb: None },
                 network: false,
                 read_only_mounts: vec![],
                 path_params: vec![
@@ -951,6 +1004,7 @@ impl JobCatalog {
                 read_only_rootfs: true,
                 tmpfs: default_tmpfs_mounts(),
                 mount_repo_ro: false,
+            repo_tmpfs: vec![],
                 path_list_params: vec![PathListParam {
                     name: "extra_pages".into(),
                     flag: None,
@@ -994,7 +1048,7 @@ impl JobCatalog {
                 ),
                 image,
                 command: vec!["./node_modules/.bin/tsx".into(), "scripts/package-networks.ts".into()],
-                limits: JobLimits { memory_mb: 1024, cpus: 1.0, pids_limit: 128, timeout_secs: 30, shm_size_mb: None },
+                limits: JobLimits { memory_mb: 1024, cpus: 1.0, pids_limit: 128, timeout_secs: 30, shm_size_mb: None, repo_tmpfs_mb: None },
                 network: false,
                 read_only_mounts: vec![],
                 path_params: vec![
@@ -1008,6 +1062,7 @@ impl JobCatalog {
                 read_only_rootfs: true,
                 tmpfs: default_tmpfs_mounts(),
                 mount_repo_ro: false,
+            repo_tmpfs: vec![],
                 path_list_params: vec![],
                 option_params: vec![
                     OptionParam {
@@ -1386,20 +1441,40 @@ fn paths_overlap(a: &Path, b: &Path) -> bool {
     ca.starts_with(&cb) || cb.starts_with(&ca)
 }
 
-fn load_run_repo_dir(run: &Run) -> Result<Option<PathBuf>, JobError> {
+fn load_run_json(run: &Run) -> Result<Option<serde_json::Value>, JobError> {
     let path = run.state.join("run.json");
     let raw = match fs::read_to_string(&path) {
         Ok(s) => s,
         Err(e) if e.kind() == ErrorKind::NotFound => return Ok(None),
         Err(e) => return Err(JobError::Io(e.to_string())),
     };
-    let val: serde_json::Value = serde_json::from_str(&raw)
-        .map_err(|e| JobError::InvalidConfig(format!("invalid run.json: {e}")))?;
-    Ok(val
-        .get("repo_dir")
-        .and_then(|v| v.as_str())
-        .filter(|s| !s.is_empty())
-        .map(PathBuf::from))
+    serde_json::from_str(&raw)
+        .map(Some)
+        .map_err(|e| JobError::InvalidConfig(format!("invalid run.json: {e}")))
+}
+
+fn load_run_repo_dir(run: &Run) -> Result<Option<PathBuf>, JobError> {
+    Ok(load_run_json(run)?.and_then(|val| {
+        val.get("repo_dir")
+            .and_then(|v| v.as_str())
+            .filter(|s| !s.is_empty())
+            .map(PathBuf::from)
+    }))
+}
+
+/// The Docker volume the run's creator named for /repo (`repo_volume` in run.state/run.json), if any.
+pub fn load_run_repo_volume(run: &Run) -> Result<Option<String>, JobError> {
+    let Some(val) = load_run_json(run)? else {
+        return Ok(None);
+    };
+    match val.get("repo_volume") {
+        None | Some(serde_json::Value::Null) => Ok(None),
+        Some(serde_json::Value::String(s)) if s.is_empty() => Ok(None),
+        Some(serde_json::Value::String(s)) => Ok(Some(s.clone())),
+        Some(_) => Err(JobError::InvalidConfig(
+            "run.json repo_volume must be a string".into(),
+        )),
+    }
 }
 
 /// Compute the effective wall-clock timeout for a request.
@@ -1491,7 +1566,16 @@ pub fn build_docker_run_args_for_request(
         ));
     }
 
-    let clean_repo = if spec.mount_repo_ro {
+    // Comment (decision): a run whose creator named a Docker volume mounts it at /repo instead of binding repo_dir: on Docker Desktop for Windows a bind of a C:\ folder made node hang in p9_client_rpc (pla, PM-899); the chat's reading tools keep using repo_dir
+    let repo_volume = if spec.mount_repo_ro {
+        load_run_repo_volume(run)?
+    } else {
+        None
+    };
+    if let Some(ref vol) = repo_volume {
+        validate_repo_volume_name(vol)?;
+    }
+    let clean_repo = if spec.mount_repo_ro && repo_volume.is_none() {
         let repo_path = load_run_repo_dir(run)?.ok_or_else(|| {
             JobError::InvalidConfig(format!(
                 "job '{}' requires repo_dir in run.state/run.json",
@@ -1605,9 +1689,26 @@ pub fn build_docker_run_args_for_request(
     args.push("--mount".to_string());
     args.push(format!("type=bind,source={clean_root},target=/work"));
 
-    if let Some(repo_host) = clean_repo {
+    if let Some(ref vol) = repo_volume {
+        // Comment (invariant): volume-nocopy keeps Docker from copying the image's /repo into an empty volume, so the server never writes to the volume pla fills
+        args.push("--mount".to_string());
+        args.push(format!("type=volume,source={vol},target=/repo,readonly,volume-nocopy"));
+    } else if let Some(repo_host) = clean_repo {
         args.push("--mount".to_string());
         args.push(format!("type=bind,source={repo_host},target=/repo,readonly"));
+    }
+    if spec.mount_repo_ro && !spec.repo_tmpfs.is_empty() {
+        let (uid, gid) = spec.user.as_deref().and_then(numeric_user_ids).ok_or_else(|| {
+            JobError::InvalidConfig(format!(
+                "job '{}' lists repo_tmpfs, which needs a numeric user 'uid:gid' to own the folders",
+                spec.name
+            ))
+        })?;
+        let size_mb = spec.limits.repo_tmpfs_mb.unwrap_or(DEFAULT_REPO_TMPFS_MB);
+        for d in &spec.repo_tmpfs {
+            args.push("--tmpfs".to_string());
+            args.push(format!("/repo/{d}:rw,nosuid,nodev,size={size_mb}m,uid={uid},gid={gid}"));
+        }
     }
 
     for m in &spec.read_only_mounts {
@@ -1699,8 +1800,15 @@ pub fn job_start_with(
     let job_id = derive_job_id(&run.id, &req.request_id);
     let container_name = derive_container_name(&run.id, &job_id);
 
+    // Comment (invariant): docker run --mount type=volume makes a missing named volume, empty and without a word, so the job would build from an empty /repo: check the run's volume first, and only for a run that names one, so other runs make the same docker calls as before
+    if catalog.get(&req.job).is_some_and(|s| s.mount_repo_ro) {
+        if let Some(vol) = load_run_repo_volume(run)? {
+            check_repo_volume(runner, &vol)?;
+        }
+    }
+
     // Comment (invariant): reserve slot and write `starting` record under run.lock, then drop lock while `docker run` executes so `job_status` answers without waiting on Docker.
-    let (args, initial_rec) = {
+    let (args, initial_rec, repo_tmpfs_note) = {
         let _run_lock = run.lock_for_call("jobs").map_err(JobError::Io)?;
 
         if let Some(existing) = load_record(run, &job_id)? {
@@ -1734,6 +1842,8 @@ pub fn job_start_with(
             deadline_unix_secs,
             req,
         )?;
+        check_repo_tmpfs_mountpoints(run, spec)?;
+        let repo_tmpfs_note = repo_tmpfs_failure_note(run, spec);
 
         let existing_records = load_all_records(run)?;
         let mut running_count = 0usize;
@@ -1804,7 +1914,7 @@ pub fn job_start_with(
             let _ = remove_reservation(run, &req.request_id);
             return Err(e);
         }
-        (args, initial_rec)
+        (args, initial_rec, repo_tmpfs_note)
     };
 
     let run_res = runner.run(&args, 30);
@@ -1831,6 +1941,10 @@ pub fn job_start_with(
             let start_err = match other {
                 Ok(o) => format_docker_failure("docker run", &o),
                 Err(e) => e,
+            };
+            let start_err = match repo_tmpfs_note {
+                Some(note) => format!("{start_err}\n{note}"),
+                None => start_err,
             };
             // Comment (invariant): docker run may time out after the daemon already created/started the container; inspect by name before dropping the reservation.
             match inspect_container(runner, &container_name) {
@@ -3359,6 +3473,103 @@ fn validate_non_root_user(job_name: &str, user: &str) -> Result<(), JobError> {
         }
     }
     Ok(())
+}
+
+/// Docker volume names a run's creator may give for /repo: 2 to 128 of letters, digits, '_', '.'
+/// or '-', starting with a letter or digit (a subset of Docker's own rule: no path, ':' or ',').
+pub fn validate_repo_volume_name(name: &str) -> Result<(), JobError> {
+    let ok = (2..=128).contains(&name.len())
+        && name.as_bytes()[0].is_ascii_alphanumeric()
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'.' | b'-'));
+    if ok {
+        Ok(())
+    } else {
+        Err(JobError::InvalidConfig(format!(
+            "repo volume name '{name}' is not allowed: use 2 to 128 letters, digits, '_', '.' or '-', starting with a letter or digit (no path, ':' or ',')"
+        )))
+    }
+}
+
+/// Refuse unless Docker already has the volume `name` (checked with `docker volume inspect`).
+pub fn check_repo_volume(runner: &dyn DockerRunner, name: &str) -> Result<(), JobError> {
+    validate_repo_volume_name(name)?;
+    let args: Vec<String> = ["volume", "inspect", "--format", "{{.Name}}", name]
+        .iter()
+        .map(|s| s.to_string())
+        .collect();
+    match runner.run(&args, 15) {
+        Ok(o) if o.exit_code == Some(0) => Ok(()),
+        Ok(o) if String::from_utf8_lossy(&o.stderr).to_ascii_lowercase().contains("no such volume") => {
+            Err(JobError::InvalidConfig(format!(
+                "the run's repo volume '{name}' does not exist in Docker: create it (docker volume create {name}) and fill it with the repo before starting a job"
+            )))
+        }
+        Ok(o) => Err(JobError::Docker(format_docker_failure("docker volume inspect", &o))),
+        Err(e) => Err(JobError::Docker(e)),
+    }
+}
+
+fn validate_repo_tmpfs_dir(job_name: &str, dir: &str) -> Result<(), JobError> {
+    let bad = dir.is_empty()
+        || dir.len() > 200
+        || dir.starts_with('/')
+        || dir.contains(['\\', ':', ','])
+        || dir.chars().any(|c| c.is_whitespace() || c.is_control())
+        || dir.split('/').any(|seg| seg.is_empty() || seg == "." || seg == "..");
+    if bad {
+        return Err(JobError::InvalidConfig(format!(
+            "job '{job_name}' has invalid repo_tmpfs folder '{dir}': give a folder below /repo as a relative path, with no '..', '.', empty part, ':', ',', '\\' or space"
+        )));
+    }
+    Ok(())
+}
+
+fn numeric_user_ids(user: &str) -> Option<(u32, u32)> {
+    let (u, g) = user.split_once(':')?;
+    let numeric = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
+    if !numeric(u) || !numeric(g) {
+        return None;
+    }
+    Some((u.parse().ok()?, g.parse().ok()?))
+}
+
+// Comment (constraint): Docker cannot make a tmpfs mountpoint inside a read-only /repo, so each repo_tmpfs folder must already exist; with a bind the server can see the folder and says which one is missing before anything starts
+fn check_repo_tmpfs_mountpoints(run: &Run, spec: &JobSpec) -> Result<(), JobError> {
+    if spec.repo_tmpfs.is_empty() || !spec.mount_repo_ro || load_run_repo_volume(run)?.is_some() {
+        return Ok(());
+    }
+    let Some(repo) = load_run_repo_dir(run)? else {
+        return Ok(());
+    };
+    for d in &spec.repo_tmpfs {
+        let folder = repo.join(d);
+        if !folder.is_dir() {
+            return Err(JobError::InvalidConfig(format!(
+                "job '{}' puts a tmpfs on /repo/{d}, but the folder '{d}' is missing in the repo ({}): create it there, since /repo is read-only and Docker cannot make the mountpoint",
+                spec.name,
+                folder.display()
+            )));
+        }
+    }
+    Ok(())
+}
+
+fn repo_tmpfs_failure_note(run: &Run, spec: &JobSpec) -> Option<String> {
+    if spec.repo_tmpfs.is_empty() || !spec.mount_repo_ro {
+        return None;
+    }
+    let place = match load_run_repo_volume(run).ok().flatten() {
+        Some(v) => format!("in the Docker volume '{v}'"),
+        None => "in the repo folder".to_string(),
+    };
+    let folders: Vec<String> = spec.repo_tmpfs.iter().map(|d| format!("/repo/{d}")).collect();
+    Some(format!(
+        "note: job '{}' puts a tmpfs on {} below the read-only /repo; each folder must already exist {place}, so when Docker says it cannot make a mountpoint, create that folder there and start the job again",
+        spec.name,
+        folders.join(", ")
+    ))
 }
 
 fn is_shell_binary(word: &str) -> bool {
