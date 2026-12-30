@@ -71,6 +71,7 @@ pub fn main() -> i32 {
     use std::sync::atomic::Ordering::SeqCst;
     DESK_ASKED.store(0, SeqCst);
     crate::engine::r2::deskguard::IN_TAB.store(0, SeqCst);
+    crate::engine::r1::run::RUN_CUT.store(false, SeqCst);
     let done = main_run();
     // Comment (order): a run that stopped on an error after its commit still owes the user the review
     crate::engine::r2::deskopen::desk_review_flush();
@@ -78,11 +79,13 @@ pub fn main() -> i32 {
         // Comment (decision): a merge refused after the user's y was reported as 'ran, exit 0' (2026-12-22); a chat's own run keeps exit 0, since its host would take another code for a broken tool, but an approved one reports the failed step
         Ok(0) if env("LLM_HARNESS_DESK_APPROVED").map_or(false, |v| !v.is_empty()) && !FAIL_KINDS.lock().unwrap().is_empty() => 1,
         // Comment (decision): the one exception to that exit 0. Owner 2026-12-28: "there was nothing for me to press": a refused request ended as 'completed (exit code 0)' in the background, so its chat never read the refusal and named a key that nothing waited for
+        // Comment (decision): owner 2026-12-29 (round two): a @RUN stopped at its time limit has failed, so the script's exit code is not 0 either; a run that fails with its own code keeps the exit 0 above, as its output already judges it
         Ok(0) => match desk_missed(DESK_ASKED.load(SeqCst), crate::engine::r2::deskguard::IN_TAB.load(SeqCst)) {
             Some(line) => {
                 println!("{line}");
                 3
             }
+            None if crate::engine::r1::run::RUN_CUT.load(SeqCst) => crate::engine::r1::run::RUN_CUT_EXIT,
             None => 0,
         },
         Ok(c) => c,
@@ -563,13 +566,17 @@ fn script_run(mut p: Value, mut raw_txt: String, shell: String) -> Result<i32, S
         p["desk_cmds"] = json!(keep);
         p["desk_runs"] = json!([]);
     }
+    if arr(&p, "git").iter().any(|g| matches!(vget(g, "kind").as_str(), Some("commit" | "merge"))) {
+        crate::engine::r2::deskopen::desk_review_commit_sent();
+    }
     if agent_mode() && (t(&p, "desk_cmds") || t(&p, "desk_runs") || t(&p, "desk_takebacks")) {
         for tb in strs(vget(&p, "desk_takebacks")) {
             desk_take_back(&p, &tb);
         }
         for args in strs(vget(&p, "desk_cmds")) {
             // Comment (order): a recommendation sent before the commit saved the old head, so the review hid it as given for other work; with a commit in the script it waits for that commit (run_git_ops)
-            if truthy(&trusted) && args.split_whitespace().next() == Some("--recommend") && arr(&p, "git").iter().any(|g| matches!(vget(g, "kind").as_str(), Some("commit" | "merge"))) {
+            // Comment (decision): only a review's key (k, c, p, d) waits for the commit; a y or n belongs to another request of the script ('@DESK --trust <session>'), and saved as the review's it was refused with the review's key list (2026-12-29)
+            if truthy(&trusted) && args.split_whitespace().next() == Some("--recommend") && crate::engine::r2::deskreview::parse_recommend(&args).is_some() && arr(&p, "git").iter().any(|g| matches!(vget(g, "kind").as_str(), Some("commit" | "merge"))) {
                 *COMMIT_RECOMMEND.lock().unwrap() = Some((p.clone(), args));
                 continue;
             }
@@ -578,8 +585,12 @@ fn script_run(mut p: Value, mut raw_txt: String, shell: String) -> Result<i32, S
         for cmd in strs(vget(&p, "desk_runs")) {
             desk_run_cmd(&mut p, &cmd);
         }
-        let busy = ["ops", "runs", "probes", "xrefs", "greps", "finds", "list_dir", "list_rec", "notes", "helps", "git", "git_status", "git_compare", "git_conflicts", "git_init", "scope_end", "session_end", "msgs", "team", "group", "desk", "desk_ops"].iter().any(|k| t(&p, k)) || !vget(&p, "scope").is_null();
+        // Comment (decision): owner 2026-12-29: '@SESSION_NAME' and '@GIT_HOLDER take' beside '@DESK --recommend' did nothing and said nothing, since the run ended here for a script with no other work on this list; every directive the run handles further down is on it
+        let busy = ["ops", "runs", "probes", "xrefs", "greps", "finds", "list_dir", "list_rec", "notes", "helps", "git", "git_status", "git_compare", "git_conflicts", "git_init", "scope_end", "session_end", "msgs", "team", "group", "desk", "desk_ops", "session_name", "git_holder", "git_release_lines", "saids", "role", "peer", "kb_adds"].iter().any(|k| t(&p, k)) || !vget(&p, "scope").is_null();
         if !busy {
+            if let Some(line) = crate::engine::r2::deskreview::unused_recommendation_note(&p) {
+                println!("{line}");
+            }
             return footer(&state);
         }
     }
@@ -1168,6 +1179,11 @@ fn script_reads(p: Value, raw_txt: String, shell: String, state: Value, t_start:
     auto_commit_memory(&p);
     auto_commit_shared(&p, FAIL_KINDS.lock().unwrap().is_empty());
     crate::engine::r2::deskopen::desk_review_flush();
+    if agent_mode() {
+        if let Some(line) = crate::engine::r2::deskreview::unused_recommendation_note(&p) {
+            println!("{line}");
+        }
+    }
     // Comment (order): the message wait runs after the script's edits, commits and @RUN, so a message in the same script can never hold back the work (a notice plus a commit used to wait before the commit ran)
     wait_for_messages(&p)?;
     for a in arr(&p, "kb_adds") {

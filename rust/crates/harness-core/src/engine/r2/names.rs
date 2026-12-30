@@ -75,12 +75,12 @@ pub fn record_area(rec: &Value) -> Vec<String> {
     dedup(texts(rec.get("area").unwrap_or(&Value::Null)))
 }
 
-/// The name the record's area and roles give: '<area>-<role>', each side's parts joined with '+'; None while either is missing.
+/// The name the record's area and roles give: '<area>-<role>', each side's parts joined with '-'; None while either is missing.
 pub fn suggest_name(area: &[String], roles: &[String]) -> Option<String> {
     if area.is_empty() || roles.is_empty() {
         return None;
     }
-    Some(format!("{}-{}", area.join("+"), roles.join("+")))
+    Some(format!("{}-{}", area.join("-"), roles.join("-")))
 }
 
 /// (area parts, role parts) of a name in the form '<area>-<role>': the roles follow its last '-'.
@@ -91,14 +91,44 @@ pub fn name_parts(name: &str) -> Option<(Vec<String>, Vec<String>)> {
     if a.is_empty() || r.is_empty() { None } else { Some((a, r)) }
 }
 
-/// Whether a name says the recorded area and roles, in any order of their parts.
+fn sorted_parts(v: &[String]) -> Vec<String> {
+    let mut out = v.to_vec();
+    out.sort();
+    out
+}
+
+fn dash_splits(name: &str) -> Vec<(&str, &str)> {
+    name.match_indices('-').filter_map(|(i, _)| {
+        let (a, r) = (&name[..i], &name[i + 1..]);
+        if a.is_empty() || r.is_empty() { None } else { Some((a, r)) }
+    }).collect()
+}
+
+fn role_side_matches(role_side: &str, roles: &[String]) -> bool {
+    let want = sorted_parts(roles);
+    let raw: Vec<String> = role_side.split(['-', '+']).map(name_part).filter(|p| !p.is_empty()).collect();
+    if raw.len() == roles.len() && sorted_parts(&dedup(raw)) == want {
+        return true;
+    }
+    // Comment (decision): a multi-word role like ui_advisor may be spelled with '-' ('a-ui-advisor'), so the whole role side also counts when it equals the one role
+    roles.len() == 1 && name_part(role_side) == roles[0]
+}
+
+fn area_side_matches(area_side: &str, area: &[String]) -> bool {
+    let want = sorted_parts(area);
+    let by_plus = sorted_parts(&dedup(area_side.split('+').map(str::to_string)));
+    if by_plus == want {
+        return true;
+    }
+    sorted_parts(&dedup(area_side.split(['-', '+']).map(str::to_string))) == want
+}
+
+/// Whether a name says the recorded area and roles, in any order of their parts, joined with '-' or '+'.
 pub fn name_fits(name: &str, area: &[String], roles: &[String]) -> bool {
-    let sorted = |v: &[String]| {
-        let mut v = v.to_vec();
-        v.sort();
-        v
-    };
-    name_parts(name).map(|(a, r)| sorted(&a) == sorted(area) && sorted(&r) == sorted(roles)).unwrap_or(false)
+    if area.is_empty() || roles.is_empty() {
+        return false;
+    }
+    dash_splits(name).into_iter().any(|(a, r)| area_side_matches(a, area) && role_side_matches(r, roles))
 }
 
 /// What the owner's n was given against: the area and roles at that time, so the check speaks again only once they change.
@@ -129,12 +159,11 @@ pub fn check_area(name: &str, rec: &Value, roles: &[String]) -> (Vec<String>, bo
 }
 
 fn role_side_fits(name: &str, roles: &[String]) -> bool {
-    let mut want = roles.to_vec();
-    want.sort();
-    name_parts(name).map(|(_, mut r)| {
-        r.sort();
-        r == want
-    }).unwrap_or(false)
+    if roles.is_empty() {
+        return false;
+    }
+    // Comment (decision): owner 2026-12-29: a name that already holds every role joined with '-' or '+' (such as 'a-leader-developer' or 'a-leader+developer') fits and gives no NAME CHECK line
+    dash_splits(name).into_iter().any(|(a, r)| !dedup(a.split(['-', '+']).map(str::to_string)).is_empty() && role_side_matches(r, roles))
 }
 
 /// The command that puts the rename question to the owner: '@SESSION_NAME <new> | <why>' in a script, answered y or n in the desk tab or on the page in auto-shell (`agent`) and at the terminal in manual chat.
@@ -218,12 +247,22 @@ pub fn rename_in_registry(reg: &mut Value, old: &str, new: &str) -> Result<Strin
     }
     let o = reg.as_object_mut().ok_or("the session registry is not an object")?;
     for orec in o.values_mut() {
-        for (list, field) in [("inherited", "from"), ("delegated", "to"), ("waiting", "owner")] {
+        // Comment (invariant): the session tree hangs a session under its 'created_by', so a leader's rename must follow there too, or its running worker shows as split off by a session that has ended
+        if orec.get("created_by").and_then(Value::as_str) == Some(old) {
+            orec["created_by"] = Value::String(new.clone());
+        }
+        for (list, field) in [("inherited", "from"), ("delegated", "to"), ("waiting", "owner"), ("borrowed", "from")] {
             if let Some(a) = orec.get_mut(list).and_then(|v| v.as_array_mut()) {
                 for item in a.iter_mut().filter(|i| i[field] == old) {
                     item[field] = Value::String(new.clone());
                 }
             }
+        }
+        if orec.get("lent").and_then(|v| v.get("to")).and_then(Value::as_str) == Some(old) {
+            orec["lent"]["to"] = Value::String(new.clone());
+        }
+        if orec.get("brake").and_then(|v| v.get("from")).and_then(Value::as_str) == Some(old) {
+            orec["brake"]["from"] = Value::String(new.clone());
         }
     }
     o.insert(new.clone(), rec);
@@ -371,7 +410,7 @@ pub fn rename_question(me: &str, to: &str, why: &str) -> String {
     let roster = crate::engine::common::load_json(std::path::Path::new(&crate::engine::r2::swarm_path()), serde_json::json!({}));
     let leaves = rename_leaves(me, &roster);
     format!(
-        "Rename session {me} to {to}?{} Its record, scope, grants, history, notes, verdicts, waits, contracts, trust, listener and desk tab move to the new name, and '{me}' stays an alias that still receives messages.{}",
+        "Rename session {me} to {to}?{} Its record, scope, grants, history, notes, verdicts, waits, contracts, trust, git holder, listener and desk tab move to the new name, and '{me}' stays an alias that still receives messages.{}",
         if why.trim().is_empty() { String::new() } else { format!(" Why: {}.", why.trim()) },
         if leaves.is_empty() { String::new() } else { format!(" These keep the old name: {}.", leaves.join(", ")) }
     )
@@ -413,8 +452,14 @@ pub fn carry_events(log: &mut Value, old: &str, new: &str) -> usize {
 
 /// A run's @SESSION naming an older name of a renamed session: None when the name is no one's alias; Ok(new name) when the run comes from that session's own chat (`hid`, its host session id; two manual-chat runs, which have none, count as the same chat), which goes on under the new name; Err(why) for any other chat, which is refused the name.
 pub fn alias_claim(reg: &Value, asked: &str, hid: &str) -> Option<Result<String, String>> {
-    if asked.is_empty() || reg.get(asked).is_some() {
+    if asked.is_empty() {
         return None;
+    }
+    if let Some(left) = reg.get(asked) {
+        // Comment (workaround): a run that was going when the owner answered y at the desk saves its session under the old name again (2026-12-29); that leftover has no trust and no role, so the same chat's next script would open a second session under it: it goes on under its new name instead
+        let chat = |r: &Value| r.get("host_session_id").and_then(Value::as_str).unwrap_or_default() == hid;
+        let renamed = reg.as_object()?.iter().find(|(k, r)| k.as_str() != asked && chat(r) && texts(r.get("aliases").unwrap_or(&Value::Null)).iter().any(|a| a == asked));
+        return renamed.filter(|_| !hid.is_empty() && chat(left)).map(|(k, _)| Ok(k.clone()));
     }
     let holder = name_holder(reg, asked).filter(|h| h != asked)?;
     let theirs = reg[&holder].get("host_session_id").and_then(Value::as_str).unwrap_or_default();
@@ -425,11 +470,58 @@ pub fn alias_claim(reg: &Value, asked: &str, hid: &str) -> Option<Result<String,
     })
 }
 
+/// True when `rec` is an empty leftover record of the same host session `hid` (no scope, no loans/delegations and no uncommitted files of its own), so removing it loses nothing.
+pub fn is_empty_leftover(rec: &Value, hid: &str, has_uncommitted_files: bool) -> bool {
+    if hid.is_empty() || has_uncommitted_files {
+        return false;
+    }
+    if rec.get("host_session_id").and_then(Value::as_str).unwrap_or_default() != hid {
+        return false;
+    }
+    let has_scope = rec.get("scope").and_then(|s| s.get("paths")).and_then(Value::as_array).is_some_and(|a| !a.is_empty());
+    let has_lent = rec.get("lent").and_then(Value::as_object).is_some_and(|o| !o.is_empty());
+    let has_list = |k: &str| rec.get(k).and_then(Value::as_array).is_some_and(|a| !a.is_empty());
+    !(has_scope || has_lent || has_list("borrowed") || has_list("delegated") || has_list("inherited") || has_list("handed_over"))
+}
+
+/// When `alias_claim` redirects `asked` of host session `hid` to its renamed session, removes the leftover `asked` record if it belongs to `hid` and holds no files or scope of its own; never removes another chat's record. -> whether a leftover was removed.
+pub fn clean_alias_leftover(reg: &mut Value, asked: &str, hid: &str, has_uncommitted_files: bool) -> bool {
+    if asked.is_empty() || hid.is_empty() {
+        return false;
+    }
+    let Some(Ok(holder)) = alias_claim(reg, asked, hid) else {
+        return false;
+    };
+    if holder == asked {
+        return false;
+    }
+    let drop_it = reg.get(asked).is_some_and(|r| is_empty_leftover(r, hid, has_uncommitted_files));
+    if drop_it {
+        if let Some(o) = reg.as_object_mut() {
+            o.remove(asked);
+            return true;
+        }
+    }
+    false
+}
+
+/// Moves host-session mappings in agent_turn.json from `old` to `new` so the host's hook names the renamed session. -> how many entries changed.
+pub fn carry_agent_hosts(data: &mut Value, old: &str, new: &str) -> usize {
+    let mut n = 0;
+    for h in data.get_mut("hosts").and_then(Value::as_object_mut).into_iter().flatten().map(|(_, h)| h) {
+        if h.get("session").and_then(Value::as_str) == Some(old) {
+            h["session"] = Value::String(new.into());
+            n += 1;
+        }
+    }
+    n
+}
+
 fn move_file(from: &str, to: &str) -> bool {
     std::path::Path::new(from).exists() && !std::path::Path::new(to).exists() && std::fs::rename(from, to).is_ok()
 }
 
-/// Carries the stores outside the session registry to the new name: trust.json (under the home lock), the contracts, the swarm roster (under the state lock), the inbox listener and the desk tab. -> what was carried, for the [RENAMED] line.
+/// Carries the stores outside the session registry to the new name: trust.json (under the home lock), the contracts, the swarm roster, the shared git duty and the host mapping (under the state lock), the inbox listener and the desk tab. -> what was carried, for the [RENAMED] line.
 pub fn carry_everything(old: &str, new: &str) -> Vec<String> {
     use crate::engine::common::{load_json, save_json};
     use std::path::Path;
@@ -469,6 +561,14 @@ pub fn carry_everything(old: &str, new: &str) -> Vec<String> {
         let mut roster = load_json(Path::new(&sp), serde_json::json!({}));
         if carry_roster(&mut roster, old, new) && save_json(Path::new(&sp), &roster).is_ok() {
             done.push("swarm record".to_string());
+        }
+        if crate::engine::r2::githolder::on_rename(old, new) {
+            done.push("git holder".to_string());
+        }
+        let ap = crate::engine::r3::agent_turn_path();
+        let mut turns = load_json(Path::new(&ap), serde_json::json!({}));
+        if carry_agent_hosts(&mut turns, old, new) > 0 {
+            let _ = save_json(Path::new(&ap), &turns);
         }
     }
     if move_file(&crate::engine::r2::inbox_listener_path(old), &crate::engine::r2::inbox_listener_path(new)) {
@@ -516,13 +616,13 @@ mod tests {
     fn the_check_speaks_until_the_name_fits_or_the_owner_says_n() {
         let mut rec = serde_json::json!({"jobs": [{"role": "developer"}, {"role": "qa"}], "area": ["ui", "backend"]});
         let line = name_check_line("ui-developer", &rec, false, true).unwrap();
-        assert!(line.contains("'ui+backend-developer+qa'") && line.contains("@SESSION_NAME ui+backend-developer+qa | <why>' in your next script (the owner answers y or n in the desk tab)"), "{line}");
+        assert!(line.contains("'ui-backend-developer-qa'") && line.contains("@SESSION_NAME ui-backend-developer-qa | <why>' in your next script (the owner answers y or n in the desk tab)"), "{line}");
         assert!(name_check_line("backend+ui-qa+developer", &rec, false, true).is_none());
-        assert!(name_check_line("ui-developer", &rec, true, false).unwrap().contains("@SESSION_NAME ui+backend-developer+qa"));
+        assert!(name_check_line("ui-developer", &rec, true, false).unwrap().contains("@SESSION_NAME ui-backend-developer-qa"));
         silence_name_check(&mut rec, "ui-developer");
         assert!(name_check_line("ui-developer", &rec, false, true).is_none());
         rec["jobs"] = serde_json::json!([{"role": "developer"}]);
-        assert!(name_check_line("ui-developer", &rec, false, true).unwrap().contains("'ui+backend-developer'"));
+        assert!(name_check_line("ui-developer", &rec, false, true).unwrap().contains("'ui-backend-developer'"));
         assert!(name_check_line("anything", &serde_json::json!({"roles": ["worker"]}), false, true).is_none());
         assert_eq!(name_parts("msg-redirect"), Some((vec!["msg".into()], vec!["redirect".into()])));
         assert_eq!(name_parts("solo"), None);
@@ -532,14 +632,41 @@ mod tests {
     fn sessions_with_no_area_are_checked_by_their_name() {
         let dev = serde_json::json!({"job": {"role": "developer"}});
         let line = name_check_line("msg-redirect", &dev, true, false).unwrap();
-        assert!(line.contains("'msg+redirect-developer'") && line.contains("@SESSION_NAME msg+redirect-developer") && line.contains("once that work is merged"), "{line}");
+        assert!(line.contains("'msg-redirect-developer'") && line.contains("@SESSION_NAME msg-redirect-developer") && line.contains("once that work is merged"), "{line}");
         assert!(name_check_line("solo", &dev, false, true).unwrap().contains("'solo-developer'"));
         assert!(name_check_line("ui-developer", &dev, false, true).is_none());
         assert!(name_check_line("developer", &dev, false, true).unwrap().contains("'<area>-developer'"));
         let today = serde_json::json!({"job": "developer", "roles": ["worker", "advisor"]});
-        assert!(name_check_line("msg-redirect", &today, false, true).unwrap().contains("'msg+redirect-developer'"));
+        assert!(name_check_line("msg-redirect", &today, false, true).unwrap().contains("'msg-redirect-developer'"));
         assert_eq!(record_roles(&serde_json::json!({"job": "qa+docs"})), vec!["qa", "docs"]);
         assert_eq!(record_roles(&serde_json::json!({"jobs": ["qa", {"role": "worker"}]})), vec!["qa", "developer"]);
+    }
+
+    #[test]
+    fn name_check_accepts_dash_or_plus_roles_and_proposes_without_plus() {
+        let lead_dev = serde_json::json!({"jobs": [{"role": "leader"}, {"role": "developer"}]});
+        assert!(name_check_line("a-leader-developer", &lead_dev, false, true).is_none(), "roles joined with '-' fit");
+        assert!(name_check_line("a-leader+developer", &lead_dev, false, true).is_none(), "roles joined with '+' stay valid and fit");
+        assert!(name_check_line("cli-redesign-developer-leader", &lead_dev, false, true).is_none());
+        let line = name_check_line("a-leader", &lead_dev, false, true).unwrap();
+        assert!(line.contains("'a-leader-developer'") && !line.contains("+developer"), "{line}");
+        let bare = name_check_line("leader-developer", &lead_dev, false, true).unwrap();
+        assert!(bare.contains("'<area>-leader-developer'"), "{bare}");
+        let with_area = serde_json::json!({"jobs": [{"role": "leader"}, {"role": "developer"}], "area": ["ui", "backend"]});
+        assert!(name_check_line("ui-backend-leader-developer", &with_area, false, true).is_none());
+        assert!(name_check_line("ui+backend-leader+developer", &with_area, false, true).is_none());
+        assert_eq!(check_session_name("a-leader+developer"), Ok("a-leader+developer".into()), "names with '+' stay valid");
+    }
+
+    #[test]
+    fn a_rename_takes_its_workers_along_and_a_leftover_of_the_old_name_is_not_opened_again() {
+        let mut reg = serde_json::json!({"lead": {"host_session_id": "h1"}, "w": {"created_by": "lead"}, "x": {"created_by": "other"}});
+        rename_in_registry(&mut reg, "lead", "cli-leader").unwrap();
+        assert_eq!((reg["w"]["created_by"].as_str(), reg["x"]["created_by"].as_str()), (Some("cli-leader"), Some("other")));
+        reg["lead"] = serde_json::json!({"host_session_id": "h1"});
+        assert_eq!(alias_claim(&reg, "lead", "h1"), Some(Ok("cli-leader".into())), "the leftover belongs to the renamed chat");
+        assert_eq!(alias_claim(&reg, "lead", "h2"), None, "another chat is judged as before");
+        assert_eq!(alias_claim(&reg, "w", "h1"), None);
     }
 
     #[test]
@@ -638,5 +765,47 @@ mod tests {
         assert!(check_session_name("!!! +").is_err());
         assert!(check_session_name(&"a".repeat(NAME_MAX + 1)).is_err());
         assert!(check_session_name(&"a".repeat(NAME_MAX)).is_ok());
+    }
+
+    #[test]
+    fn clean_alias_leftover_drops_only_empty_same_chat_record() {
+        let mut reg = serde_json::json!({
+            "cli-leader": {"host_session_id": "h1", "aliases": ["lead"]},
+            "lead": {"host_session_id": "h1", "runs": 1}
+        });
+        assert!(!clean_alias_leftover(&mut reg, "lead", "h2", false), "another chat never drops it");
+        assert!(reg.get("lead").is_some());
+        assert!(!clean_alias_leftover(&mut reg, "lead", "h1", true), "a leftover with uncommitted files is kept");
+        assert!(reg.get("lead").is_some());
+        reg["lead"]["scope"] = serde_json::json!({"aim": "x", "paths": ["a.rs"]});
+        assert!(!clean_alias_leftover(&mut reg, "lead", "h1", false), "a leftover with scope is kept");
+        assert!(reg.get("lead").is_some());
+        reg["lead"].as_object_mut().unwrap().remove("scope");
+        assert!(clean_alias_leftover(&mut reg, "lead", "h1", false), "empty leftover of same chat is removed");
+        assert!(reg.get("lead").is_none());
+
+        let mut other = serde_json::json!({
+            "cli-leader": {"host_session_id": "h1", "aliases": ["lead"]},
+            "lead": {"host_session_id": "h2"}
+        });
+        assert!(!clean_alias_leftover(&mut other, "lead", "h1", false), "record of another chat is never removed");
+        assert!(other.get("lead").is_some());
+    }
+
+    #[test]
+    fn carry_agent_hosts_and_registry_loan_refs_follow_rename() {
+        let mut turns = serde_json::json!({"hosts": {"h1": {"session": "old"}, "h2": {"session": "other"}}});
+        assert_eq!(carry_agent_hosts(&mut turns, "old", "new"), 1);
+        assert_eq!(turns["hosts"]["h1"]["session"], "new");
+        assert_eq!(turns["hosts"]["h2"]["session"], "other");
+
+        let mut reg = serde_json::json!({
+            "old": {"job": "developer"},
+            "peer": {"borrowed": [{"from": "old", "paths": ["a.rs"]}], "lent": {"to": "old"}, "brake": {"from": "old"}}
+        });
+        rename_in_registry(&mut reg, "old", "new").unwrap();
+        assert_eq!(reg["peer"]["borrowed"][0]["from"], "new");
+        assert_eq!(reg["peer"]["lent"]["to"], "new");
+        assert_eq!(reg["peer"]["brake"]["from"], "new");
     }
 }

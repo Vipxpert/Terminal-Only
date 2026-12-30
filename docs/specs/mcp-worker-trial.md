@@ -33,15 +33,29 @@ The second test, from mcpsafety-qa's review (PM-654), checks that the same reque
 
 It checks, in order: two runs made with `--mcp-run create`; no token gets 401 with no run id in the answer; a wrong `Origin` gets 403; GET gets 405; `tools/list` holds `probe`, `grep`, `view`, `scoped_edit` and `undo`; `probe` gives the text and a hash; `view` gives a picture; `scoped_edit` with `request_id` and `expect` changes the page; the same request again gives the same answer and changes nothing; the same id with other content, and a stale `expect`, are refused; `undo` restores the page; run A cannot read run B's file by name, by `..` or by `grep`, nor B run A's; a withdrawn token and an ended run's token get 401.
 
-## 2. Waits on http.rs
+## 2. The server by hand (run 2026-12-29, Linux sandbox, with curl as the client)
 
-Written from the spec, not run. Each becomes a step of section 1 once it has run here.
+1. Start it; it says `listening on http://127.0.0.1:8931/mcp`:
 
-1. On the Hatchet worker's machine (Linux with Docker first, spec 7.1): `llm_harness --mcp-http --profile worker`, listening on 127.0.0.1 only.
-2. Make the run with `llm_harness --mcp-run create`: the parent's page copied to `workspace/base.html` and checked by SHA-256 (spec 3.6), the screenshot beside it. It gives the run's token once.
-3. A TLS front (a private network or a private HTTPS front, spec 7.2) forwards to that port.
-4. On the Mac, an MCP config file whose `headersHelper` reads the token from the environment, never written into the file (spec 4.7); then `claude -p --tools "" --mcp-config <file> --strict-mcp-config` with the adjustment prompt.
-5. The brain calls `probe` on `base.html`, `view` on the screenshot and `scoped_edit`; the requester's own worker tests the page.
-6. `llm_harness --mcp-run end <run>`: the token is refused from then on.
+       llm_harness --mcp-http --profile worker --listen 127.0.0.1:8931 --state <runs folder>
 
-Open: the exact options of `--mcp-run` and the route, from mcpserver-developer's `admin.rs` and `http.rs`. They live only in `Server` of `tests/trial.rs`.
+2. Make a run. `--state` is the same folder as the server's. The answer holds `run_id`, `root` (the run's workspace) and `token`, which is given only this once:
+
+       llm_harness --mcp-run create --state <runs folder> --ttl 3600 --goal "Revise level 3" --from-page <page.html> --page-sha256 <its hash> --layers <pla project> --stack phaser --json
+
+   The page becomes `base.html` in the workspace. Copy a screenshot into `root` beside it. `--layers` takes the pla project, its `src/`, or one folder that holds the rule files; `layer_triggers` names a folder that holds none.
+3. Each request is a POST to `/mcp` with `Authorization: Bearer <token>`, `Content-Type: application/json` and `Accept: application/json, text/event-stream`. Answered so: `initialize`, `tools/list` (`probe`, `grep`, `view`, `scoped_edit`, `undo`, `layer_triggers`, `layer_open`, `layer_close`, `brief`, `job_start`, `job_status`, `job_stop`), `layer_triggers` and this edit, whose `old` and `new` are whole lines:
+
+       {"request_id": "e1", "edits": [{"path": "base.html", "expect": "<hash from probe>", "old": "<title>Level 3</title>", "new": "<title>Level 3, easier</title>"}]}
+
+   An edit that was refused comes back with `isError: true` and says which line did not match.
+4. End the run: `llm_harness --mcp-run end <run_id> --state <runs folder>`. Its token gets 401 from then on and its jobs are stopped.
+
+One run may have 8 calls under way; one more is refused with "too many calls at once".
+
+## 3. Not run yet
+
+- A real chat as the client: an MCP config file whose `headersHelper` reads the token from the environment, never written into the file (spec 4.7), then `claude -p --tools "" --mcp-config <file> --strict-mcp-config` with the adjustment prompt.
+- A real Docker job through `job_start`: the tests use a stand-in for Docker.
+- The server on Windows: it compiles there, its tests ran on Linux only.
+- A TLS front (a private network or a private HTTPS front, spec 7.2) that forwards to the port, for a brain on another machine.

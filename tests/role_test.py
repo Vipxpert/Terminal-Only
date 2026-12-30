@@ -113,7 +113,8 @@ def main():
     # Comment: a registry written as earlier runs would have left it (a creator that ended, a loop of creators), then drawn by @SESSIONS tree and its page
     ws6 = tempfile.mkdtemp(prefix="harness-role-tree-")
     run(ws6, "viewer", "@LIST_DIR /")
-    fake = {"root": {"aim": "a <b>", "last_active": 3}, "kid": {"aim": "b", "created_by": "root", "role": "qa", "last_active": 2, "link": "https://example.com/c/1"}, "orphan": {"aim": "c", "created_by": "gone", "last_active": 1}, "x": {"created_by": "y"}, "y": {"created_by": "x"}}
+    # Comment (decision): owner 2026-12-29 (docs/specs/team-and-roles.md 1f): kid has a chat of its own, so it stands under the owner; part has none and stays under root, which set both up
+    fake = {"root": {"aim": "a <b>", "last_active": 3}, "part": {"aim": "d", "created_by": "root", "last_active": 2.5}, "kid": {"aim": "b", "created_by": "root", "role": "qa", "last_active": 2, "link": "https://example.com/c/1"}, "orphan": {"aim": "c", "created_by": "gone", "last_active": 1}, "x": {"created_by": "y"}, "y": {"created_by": "x"}}
     sessions = reg(ws6)
     sessions.update(fake)
     with open(os.path.join(ws6, MEMORY_DIR, "sessions.json"), "w", encoding="utf-8") as f:
@@ -121,7 +122,7 @@ def main():
     out = run(ws6, "viewer", "@SESSIONS tree")
     drawn = [(len(ind) // 3, n) for ind, n in re.findall(r"^  ((?:[| ]  )*)[|`]- (\S+)  ", out, re.M) if n != "viewer"]
     orphan = run(ws6, "viewer", "@SESSIONS tree orphan")
-    check("the tree hangs a split under its creator, roots one whose creator ended, and survives a loop of creators", drawn == [(0, "root"), (1, "kid"), (0, "orphan"), (0, "x"), (1, "y")] and "gone" in orphan, (drawn, orphan[:1200]))
+    check("the tree hangs a split under its creator, a chat the owner talks to under them, roots one whose creator ended, and survives a loop of creators", drawn == [(0, "root"), (1, "part"), (0, "kid"), (0, "orphan"), (0, "x"), (1, "y")] and "gone" in orphan, (drawn, orphan[:1200]))
     page = open(os.path.join(ws6, MEMORY_DIR, "session_tree.html"), encoding="utf-8").read()
     js = open(os.path.join(ws6, MEMORY_DIR, "session_tree_data.js"), encoding="utf-8").read()
     check("the page holds no data and reads it live, with no reload", page == open(page_path, encoding="utf-8").read() and "session_tree_data.js" in page and "http-equiv" not in page and "setInterval(poll,2000)" in page, page[-800:])

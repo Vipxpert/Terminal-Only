@@ -153,6 +153,8 @@ def main():
     # Comment (decision): cli-redesign (PM-334, 2026-12-24): @ROLE counts anywhere in the script; what matters is that the role and its description stand in the output before any edit acts
     acts = out.find("[SCOPE] p3 scope set")
     check("@ROLE after the edit in the same script still comes first: the role and its description print before the edit acts", made(ws, "p3") and -1 < out.find("[ROLE] p3") < acts and -1 < out.find("delivers working code") < acts, out)
+    out = run(ws, "two", "@ROLE leader+developer")
+    check("one session can hold two roles, both described, and keeps its privileges", reg(ws).get("two", {}).get("job") == "leader+developer" and "[ROLE] two picked the role leader+developer" in out and "as leader: " in out and "as developer: delivers working code" in out and reg(ws)["two"].get("roles") in (None, [], ["worker", "advisor"]), (out, who(ws, "two")))
     out = run(ws, "h1", "@ROLE worker")
     check("'worker' is a privilege, not a role: answered with the hint developer, and not recorded", "developer" in out and reg(ws).get("h1", {}).get("job") != "worker", (out, who(ws, "h1")))
     had = who(ws, "l1")

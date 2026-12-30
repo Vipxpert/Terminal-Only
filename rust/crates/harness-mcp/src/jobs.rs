@@ -956,7 +956,7 @@ pub fn job_start_with(
 
     // Comment (invariant): reserve slot and write `starting` record under run.lock, then drop lock while `docker run` executes so `job_status` answers without waiting on Docker.
     let (args, initial_rec) = {
-        let _run_lock = run.lock("jobs").map_err(JobError::Io)?;
+        let _run_lock = run.lock_for_call("jobs").map_err(JobError::Io)?;
 
         if let Some(existing) = load_record(run, &job_id)? {
             if existing.request_fingerprint == fingerprint {
@@ -1063,7 +1063,8 @@ pub fn job_start_with(
 
     let run_res = runner.run(&args, 30);
 
-    let _run_lock = run.lock("jobs").map_err(JobError::Io)?;
+    // Comment (invariant): giving up here loses no container: the record saved before docker run still says "starting", and settle_stale_start takes it up again
+    let _run_lock = run.lock_for_call("jobs").map_err(JobError::Io)?;
     let mut rec = load_record(run, &job_id)?.unwrap_or(initial_rec);
     rec.starting = false;
 
@@ -1129,7 +1130,7 @@ pub fn job_status_with(
 ) -> Result<JobStatus, JobError> {
     validate_job_id(&req.job_id)?;
     let rec = {
-        let _run_lock = run.lock("jobs").map_err(JobError::Io)?;
+        let _run_lock = run.lock_for_call("jobs").map_err(JobError::Io)?;
         let rec = load_record(run, &req.job_id)?.ok_or_else(|| JobError::NotFound {
             job_id: req.job_id.clone(),
         })?;
@@ -1160,7 +1161,7 @@ pub fn job_stop_with(
 ) -> Result<JobStatus, JobError> {
     validate_job_id(&req.job_id)?;
     let rec = {
-        let _run_lock = run.lock("jobs").map_err(JobError::Io)?;
+        let _run_lock = run.lock_for_call("jobs").map_err(JobError::Io)?;
         let mut rec = load_record(run, &req.job_id)?.ok_or_else(|| JobError::NotFound {
             job_id: req.job_id.clone(),
         })?;
@@ -1233,7 +1234,7 @@ pub fn recover_jobs_with(
     runner: &dyn DockerRunner,
     now_secs: u64,
 ) -> Result<Vec<JobRecord>, JobError> {
-    let _run_lock = run.lock("jobs").map_err(JobError::Io)?;
+    let _run_lock = run.lock_for_call("jobs").map_err(JobError::Io)?;
     let discovered = discover_run_containers(run, runner)?;
     for d in discovered {
         if validate_job_id(&d.job_id).is_err() {
@@ -1293,16 +1294,66 @@ pub fn sweep_expired_jobs_with(
     runner: &dyn DockerRunner,
     now_secs: u64,
 ) -> Result<Vec<JobRecord>, JobError> {
-    let _run_lock = run.lock("jobs").map_err(JobError::Io)?;
+    let _run_lock = run.lock_for_call("jobs").map_err(JobError::Io)?;
     let records = load_all_records(run)?;
     let mut expired = Vec::new();
-    for rec in records {
+    for mut rec in records {
+        settle_stale_start(&mut rec, now_secs);
         if !rec.starting && !rec.state.is_terminal() && now_secs >= rec.deadline_unix_secs {
             let updated = reconcile_record(run, rec, runner, now_secs)?;
             expired.push(updated);
         }
     }
     Ok(expired)
+}
+
+/// Far longer than `docker run` may take: a start still open after this was cut off with its server.
+const STALE_START_SECS: u64 = 120;
+
+/// A start whose server died midway counts as running again, so that its container is looked at and ended like any other.
+fn settle_stale_start(rec: &mut JobRecord, now_secs: u64) {
+    if rec.starting && now_secs >= rec.started_at_unix_secs.saturating_add(STALE_START_SECS) {
+        rec.starting = false;
+        rec.state = JobState::Running;
+        rec.finished_at_unix_secs = None;
+    }
+}
+
+/// Stop every job of a run that has ended: its token is gone, so nobody can stop them by a call any more.
+pub fn stop_all_jobs(run: &Run) -> Result<usize, JobError> {
+    stop_all_jobs_with(run, &SystemDocker, now_unix_secs())
+}
+
+/// [`stop_all_jobs`] with an explicit `DockerRunner` and clock. Ok: how many jobs were stopped. One that can
+/// not be stopped does not keep the others running; its error is returned after all were tried.
+pub fn stop_all_jobs_with(run: &Run, runner: &dyn DockerRunner, now_secs: u64) -> Result<usize, JobError> {
+    let open: Vec<String> = {
+        let _run_lock = run.lock_for_call("jobs").map_err(JobError::Io)?;
+        let mut open = Vec::new();
+        for mut rec in load_all_records(run)? {
+            let was_starting = rec.starting;
+            settle_stale_start(&mut rec, now_secs);
+            if was_starting && !rec.starting {
+                save_record(run, &rec)?;
+            }
+            if !rec.state.is_terminal() {
+                open.push(rec.job_id);
+            }
+        }
+        open
+    };
+    let mut stopped = 0;
+    let mut first_error = None;
+    for job_id in open {
+        match job_stop_with(run, &JobStopRequest { job_id, cursor: None, max_bytes: None }, runner, now_secs) {
+            Ok(_) => stopped += 1,
+            Err(e) => first_error = first_error.or(Some(e)),
+        }
+    }
+    match first_error {
+        Some(e) => Err(e),
+        None => Ok(stopped),
+    }
 }
 
 pub const CATALOG_FILE: &str = "jobs_catalog.json";
@@ -2077,8 +2128,9 @@ fn format_cpus(cpus: f64) -> String {
 }
 
 fn validate_request_id(request_id: &str) -> Result<(), JobError> {
-    if request_id.is_empty() || request_id.len() > 128 || request_id.chars().any(|c| c.is_control()) {
-        return Err(JobError::InvalidRequest("request_id must be 1..=128 non-control chars".into()));
+    // Comment (constraint): '|' separates the columns of the docker ps answer that recovery reads, so an id holding one would shift the job's deadline into another column
+    if request_id.is_empty() || request_id.len() > 128 || request_id.chars().any(|c| c.is_control() || c == '|') {
+        return Err(JobError::InvalidRequest("request_id must be 1..=128 chars, without control chars or '|'".into()));
     }
     Ok(())
 }

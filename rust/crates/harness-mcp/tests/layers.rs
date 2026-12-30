@@ -263,6 +263,29 @@ fn two_runs_keep_their_own_open_layers() {
 }
 
 #[test]
+fn a_project_that_keeps_skills_and_stacks_apart_is_found_and_an_empty_folder_is_said() {
+    let tmp = Tmp::new("project-layout");
+    let flat = rules_folder(&tmp.0);
+    let project = tmp.0.join("project");
+    fs::create_dir_all(project.join("src/skills")).unwrap();
+    fs::create_dir_all(project.join("src/stacks")).unwrap();
+    fs::rename(flat.join("HALA_PLA_SKILL.md"), project.join("src/skills/HALA_PLA_SKILL.md")).unwrap();
+    fs::rename(flat.join("builtin_catalog.json"), project.join("src/stacks/builtin_catalog.json")).unwrap();
+    fs::rename(flat.join("store"), project.join("src/stacks/store")).unwrap();
+
+    let whole = make_run(&tmp.0, "whole", &project, settings(true));
+    let src = make_run(&tmp.0, "src", &project.join("src"), settings(true));
+    let found = ids(&ok(&whole, "layer_triggers", json!({})));
+    assert!(found.iter().any(|i| i == "skill"), "{found:?}");
+    assert!(found.iter().any(|i| i.starts_with("stack:")), "{found:?}");
+    assert_eq!(found, ids(&ok(&src, "layer_triggers", json!({}))));
+
+    let nothing = make_run(&tmp.0, "nothing", &flat, settings(true));
+    let said = ok(&nothing, "layer_triggers", json!({})).to_string();
+    assert!(said.contains("holds no HALA_PLA_SKILL.md"), "{said}");
+}
+
+#[test]
 fn a_catalog_as_an_object_of_packs() {
     let tmp = Tmp::new("catobj");
     let rules = tmp.0.join("rules");

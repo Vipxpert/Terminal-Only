@@ -59,7 +59,7 @@ pub fn call(run: &Run, tool: &str, args: &Value) -> Option<Result<Value, String>
     }
     // Comment (invariant): every layer call holds the run's layers lock from its first read to its last write, so two
     // calls at once can neither drop a layer the other opened nor both build the run's first snapshot.
-    let _lock = match run.lock("layers") {
+    let _lock = match run.lock_for_call("layers") {
         Ok(l) => l,
         Err(e) => return Some(Err(e)),
     };
@@ -156,7 +156,16 @@ fn read_folder(dir: &Path, s: &Settings) -> (Vec<Value>, Vec<String>, Vec<String
         broken.push(format!("the rules folder {} is not there", dir.display()));
         return (items, broken, left_out);
     }
-    match read_skill(dir) {
+    // Comment (constraint): pla keeps these in its project as src/skills/ and src/stacks/, not in one folder, so the folder given may be the rules folder itself, that project's src/ or the project
+    let places = |sub: &str| [dir.to_path_buf(), dir.join(sub), dir.join("src").join(sub)];
+    let skill_dir = places("skills").into_iter().find(|p| p.join(SKILL_FILE).is_file());
+    let stacks_dir = places("stacks").into_iter().find(|p| p.join(CATALOG_FILE).is_file() || p.join("store").is_dir());
+    if skill_dir.is_none() && stacks_dir.is_none() {
+        broken.push(format!("the rules folder {} holds no {SKILL_FILE}, {CATALOG_FILE} or store/", dir.display()));
+        return (items, broken, left_out);
+    }
+    let stacks_dir = stacks_dir.unwrap_or_else(|| dir.to_path_buf());
+    match read_skill(skill_dir.as_deref().unwrap_or(dir)) {
         Ok(Some(item)) => items.push(item),
         Ok(None) => {}
         Err(e) => {
@@ -166,9 +175,9 @@ fn read_folder(dir: &Path, s: &Settings) -> (Vec<Value>, Vec<String>, Vec<String
     }
     let mut packs: BTreeMap<String, Pack> = BTreeMap::new();
     let mut knowledge: BTreeMap<String, Pack> = BTreeMap::new();
-    read_catalog(&dir.join(CATALOG_FILE), &mut packs, &mut broken, &mut left_out);
+    read_catalog(&stacks_dir.join(CATALOG_FILE), &mut packs, &mut broken, &mut left_out);
     // Comment (decision): a pack in store/stacks is a newer approval than the built-in one, so it takes its place.
-    for f in json_files(&dir.join("store").join("stacks"), dir, &mut broken) {
+    for f in json_files(&stacks_dir.join("store").join("stacks"), dir, &mut broken) {
         match read_json(&f).and_then(|v| check_pack(&v)) {
             Ok((id, m)) => {
                 packs.insert(id, m);
@@ -179,7 +188,7 @@ fn read_folder(dir: &Path, s: &Settings) -> (Vec<Value>, Vec<String>, Vec<String
             }
         }
     }
-    for f in json_files(&dir.join("store").join("knowledge"), dir, &mut broken) {
+    for f in json_files(&stacks_dir.join("store").join("knowledge"), dir, &mut broken) {
         match read_json(&f).and_then(|v| check_knowledge(&v)) {
             Ok((id, m)) => {
                 if knowledge.contains_key(&id) {

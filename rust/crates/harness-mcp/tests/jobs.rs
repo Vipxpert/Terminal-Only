@@ -3,7 +3,7 @@
 
 use harness_mcp::jobs::{
     build_docker_run_args, call_with, derive_container_name, derive_job_id, job_start_with,
-    job_status_with, job_stop_with, recover_jobs_with, save_run_catalog, sweep_expired_jobs_with,
+    job_status_with, job_stop_with, recover_jobs_with, save_run_catalog, stop_all_jobs_with, sweep_expired_jobs_with,
     tools, DockerOutput, DockerRunner, JobCatalog, JobError, JobStartRequest, JobState,
     JobStatusRequest, JobStopRequest, ReadOnlyMount, LABEL_DEADLINE_UNIX_SECS, LABEL_JOB_ID,
     LABEL_JOB_NAME, LABEL_REQUEST_FP, LABEL_REQUEST_ID, LABEL_RUN_ID, LABEL_TIMEOUT_SECS,
@@ -761,6 +761,38 @@ fn output_by_cursor_loses_nothing_and_truncates_over_max_log_bytes() {
     assert_eq!(st.total_bytes, MAX_LOG_BYTES);
     let saved = run.state.join("jobs").join("logs").join(format!("{}.stdout", big.job.job_id));
     assert_eq!(fs::metadata(saved).unwrap().len() as usize, MAX_LOG_BYTES);
+}
+
+#[test]
+fn an_ended_run_leaves_no_job_running_and_an_id_can_not_shift_the_recovery_columns() {
+    let tmp = TempDir::new("ended-run");
+    let run = make_run(&tmp.0, "run-end");
+    let catalog = make_catalog(&tmp.0);
+    let docker = FakeDocker::new();
+    let start = |id: &str, now: u64| {
+        let req = JobStartRequest { request_id: id.into(), job: "package_networks".into(), paths: BTreeMap::new() };
+        job_start_with(&run, &catalog, &req, &docker, now)
+    };
+
+    let err = start("r|1|9999999999|x", 1000).unwrap_err();
+    assert!(err.to_string().contains("request_id"), "{err}");
+    assert_eq!(docker.run_call_count(), 0);
+
+    // Long before its deadline, the job is stopped because its run has ended; asking again changes nothing.
+    let job = start("req-1", 1000).unwrap().job;
+    assert_eq!(stop_all_jobs_with(&run, &docker, 1001).unwrap(), 1);
+    assert!(!docker.has_container(&job.container_name));
+    assert_eq!(stop_all_jobs_with(&run, &docker, 1002).unwrap(), 0);
+
+    // A server that died during docker run leaves "starting" behind: the sweep ends that container too.
+    let job = start("req-2", 2000).unwrap().job;
+    let path = run.state.join("jobs").join("records").join(format!("{}.json", job.job_id));
+    let mut rec: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    rec["starting"] = serde_json::json!(true);
+    fs::write(&path, rec.to_string()).unwrap();
+    assert!(sweep_expired_jobs_with(&run, &docker, 2040).unwrap().is_empty(), "a start under way is left alone");
+    assert_eq!(sweep_expired_jobs_with(&run, &docker, 2200).unwrap().len(), 1);
+    assert!(!docker.has_container(&job.container_name));
 }
 
 #[test]

@@ -58,6 +58,76 @@ def main():
     missing = os.path.join(base, "nowhere", ".claude", "settings.json")
     code, out = inst("--settings", missing, "--hooks-dir", hd)
     check("without Claude Code's folder nothing is written", code == 0 and not os.path.exists(missing) and "nothing was installed" in out, out)
+
+    # Direct native program registration when bin\llm_harness.exe is present in hooks_dir
+    os.makedirs(os.path.join(hd, "bin"), exist_ok=True)
+    exe = os.path.join(hd, "bin", "llm_harness.exe")
+    with open(exe, "wb") as f:
+        f.write(b"MZ")
+    # Seed settings with legacy cmd form first to confirm upgrade replaces all four events
+    with open(settings, "w", encoding="utf-8") as f:
+        json.dump({"model": "x", "hooks": {"PreToolUse": [other], "UserPromptSubmit": [{"hooks": [{"type": "command", "command": "cmd", "args": ["/d", "/q", "/c", os.path.join(hd, "auto_shell_hook.cmd"), "prompt"]}]}]}}, f)
+    # Seed sibling settings.local.json and two known projects (one with duplicate hooks, one clean)
+    local_s = os.path.join(claude, "settings.local.json")
+    with open(local_s, "w", encoding="utf-8") as f:
+        json.dump({"permissions": {"deny": ["Read"]}, "hooks": {"PreToolUse": [{"matcher": "*", "hooks": [{"type": "command", "command": exe, "args": ["--hook-pretool", "claude-code"]}]}, other]}}, f)
+    proj_dup = os.path.join(base, "proj-dup")
+    os.makedirs(os.path.join(proj_dup, ".claude"))
+    with open(os.path.join(proj_dup, ".claude", "settings.local.json"), "w", encoding="utf-8") as f:
+        json.dump({"enabledPlugins": {"p": False}, "hooks": {"Stop": [{"hooks": [{"type": "command", "command": exe, "args": ["--hook-stop", "claude-code"]}]}]}}, f)
+    with open(os.path.join(proj_dup, ".claude", "settings.json"), "w", encoding="utf-8") as f:
+        json.dump({"hooks": {"PreToolUse": [{"matcher": "*", "hooks": [{"type": "command", "command": "cmd", "args": ["/d", "/q", "/c", "auto_shell_hook.cmd", "pretool"]}]}, other]}}, f)
+    proj_clean = os.path.join(base, "proj-clean")
+    os.makedirs(os.path.join(proj_clean, ".claude"))
+    with open(os.path.join(proj_clean, ".claude", "settings.local.json"), "w", encoding="utf-8") as f:
+        json.dump({"permissions": {"deny": ["Edit"]}}, f)
+    with open(os.path.join(hd, "projects.json"), "w", encoding="utf-8") as f:
+        json.dump({"projects": {proj_dup: {"last_used": 1}, proj_clean: {"last_used": 2}}}, f)
+
+    code, out = inst("--settings", settings, "--hooks-dir", hd)
+    s = load(settings)
+    def hooks_of(ev):
+        return [h for g in s.get("hooks", {}).get(ev, []) for h in g.get("hooks", []) if h.get("command") == exe]
+    pt, pr, cp, st = hooks_of("PreToolUse"), hooks_of("UserPromptSubmit"), hooks_of("SessionStart"), hooks_of("Stop")
+    check("when bin/llm_harness.exe is present, all four events register it directly with expected args, timeouts and onFailure",
+          code == 0 and other in s["hooks"]["PreToolUse"]
+          and pt == [{"type": "command", "command": exe, "args": ["--hook-pretool", "claude-code"], "timeout": 15, "onFailure": "block"}]
+          and pr == [{"type": "command", "command": exe, "args": ["--hook-turn", "claude-code"], "timeout": 30, "onFailure": "block"}]
+          and cp == [{"type": "command", "command": exe, "args": ["--hook-compact", "claude-code"], "timeout": 30}]
+          and st == [{"type": "command", "command": exe, "args": ["--hook-stop", "claude-code"], "timeout": 15}]
+          and count(s, "UserPromptSubmit", "auto_shell_hook.cmd") == 0, (out, s))
+
+    # Re-run adds no duplicates in direct mode
+    inst("--settings", settings, "--hooks-dir", hd)
+    s2 = load(settings)
+    check("a second run in direct mode adds no duplicates",
+          all(len([h for g in s2["hooks"][ev] for h in g.get("hooks", []) if h.get("command") == exe]) == 1 for ev in ("PreToolUse", "UserPromptSubmit", "SessionStart", "Stop")), s2)
+
+    # Local settings had duplicate harness hooks stripped, while shared project .claude/settings.json was left untouched
+    ls_after = load(local_s)
+    pdup_local = load(os.path.join(proj_dup, ".claude", "settings.local.json"))
+    pdup_proj = load(os.path.join(proj_dup, ".claude", "settings.json"))
+    check("settings.local.json has duplicate harness hooks stripped while shared project .claude/settings.json is untouched",
+          ls_after == {"permissions": {"deny": ["Read"]}, "hooks": {"PreToolUse": [other]}}
+          and pdup_local == {"enabledPlugins": {"p": False}}
+          and len(pdup_proj["hooks"]["PreToolUse"]) == 2
+          and not os.path.exists(os.path.join(proj_dup, ".claude", "settings.json.llm_harness-backup"))
+          and not os.path.exists(os.path.join(proj_clean, ".claude", "settings.local.json.llm_harness-backup")), (ls_after, pdup_local, pdup_proj))
+
+    # --uninstall strips all four direct hooks and keeps other tools' hooks
+    inst("--settings", settings, "--hooks-dir", hd, "--uninstall")
+    s3 = load(settings)
+    check("--uninstall removes all four direct native hooks and keeps other hooks",
+          s3.get("hooks") == {"PreToolUse": [other]} and s3.get("model") == "x", s3)
+
+    # Removing bin/llm_harness.exe falls back to cmd form and replaces direct hooks cleanly
+    inst("--settings", settings, "--hooks-dir", hd)
+    os.remove(exe)
+    inst("--settings", settings, "--hooks-dir", hd)
+    s4 = load(settings)
+    check("removing bin/llm_harness.exe replaces direct hooks with the cmd fallback",
+          count(s4, "PreToolUse", "auto_shell_hook.cmd") == 1 and count(s4, "UserPromptSubmit", "auto_shell_hook.cmd") == 1
+          and all(h.get("command") != exe for ev in s4["hooks"] for g in s4["hooks"][ev] for h in g.get("hooks", [])), s4)
     sys.exit(0 if all(RESULTS) else 1)
 
 

@@ -45,7 +45,7 @@ pub fn pid_stop(pid: i64) {
 /// Why this chat may not open worker `name` now, or None: depth 1, the user's trust, a host that passed conformance, the leader role, the user's approval of that worker, and no uncommitted work in the files it takes.
 pub fn swarm_gate(reg: &Value, me: &str, name: &str, host: &str, paths: &[String]) -> Option<String> {
     if std::env::var("LLM_HARNESS_SWARM_WORKER").map(|v| !v.is_empty()).unwrap_or(false) {
-        return Some("a swarm worker cannot open workers (the swarm is one level deep)".into());
+        return Some("a swarm worker cannot open workers (the swarm is one level deep): when the work needs another pair of hands, tell your leader with @MESSAGE".into());
     }
     if g(&MODE) != "git" {
         return Some("workers need git, since each gets its own worktree and branch".into());

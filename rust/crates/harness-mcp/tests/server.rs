@@ -74,6 +74,10 @@ fn test_call(
 ) -> Option<Result<serde_json::Value, String>> {
     match tool {
         "test_whoami" => Some(Ok(serde_json::json!({ "run_id": run.id }))),
+        "test_slow" => {
+            std::thread::sleep(Duration::from_millis(1500));
+            Some(Ok(serde_json::json!({ "slow": "done" })))
+        }
         "test_write" => {
             let path = match args.get("path").and_then(|v| v.as_str()) {
                 Some(p) => p,
@@ -380,6 +384,44 @@ async fn withdrawn_ended_and_expired_tokens_are_refused() {
 }
 
 #[tokio::test]
+async fn one_run_can_not_take_every_thread_and_the_others_still_answer() {
+    let tmp = TempDir::new("slots");
+    let state_dir = tmp.0.join("runs");
+    let store = RunStore::new(&state_dir);
+    let busy = store.create_run(CreateRunOptions::default()).unwrap();
+    let calm = store.create_run(CreateRunOptions::default()).unwrap();
+    let cfg = HttpConfig::loopback("127.0.0.1:0".parse().unwrap(), state_dir);
+    let (addr, server) = spawn_test_server(&cfg).await;
+    let call = |name: &str| {
+        serde_json::json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": name, "arguments": {}}})
+    };
+
+    let slow: Vec<_> = (0..harness_mcp::http::MAX_CALLS_PER_RUN + 4)
+        .map(|_| {
+            let (token, req) = (busy.token.clone(), call("test_slow"));
+            tokio::spawn(async move { mcp_post(addr, &token, req).await })
+        })
+        .collect();
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    let (st, body) = mcp_post(addr, &calm.token, call("test_whoami")).await;
+    assert_eq!(st, 200);
+    assert!(body.contains(&calm.run.id), "another run answers meanwhile: {body}");
+
+    let (mut done, mut refused) = (0, 0);
+    for t in slow {
+        let (_, body) = t.await.unwrap();
+        done += usize::from(body.contains("done"));
+        refused += usize::from(body.contains("too many calls at once"));
+    }
+    assert_eq!((done, refused), (harness_mcp::http::MAX_CALLS_PER_RUN, 4));
+    let (_, body) = mcp_post(addr, &busy.token, call("test_whoami")).await;
+    assert!(body.contains(&busy.run.id), "the places are free again: {body}");
+    assert!(!format!("{busy:?}").contains(&busy.token), "a debug print never shows the token");
+
+    server.abort();
+}
+
+#[tokio::test]
 async fn method_host_origin_size_rate_and_bind_guards() {
     let tmp = TempDir::new("guards");
     let state_dir = tmp.0.join("runs");
@@ -397,11 +439,15 @@ async fn method_host_origin_size_rate_and_bind_guards() {
     cfg.rate_window = Duration::from_secs(60);
     let (addr, server) = spawn_test_server(&cfg).await;
 
-    // GET and DELETE -> 405.
-    let (st, _) = http_request(addr, "GET", "/mcp", &[], b"").await;
-    assert_eq!(st, 405);
-    let (st, _) = http_request(addr, "DELETE", "/mcp", &[], b"").await;
-    assert_eq!(st, 405);
+    // GET and DELETE -> 405 with a valid token, 401 without one (a run of its own, since they count against the rate limit).
+    let run_m = store.create_run(CreateRunOptions::default()).unwrap();
+    let auth_m = format!("Bearer {}", run_m.token);
+    for method in ["GET", "DELETE"] {
+        let (st, _) = http_request(addr, method, "/mcp", &[], b"").await;
+        assert_eq!(st, 401, "{method} without a token");
+        let (st, _) = http_request(addr, method, "/mcp", &[("Authorization", auth_m.as_str())], b"").await;
+        assert_eq!(st, 405, "{method} with a token");
+    }
 
     // Wrong Host -> 403; wrong Origin -> 403.
     let auth_a = format!("Bearer {}", run_a.token);

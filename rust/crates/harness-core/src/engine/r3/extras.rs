@@ -314,6 +314,10 @@ mod dk {
 /// Warn in every footer once free space on the system/Docker drive or workspace drive drops to or below 0.8 GiB, before 0-byte disk exhaustion deadlocks Terminal-Only.
 pub const LOW_DISK_WARN_BYTES: f64 = 0.8 * (1u64 << 30) as f64;
 
+/// A build or an install starts only with this much free on each drive it may fill.
+// Comment (decision): 2026-12-29: E: had 970 MB left, above the warning line, when an install and a test build started; 8.6 MB remained, tests failed without a cause and Docker Desktop did not start again
+pub const BUILD_MIN_BYTES: f64 = 2.0 * (1u64 << 30) as f64;
+
 /// Free bytes available on the volume holding `path`; None when it cannot be read.
 // Comment (workaround): std has no disk_usage; statvfs (Linux) and GetDiskFreeSpaceExW (Windows) are reached by FFI, and other systems answer None
 pub fn path_disk_free(path: &str) -> Option<f64> {
@@ -398,7 +402,7 @@ pub fn check_low_disk_warning() -> Option<String> {
 /// True for a command that builds or installs, so it writes a lot: the program stands where a command starts, past variables, time and timeout.
 pub fn heavy_build(cmd: &str) -> bool {
     static RX: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
-        regex::Regex::new(r"(?m)(?:^|[;&|(])\s*(?:(?:\w+=\S*|time|timeout\s+\S+|sudo|env)\s+)*(?:cargo\s+(?:\+\S+\s+)?(?:build|test|run|check|clippy|install|bench|doc|fetch|b|t|r|c)\b|(?:npm|pnpm|yarn)\s+(?:ci|i|install|add|run\s+build|build)\b|docker\s+(?:build|pull|compose\s+(?:up|build)|buildx)\b|dotnet\s+(?:build|publish|restore|test|run)\b|go\s+(?:build|test|install)\b|pip3?\s+install\b|flutter\s+(?:build|pub)\b|(?:\./)?(?:gradlew?|mvnw?)\s|cmake\s+--build\b|make\b|msbuild\b)").unwrap()
+        regex::Regex::new(r"(?m)(?:^|[;&|(])\s*(?:(?:\w+=\S*|time|timeout\s+\S+|sudo|env)\s+)*(?:cargo\s+(?:\+\S+\s+)?(?:build|test|run|check|clippy|install|bench|doc|fetch|b|t|r|c)\b|(?:npm|pnpm|yarn)\s+(?:ci|i|install|add|run\s+build|build)\b|docker\s+(?:build|pull|compose\s+(?:up|build)|buildx)\b|dotnet\s+(?:build|publish|restore|test|run)\b|go\s+(?:build|test|install)\b|pip3?\s+install\b|flutter\s+(?:build|pub)\b|(?:\./)?(?:gradlew?|mvnw?)\s|cmake\s+--build\b|make\b|msbuild\b|(?:cmd(?:\.exe)?\s+/c\s+)?(?:\.\\)?run\.cmd\s+--install-only\b|sh\s+(?:\./)?run\.sh\s+--install-only\b)").unwrap()
     });
     RX.is_match(cmd)
 }
@@ -440,15 +444,15 @@ pub fn build_folders(root: &std::path::Path) -> Vec<(String, f64)> {
     out
 }
 
-/// Why a build must not start now, or None: a drive is at or under the low-disk line, and what could be cleared.
+/// Why a build must not start now, or None: a drive has less than BUILD_MIN_BYTES left, and what could be cleared.
 pub fn build_refusal(cmd: &str, entries: &[(String, f64)], root: &std::path::Path) -> Option<String> {
-    let low: Vec<String> = entries.iter().filter(|(_, f)| *f >= 0.0 && *f <= LOW_DISK_WARN_BYTES).map(|(l, f)| format!("{l} has {} left", format_disk_bytes(*f))).collect();
+    let low: Vec<String> = entries.iter().filter(|(_, f)| *f >= 0.0 && *f < BUILD_MIN_BYTES).map(|(l, f)| format!("{l} has {} left", format_disk_bytes(*f))).collect();
     if low.is_empty() || !heavy_build(cmd) {
         return None;
     }
     let dirs: Vec<String> = build_folders(root).iter().take(3).map(|(p, s)| format!("{p} ({} or more)", format_disk_bytes(*s))).collect();
     let clear = if dirs.is_empty() { "no build folder of this project was found to clear".to_string() } else { format!("a build makes these again, so they can be cleared: {}", dirs.join(", ")) };
-    Some(format!("{}, under the 0.8 GB line, and a build would fill it, which breaks Docker's own data disk and the sandbox with it; {clear}; old builds in the sandbox's /tmp count too", low.join(", ")))
+    Some(format!("{}, a build needs 2 GB free and could fill it, which breaks Docker's own data disk and the sandbox with it; {clear}; old builds in the sandbox's /tmp count too", low.join(", ")))
 }
 
 /// Free bytes of the system drive and of the current folder's drive, each with its label; LLM_HARNESS_DISK_FREE=<bytes> stands in for both, for the tests.
@@ -596,6 +600,10 @@ mod tests {
         assert!(why.contains("0.30 GB left") && why.contains("rust/target ("), "{why}");
         assert!(build_refusal("cargo build", &[("E:\\".into(), 2.0 * gib)], &root).is_none(), "enough space");
         assert!(build_refusal("ls", &[("E:\\".into(), 0.3 * gib)], &root).is_none(), "not a build");
+        for c in ["cargo test", r"cmd.exe /c .\run.cmd --install-only", "sh run.sh --install-only"] {
+            let why = build_refusal(c, &[("E:\\".into(), 970.0 * 1048576.0)], &root).unwrap_or_else(|| panic!("{c} starts with 970 MB left"));
+            assert!(why.contains("0.95 GB left") && why.contains("2 GB"), "{why}");
+        }
         std::fs::remove_dir_all(&root).unwrap();
         assert!(low_disk_warning_line(&[("C:\\", 2.0 * gib)]).is_none());
         let w1 = low_disk_warning_line(&[("C:\\", 0.72 * gib)]).unwrap();

@@ -83,6 +83,8 @@ def main():
         json.dump({"claude-code": {"verdict": "PASS"}}, f)
     out = run(["@SPLIT w1 | write the docs | | do the docs | run claude-code"], {"LLM_HARNESS_SWARM_WORKER": "x/y"})
     check("a worker cannot open a worker (depth 1)", "[WORKER REFUSED] w1" in out and "one level deep" in out, out)
+    out = run(["@TEAM propose t9 | more hands", "new w9 | developer | claude-code | do it | a.txt | prefetch: none, small", "@END_TEAM"], {"LLM_HARNESS_SWARM_WORKER": "x/y"})
+    check("a worker proposes no team either: it tells its leader (owner, 2026-12-29)", "[TEAM REFUSED] a background worker" in out and "@MESSAGE" in out and "[TEAM SAVED]" not in out, out)
     out = run(["@SPLIT w1 | write the docs | | do the docs | run claude-code"])
     check("a trusted chat without the leader role cannot open a worker", "[WORKER REFUSED] w1" in out and "leader role" in out, out)
     subprocess.run([sys.executable, HARNESS, "--workspace", proj, "--session-role", "lead", "leader+worker"], cwd=proj, env=dict({k: v for k, v in os.environ.items() if k not in IDS}, LLM_HARNESS_HOME=home, LLM_SKIP_DOCKER="1"), stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=60)
