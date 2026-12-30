@@ -71,16 +71,26 @@ pub fn git_pick_directive(p: &Value, pk: &Value) -> bool {
 }
 
 /// User's command, which the desk runs on y: harness.py --workspace <folder> --pick <branch> <commit> [<commit> ...].
-pub fn pick_cli() {
+/// -> True when the branch has the commits; the command ends with exit 1 otherwise (PM-854, P0-3: a refused, conflicting, failing or unpushed pick looked done to the desk).
+pub fn pick_cli() -> bool {
     let args: Vec<String> = crate::engine::r2::pyutil::sys_argv().into_iter().skip(1).collect();
     let i = args.iter().position(|a| a == "--pick").unwrap_or_else(|| panic!("ValueError: '--pick' is not in list"));
     let rest: Vec<String> = args[i + 1..].iter().take_while(|a| !a.starts_with("--")).cloned().collect();
     let err = enter_workspace(arg_value("--workspace").as_deref());
+    pick_cli_in(&err, &rest)
+}
+
+/// pick_cli once the workspace is entered (`err`: why it could not be); `rest`: the branch and the commits.
+fn pick_cli_in(err: &str, rest: &[String]) -> bool {
     if !err.is_empty() || rest.len() < 2 {
         print(&format!("usage: harness.py --workspace <project folder> --pick <branch> <commit> [<commit> ...]{}", if err.is_empty() { String::new() } else { format!(" | {}", err) }));
-        return;
+        return false;
     }
-    pick_onto(&rest[0], &rest[1..], true);
+    #[cfg(test)]
+    if let Some(f) = TEST_PICK_ONTO.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
+        return f(&rest[0], &rest[1..], true);
+    }
+    pick_onto(&rest[0], &rest[1..], true)
 }
 
 fn mkdtemp(prefix: &str) -> String {
@@ -226,4 +236,23 @@ fn pick_in(path: &str, branch: &str, todo: &[String], base: &str, local: &str, r
         ci_wait(remote, &head);
     }
     true
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// PM-854 (P0-3): the pick command answers what pick_onto answered, and a usage error is no pick.
+    #[test]
+    fn the_pick_command_answers_what_the_pick_did() {
+        let _g = crate::engine::suite_ports::SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+        let mut got = vec![];
+        for ok in [false, true] {
+            *TEST_PICK_ONTO.lock().unwrap_or_else(|e| e.into_inner()) = Some(Box::new(move |_, _, _| ok));
+            got.push(pick_cli_in("", &["main".to_string(), "abc1234".to_string()]));
+        }
+        *TEST_PICK_ONTO.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        assert_eq!(got, vec![false, true]);
+        assert!(!pick_cli_in("", &["main".to_string()]) && !pick_cli_in("no such folder", &["main".to_string(), "abc".to_string()]));
+    }
 }

@@ -12,7 +12,7 @@ use crate::engine::r3::prefetch::read_only;
 use serde_json::{json, Map, Value};
 use std::path::Path;
 
-const FACTS: [&str; 5] = ["job", "duty", "skills", "tags", "tags_aim"];
+const FACTS: [&str; 6] = ["job", "duty", "skills", "tags", "tags_aim", "chat_id"];
 
 fn reads(v: &Value) -> Vec<String> {
     let l = strs(v);
@@ -230,6 +230,19 @@ mod tests {
         m["status"] = json!("active");
         facts_in(&m, &mut back);
         assert!(back.get("carried_files").is_none() && back.get("prefetch").is_none(), "claimed elsewhere, nothing waits here");
+    }
+
+    /// PM-854: a session's chat ID goes along to another computer, free text left out or not, and comes back on its record there.
+    #[test]
+    fn a_session_takes_its_chat_id_along() {
+        let rec = json!({"job": "qa", "chat_id": "c0ffee"});
+        for redact in [false, true] {
+            let out = Value::Object(facts_out("w", &rec, "active", redact));
+            assert_eq!(out["chat_id"], "c0ffee", "redact {redact}");
+            let mut back = json!({});
+            facts_in(&out, &mut back);
+            assert_eq!(back["chat_id"], "c0ffee");
+        }
     }
 
     #[test]
