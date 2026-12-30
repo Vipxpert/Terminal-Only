@@ -198,6 +198,10 @@ fn refusal(status: &str, detail: String) -> Value {
 
 /// Apply one edit in memory. Ok: (status, detail). Err: the scorecard fields of a refused edit.
 fn edit_one(run: &Run, e: &EditReq, files: &mut Vec<FileWork>) -> Result<(&'static str, Option<String>), Value> {
+    // Comment (invariant): repo/ is the run's read-only project folder (reads.rs reads it from repo_dir), so an edit there is refused rather than writing a shadow file into the workspace that no read would ever show
+    if e.path.split(['/', '\\']).find(|s| !s.is_empty() && *s != ".").is_some_and(|s| s.eq_ignore_ascii_case("repo")) {
+        return Err(refusal("refused", "repo/ is the project, read only: edit files in the workspace instead".into()));
+    }
     let abs = run.resolve(&e.path).map_err(|why| refusal("refused", why))?;
     let k = match files.iter().position(|f| f.abs == abs) {
         Some(k) => k,

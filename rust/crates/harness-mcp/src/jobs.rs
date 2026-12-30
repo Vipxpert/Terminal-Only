@@ -159,6 +159,8 @@ pub struct OptionParam {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct JobSpec {
     pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
     pub image: String,
     pub command: Vec<String>,
     pub limits: JobLimits,
@@ -816,6 +818,7 @@ impl JobCatalog {
                     net: bool,
                     params: Vec<PathParam>| JobSpec {
             name: name.to_string(),
+            description: None,
             image: image.clone(),
             command: cmd.into_iter().map(String::from).collect(),
             limits: JobLimits {
@@ -889,6 +892,10 @@ impl JobCatalog {
         let jobs = vec![
             JobSpec {
                 name: "repo_build".to_string(),
+                description: Some(
+                    "Build the playable bundle from the mounted game repo into the workspace."
+                        .to_string(),
+                ),
                 image: image.clone(),
                 command: vec![
                     "./node_modules/.bin/tsx".into(),
@@ -920,6 +927,10 @@ impl JobCatalog {
             },
             JobSpec {
                 name: "qa_browser".to_string(),
+                description: Some(
+                    "Run headless browser QA checks and capture screenshots for built HTML pages."
+                        .to_string(),
+                ),
                 image: image.clone(),
                 command: vec![
                     "/opt/venv/bin/python".into(),
@@ -978,6 +989,9 @@ impl JobCatalog {
             },
             JobSpec {
                 name: "package_networks".to_string(),
+                description: Some(
+                    "Package a built playable HTML file into ad-network deliverables.".to_string(),
+                ),
                 image,
                 command: vec!["./node_modules/.bin/tsx".into(), "scripts/package-networks.ts".into()],
                 limits: JobLimits { memory_mb: 1024, cpus: 1.0, pids_limit: 128, timeout_secs: 30, shm_size_mb: None },
@@ -2166,11 +2180,267 @@ pub fn load_run_catalog(run: &Run) -> Result<JobCatalog, JobError> {
 ///
 /// Contract (`lib.rs`): one `{"name", "description", "inputSchema"}` per tool;
 /// no tool accepts a free command, a run id, or an absolute path.
+fn default_job_description(name: &str) -> &'static str {
+    match name {
+        "repo_build" => "Build the playable bundle from the mounted game repo into the workspace.",
+        "qa_browser" => "Run headless browser QA checks and capture screenshots for built HTML pages.",
+        "package_networks" => "Package a built playable HTML file into ad-network deliverables.",
+        "repo_install" => "Install repository dependencies for the workspace.",
+        "fingerprint" => "Generate a structural fingerprint for a reference HTML page.",
+        "analyze_reference" => {
+            "Analyze a reference HTML page and write inspection outputs into the workspace."
+        }
+        "verify_html" => "Verify a built HTML page against structural and asset checks.",
+        _ => "Cataloged worker job.",
+    }
+}
+
+fn spec_summary(spec: &JobSpec) -> String {
+    if let Some(raw) = spec.description.as_deref() {
+        let first_line = raw
+            .lines()
+            .map(str::trim)
+            .find(|l| !l.is_empty())
+            .unwrap_or("");
+        let clean: String = first_line.chars().filter(|c| !c.is_control()).collect();
+        if !clean.is_empty() {
+            return clean;
+        }
+    }
+    default_job_description(&spec.name).to_string()
+}
+
+fn example_for_path_param(name: &str, must_exist: bool) -> &'static str {
+    match name {
+        "plan" => "introspection_plan.json",
+        "out_dir" => "out",
+        "out_html" => "out/playable.html",
+        "manifest" => "out/manifest.json",
+        "page" | "input" => "out/playable.html",
+        "screenshot_dir" | "output_dir" => "qa_shots",
+        "reference_page" => "reference.html",
+        _ if must_exist => "input.json",
+        _ => "out/result",
+    }
+}
+
+fn example_for_path_list(name: &str) -> &'static str {
+    match name {
+        "extra_pages" => "out/level2.html",
+        _ => "input_2.html",
+    }
+}
+
+fn format_option_kind_and_example(opt: &OptionParam) -> (String, serde_json::Value) {
+    match &opt.kind {
+        OptionKind::Int { min, max } => {
+            let ex = opt
+                .default
+                .as_deref()
+                .and_then(|s| s.parse::<i64>().ok())
+                .unwrap_or(*min);
+            (format!("integer ({min}..={max})"), serde_json::json!(ex))
+        }
+        OptionKind::Float { min, max } => {
+            let ex = opt
+                .default
+                .as_deref()
+                .and_then(|s| s.parse::<f64>().ok())
+                .unwrap_or(if *min <= 30.0 && *max >= 30.0 {
+                    30.0
+                } else {
+                    *min
+                });
+            (format!("number ({min}..={max})"), serde_json::json!(ex))
+        }
+        OptionKind::Bool => ("boolean".to_string(), serde_json::json!(true)),
+        OptionKind::Enum { values } => {
+            let ex = opt
+                .default
+                .as_deref()
+                .or_else(|| values.first().map(String::as_str))
+                .unwrap_or("");
+            (format!("enum [{}]", values.join(", ")), serde_json::json!(ex))
+        }
+        OptionKind::CsvEnum { values } => {
+            let ex = opt
+                .default
+                .clone()
+                .unwrap_or_else(|| values.join(","));
+            (
+                format!("comma-separated from [{}]", values.join(", ")),
+                serde_json::json!(ex),
+            )
+        }
+        OptionKind::HttpUrl => (
+            "http(s) URL".to_string(),
+            serde_json::json!("https://example.com/app"),
+        ),
+    }
+}
+
+/// Format caller-facing usage for one cataloged job (name, one-line summary, argument
+/// schemas, and an example).
+///
+/// Comment (invariant): never expose image, mounts, host paths, CLI flags, command words,
+/// env, workdir, limits, or Docker container options.
+pub fn format_job_usage(spec: &JobSpec) -> String {
+    let mut lines = vec![format!("- {}: {}", spec.name, spec_summary(spec))];
+
+    if !spec.path_params.is_empty() {
+        let items: Vec<String> = spec
+            .path_params
+            .iter()
+            .map(|p| {
+                let kind = if p.must_exist {
+                    "existing workspace-relative path"
+                } else {
+                    "workspace-relative output path"
+                };
+                let req = if p.required { "required" } else { "optional" };
+                let ex = example_for_path_param(&p.name, p.must_exist);
+                format!("{} ({kind}, {req}, e.g. \"{ex}\")", p.name)
+            })
+            .collect();
+        lines.push(format!("  paths: {}", items.join(", ")));
+    }
+
+    if !spec.path_list_params.is_empty() {
+        let items: Vec<String> = spec
+            .path_list_params
+            .iter()
+            .map(|pl| {
+                let req = if pl.required { "required" } else { "optional" };
+                let ex = example_for_path_list(&pl.name);
+                format!(
+                    "{} (array of workspace-relative paths, max {}, {req}, e.g. [\"{ex}\"])",
+                    pl.name, pl.max_items
+                )
+            })
+            .collect();
+        lines.push(format!("  path_lists: {}", items.join(", ")));
+    }
+
+    if !spec.option_params.is_empty() {
+        let items: Vec<String> = spec
+            .option_params
+            .iter()
+            .map(|o| {
+                let (kind, ex) = format_option_kind_and_example(o);
+                let req = if o.required { "required" } else { "optional" };
+                let def = match o.default.as_deref() {
+                    Some(d) => format!(", default {d}"),
+                    None => String::new(),
+                };
+                format!("{} ({kind}, {req}{def}, e.g. {ex})", o.name)
+            })
+            .collect();
+        lines.push(format!("  options: {}", items.join(", ")));
+    }
+
+    let mut ex_obj = serde_json::Map::new();
+    ex_obj.insert("request_id".to_string(), serde_json::json!("req-1"));
+    ex_obj.insert("job".to_string(), serde_json::json!(spec.name));
+    let mut ex_paths = serde_json::Map::new();
+    for p in spec.path_params.iter().filter(|p| p.required) {
+        ex_paths.insert(
+            p.name.clone(),
+            serde_json::json!(example_for_path_param(&p.name, p.must_exist)),
+        );
+    }
+    if !ex_paths.is_empty() {
+        ex_obj.insert("paths".to_string(), serde_json::Value::Object(ex_paths));
+    }
+    let mut ex_lists = serde_json::Map::new();
+    for pl in spec.path_list_params.iter().filter(|pl| pl.required) {
+        ex_lists.insert(
+            pl.name.clone(),
+            serde_json::json!([example_for_path_list(&pl.name)]),
+        );
+    }
+    if !ex_lists.is_empty() {
+        ex_obj.insert("path_lists".to_string(), serde_json::Value::Object(ex_lists));
+    }
+    let mut ex_opts = serde_json::Map::new();
+    for o in spec.option_params.iter().filter(|o| o.required) {
+        let (_, ex) = format_option_kind_and_example(o);
+        ex_opts.insert(o.name.clone(), ex);
+    }
+    if !ex_opts.is_empty() {
+        ex_obj.insert("options".to_string(), serde_json::Value::Object(ex_opts));
+    }
+    lines.push(format!(
+        "  example: {}",
+        serde_json::Value::Object(ex_obj)
+    ));
+    lines.join("\n")
+}
+
+/// Format caller-facing usage for every job in `catalog` (no image, mounts, host paths,
+/// or container options).
+pub fn format_catalog_usage(catalog: &JobCatalog) -> String {
+    if catalog.jobs.is_empty() {
+        return "No jobs are configured for this run.".to_string();
+    }
+    let mut out = String::from("Available jobs for this run:\n");
+    for (idx, spec) in catalog.jobs.iter().enumerate() {
+        if idx > 0 {
+            out.push('\n');
+        }
+        out.push_str(&format_job_usage(spec));
+    }
+    out
+}
+
+/// Short list of cataloged job names offered by `run` (for `layers::brief`), empty when
+/// no catalog is installed for the run.
+pub fn brief_job_names(run: &Run) -> Vec<String> {
+    match load_run_catalog(run) {
+        Ok(catalog) => catalog.jobs.into_iter().map(|j| j.name).collect(),
+        Err(_) => Vec::new(),
+    }
+}
+
+/// Build the MCP tool list for this module with `job_start` tailored to `run`'s job catalog.
+pub fn tools_for_run(run: &Run) -> Vec<serde_json::Value> {
+    let catalog = load_run_catalog(run).ok();
+    tools_with_catalog(catalog.as_ref())
+}
+
+/// Build the MCP tool list for this module with `job_start` tailored to `catalog`.
+pub fn tools_for_catalog(catalog: &JobCatalog) -> Vec<serde_json::Value> {
+    tools_with_catalog(Some(catalog))
+}
+
 pub fn tools() -> Vec<serde_json::Value> {
+    tools_with_catalog(None)
+}
+
+fn tools_with_catalog(catalog: Option<&JobCatalog>) -> Vec<serde_json::Value> {
+    let base_desc = "Start a preconfigured long-running job in an isolated container and return its job_id immediately. Only cataloged job names are allowed; paths must be relative to the run workspace. When job.check_stdout_json_ok is true (omitted when false), exit code 0 still fails unless stdout ends with a JSON object having ok: true.";
+    let job_start_desc = match catalog {
+        Some(cat) => format!("{base_desc}\n\n{}", format_catalog_usage(cat)),
+        None => base_desc.to_string(),
+    };
+    let job_prop = match catalog {
+        Some(cat) if !cat.jobs.is_empty() => {
+            let names: Vec<serde_json::Value> =
+                cat.jobs.iter().map(|j| serde_json::json!(j.name)).collect();
+            serde_json::json!({
+                "type": "string",
+                "enum": names,
+                "description": "Name of an allowed job for this run."
+            })
+        }
+        _ => serde_json::json!({
+            "type": "string",
+            "description": "Name of an allowed job from the server startup catalog."
+        }),
+    };
     vec![
         serde_json::json!({
             "name": "job_start",
-            "description": "Start a preconfigured long-running job in an isolated container and return its job_id immediately. Only cataloged job names are allowed; paths must be relative to the run workspace. When job.check_stdout_json_ok is true (omitted when false), exit code 0 still fails unless stdout ends with a JSON object having ok: true.",
+            "description": job_start_desc,
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -2178,10 +2448,7 @@ pub fn tools() -> Vec<serde_json::Value> {
                         "type": "string",
                         "description": "Required idempotency key; repeating the same request_id never starts a second container."
                     },
-                    "job": {
-                        "type": "string",
-                        "description": "Name of an allowed job from the server startup catalog."
-                    },
+                    "job": job_prop,
                     "paths": {
                         "type": "object",
                         "description": "Named relative paths inside the run workspace (no absolute paths or '..').",
@@ -2307,21 +2574,71 @@ fn check_allowed_keys(
     Ok(())
 }
 
+fn format_job_start_refusal(
+    catalog: &JobCatalog,
+    job_name: Option<&str>,
+    err: &str,
+) -> String {
+    if let Some(spec) = job_name.and_then(|n| catalog.get(n)) {
+        format!(
+            "{err}\nExpected arguments for '{}':\n{}",
+            spec.name,
+            format_job_usage(spec)
+        )
+    } else {
+        format!("{err}\n{}", format_catalog_usage(catalog))
+    }
+}
+
 fn call_job_start(
     run: &Run,
     args: &serde_json::Value,
     runner: &dyn DockerRunner,
     now_secs: u64,
 ) -> Result<serde_json::Value, String> {
-    check_allowed_keys(
+    let hinted_job = args.get("job").and_then(|v| v.as_str());
+    if let Err(e) = check_allowed_keys(
         "job_start",
         args,
         &["request_id", "job", "paths", "path_lists", "options"],
-    )?;
-    let req: JobStartRequest = serde_json::from_value(args.clone())
-        .map_err(|e| format!("invalid job_start arguments: {e}"))?;
+    ) {
+        return Err(match load_run_catalog(run) {
+            Ok(cat) => format_job_start_refusal(&cat, hinted_job, &e),
+            Err(_) => e,
+        });
+    }
+    let req: JobStartRequest = match serde_json::from_value(args.clone()) {
+        Ok(r) => r,
+        Err(e) => {
+            let msg = format!("invalid job_start arguments: {e}");
+            return Err(match load_run_catalog(run) {
+                Ok(cat) => format_job_start_refusal(&cat, hinted_job, &msg),
+                Err(_) => msg,
+            });
+        }
+    };
     let catalog = load_run_catalog(run).map_err(|e| e.to_string())?;
-    let resp = job_start_with(run, &catalog, &req, runner, now_secs).map_err(|e| e.to_string())?;
+    let resp = match job_start_with(run, &catalog, &req, runner, now_secs) {
+        Ok(r) => r,
+        Err(err) => {
+            let text = err.to_string();
+            return Err(match err {
+                JobError::UnknownJob(_) => {
+                    format!("{text}\n{}", format_catalog_usage(&catalog))
+                }
+                JobError::UnknownPathParam { .. }
+                | JobError::MissingPathParam { .. }
+                | JobError::InvalidPath { .. }
+                | JobError::UnknownOption { .. }
+                | JobError::MissingOption { .. }
+                | JobError::InvalidOption { .. }
+                | JobError::InvalidRequest(_) => {
+                    format_job_start_refusal(&catalog, Some(&req.job), &text)
+                }
+                _ => text,
+            });
+        }
+    };
     serde_json::to_value(resp).map_err(|e| e.to_string())
 }
 

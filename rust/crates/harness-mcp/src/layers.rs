@@ -579,6 +579,7 @@ fn brief(run: &Run) -> Result<Value, String> {
         "edit_scope": s.edit_scope,
         "adjustment_prompt": s.adjustment_prompt,
         "layers": layers,
-        "broken": snap["broken"]
+        "broken": snap["broken"],
+        "jobs": crate::jobs::brief_job_names(run)
     }))
 }
