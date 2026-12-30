@@ -57,15 +57,22 @@ pub fn other_manual_chat(mine: &Value, target: &Value) -> Option<String> {
     (chat_id(mine).as_ref() != Some(&theirs)).then(|| theirs.text().to_string())
 }
 
-/// The folders of the projects registered with @PEER that are on disk.
-fn registered_projects() -> Vec<String> {
-    let doc = load_json(Path::new(&super::peers::peers_path()), serde_json::json!({"peers": {}}));
-    let path = |i: &Value| if i.is_object() { vtext(vget(i, "path")) } else { vtext(i) };
-    vget(&doc, "peers").as_object().into_iter().flatten().map(|(_, i)| path(i)).filter(|p| !p.is_empty() && Path::new(p).is_dir()).collect()
+/// The record of session `name` in the registry of the project folder `folder`.
+pub fn record_at(folder: &str, name: &str) -> Value {
+    let state = crate::storage::own_state_dir(Path::new(folder)).to_string_lossy().into_owned();
+    rec_of(&load_json(Path::new(&join(&[&state, "sessions.json"])), serde_json::json!({})), name)
+}
+
+/// Every name the chat working as session `name` of this folder answers as: the name, and each session with exactly the same chat ID.
+// Comment (decision): owner's leader 2026-12-30 (PM-752): a reply from the chat that also works as qa settles a wait on qa
+pub fn chat_names(name: &str) -> Vec<String> {
+    let mut v = vec![name.to_string()];
+    v.extend(same_chat_names(&load_json(Path::new(&sessions_path()), serde_json::json!({})), name));
+    v
 }
 
 /// The record of session `name` in a registry, whatever the case of its name.
-fn rec_of(reg: &Value, name: &str) -> Value {
+pub fn rec_of(reg: &Value, name: &str) -> Value {
     reg.as_object().and_then(|o| o.iter().find(|(n, _)| n.eq_ignore_ascii_case(name)).map(|(_, r)| r.clone())).unwrap_or(Value::Null)
 }
 
@@ -107,8 +114,11 @@ fn look_peer(me: &str, mine: &Value, here: &str) -> Vec<(String, String, String,
         if own(&vtext(vget(m, "from_ws")), &vtext(vget(m, "from_session"))) || own(&to_ws, &to) || !m["receipt"].is_object() {
             continue;
         }
-        let state = crate::storage::own_state_dir(Path::new(&to_ws)).to_string_lossy().into_owned();
-        let reg = load_json(Path::new(&join(&[&state, "sessions.json"])), serde_json::json!({}));
+        // Comment (constraint): leader PM-752: the owner fights slow runs and some peers sit on network or missing drives, so the target's link and owner come from the bus message, stamped at send; a message without them gives no hint
+        if vtext(vget(m, "to_link")).is_empty() {
+            continue;
+        }
+        let reg = serde_json::json!({to.clone(): {"link": vget(m, "to_link"), "owner": vget(m, "to_owner")}});
         if let Some(link) = unread_elsewhere(&m["receipt"], mine, &reg, &to) {
             found.push((vtext(vget(m, "id")), to, link, to_ws));
         }
@@ -128,16 +138,15 @@ fn split_marks(old: &Value, keys: &[String]) -> (Vec<bool>, Value) {
 pub fn waiting_elsewhere(me: &str) -> Vec<String> {
     let own_reg = load_json(Path::new(&sessions_path()), serde_json::json!({}));
     let mine = rec_of(&own_reg, me);
-    if me.is_empty() || chat_id(&mine).is_none() || vtext(vget(&mine, "owner")).trim().is_empty() {
+    // Comment (constraint): the hint is for a person who opened the wrong browser chat, so an auto-shell run reads nothing extra
+    if me.is_empty() || !chat_id(&mine).is_some_and(|i| i.is_manual()) || vtext(vget(&mine, "owner")).trim().is_empty() {
         return vec![];
     }
     let here = abspath(&std::env::current_dir().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default());
     let mut found: Vec<(String, String, String, String)> = look_local(me, &mine, true, &here, &own_reg, &messages_path()).into_iter().map(|(k, s, l)| (k, s, l, here.clone())).collect();
     let mut seen = vec![_norm_ws(&here)];
-    let sibs = super::messages::sibling_checkouts().into_iter();
-    // Comment (decision): the brief says "also across projects": a message kept in another registered project's own mailbox is read there too, each folder once
-    let peers = registered_projects().into_iter().map(|f| (f.clone(), crate::storage::own_state_dir(Path::new(&f)).to_string_lossy().into_owned()));
-    for (folder, state) in sibs.chain(peers) {
+    // Comment (decision): other projects are reached through the bus only (look_peer), so no other project's folder is opened on a run
+    for (folder, state) in super::messages::sibling_checkouts() {
         if seen.contains(&_norm_ws(&folder)) {
             continue;
         }
@@ -284,6 +293,18 @@ mod tests {
         let (fresh, keep) = split_marks(&json!(["PM-1", "PM-0"]), &keys);
         assert_eq!(fresh, vec![false, true], "told once");
         assert_eq!(keep, json!(["PM-1", "PM-2"]), "a mark of a message no longer waiting is dropped");
+    }
+
+    #[test]
+    fn a_reply_from_the_same_chat_counts_by_its_stamped_id() {
+        let here = "/w/beta";
+        let store = json!({"msgs": [
+            {"id": "PM-1", "from_ws": here, "from_session": "blead", "to_ws": "/w/alpha", "to_session": "qa", "to_chat": "https://chat.example.test/app/g1"},
+            {"id": "PM-2", "from_ws": "/w/alpha", "from_session": "hooks", "to_ws": here, "to_session": "blead", "from_chat": "https://chat.example.test/app/g1"}
+        ]});
+        let chats = super::super::peermsg::awaited_chats(&store, "blead", here, &["qa".to_string()]);
+        assert!(chats.contains("https://chat.example.test/app/g1"));
+        assert!(!super::super::peermsg::awaited_chats(&store, "blead", here, &["other".to_string()]).contains("https://chat.example.test/app/g1"));
     }
 
     #[test]

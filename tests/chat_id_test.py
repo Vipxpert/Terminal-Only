@@ -4,6 +4,7 @@ import json
 from harness_source import project_dir
 MEMORY_DIR = project_dir()
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -90,9 +91,9 @@ try:
     run(beta, "blead", "@MESSAGE alpha:pla | secret plan three | wait none")
     first = run(alpha, "a1", host="host-one")
     out = run(alpha, "hooks")
-    check("each other chat is told once, whichever runs first", "[MESSAGE IN ANOTHER CHAT]" in first and "[MESSAGE IN ANOTHER CHAT]" in out and PLA in out and "secret plan three" not in out, first + out)
+    check("an auto-shell run reads nothing for it, and the manual chat is still told", "[MESSAGE IN ANOTHER CHAT]" not in first and "[MESSAGE IN ANOTHER CHAT]" in out and PLA in out and "secret plan three" not in out, first + out)
 
-    run(alpha, "lead", "@MESSAGE pla | secret plan two | wait none")
+    run(beta, "blead", "@MESSAGE alpha:pla | secret plan two | wait none")
     out = run(beta, "bx")
     check("across projects too: a chat of another project names where the message waits", "[MESSAGE IN ANOTHER CHAT]" in out and PLA in out and alpha in out and "secret plan two" not in out, out)
 
@@ -113,6 +114,26 @@ try:
     run(alpha, "lead", "@MESSAGE a2 | only for a2 | wait none")
     out = run(alpha, "a1", host="host-one")
     check("two auto-shell chats are never merged", "only for a2" not in out and "[FOR a2" not in out, out)
+
+    sent = run(beta, "blead", "@MESSAGE alpha:qa | please answer this | wait reply 1")
+    pm = re.search(r"\[(PM-\d+)\] to alpha:qa", sent)
+    out = run(alpha, "hooks")
+    check("the chat reads qa's question under qa's name", "[FOR qa, ALSO THIS CHAT]" in out and "please answer this" in out, out)
+    run(alpha, "hooks", "@MESSAGE beta:blead | re %s answered by the same chat | wait none" % (pm.group(1) if pm else "PM-0"))
+    out = run(beta, "blead", "@WAIT_MSG %s | done | 3" % (pm.group(1) if pm else "PM-0"))
+    check("a reply from that chat settles the wait on qa", pm and "[REPLY]" in out and "answered by the same chat" in out, sent + out)
+
+    reg = json.load(open(regp(alpha)))
+    rec = reg.pop("a1")
+    rec["aliases"] = ["a1"]
+    reg["a1-new"] = rec
+    json.dump(reg, open(regp(alpha), "w"))
+    run(beta, "blead", "@MESSAGE alpha:a2 | bus mail for a2 only | wait none")
+    run(beta, "blead", "@MESSAGE alpha:a1 | to the old name of a1 | wait none")
+    out = run(alpha, "a1-new", host="host-one")
+    check("after a rename an auto-shell chat gets its own old mail and never another host session's", "to the old name of a1" in out and "bus mail for a2 only" not in out and "[FOR a2" not in out, out)
+    out = run(alpha, "a2", host="host-two")
+    check("and the other auto-shell chat keeps its own", "bus mail for a2 only" in out and "to the old name of a1" not in out, out)
 finally:
     shutil.rmtree(base, ignore_errors=True)
 
