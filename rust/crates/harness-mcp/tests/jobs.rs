@@ -1491,6 +1491,7 @@ fn hala_pla_catalog_repo_build_qa_browser_and_package_networks_args_and_guards()
             repo: true,
             repo_dir: Some(dir),
             checks: BTreeMap::new(),
+        ..Default::default()
         }
         .save(&run)
         .unwrap();
@@ -1952,6 +1953,7 @@ fn check_stdout_json_ok_omitted_when_false_and_tools_expose_wait_ms() {
         repo: true,
         repo_dir: Some(repo_dir),
         checks: BTreeMap::new(),
+        ..Default::default()
     }
     .save(&run)
     .unwrap();
@@ -2020,6 +2022,7 @@ fn job_start_tools_brief_and_refusals_advertise_catalog_and_argument_schemas() {
         repo: true,
         repo_dir: Some(repo_dir),
         checks: BTreeMap::new(),
+        ..Default::default()
     }
     .save(&run)
     .unwrap();
@@ -2141,6 +2144,7 @@ fn job_start_schema_brief_and_refusals_never_leak_image_mounts_host_paths_or_doc
         repo: true,
         repo_dir: Some(repo_dir),
         checks: BTreeMap::new(),
+        ..Default::default()
     }
     .save(&run)
     .unwrap();
@@ -2323,6 +2327,7 @@ fn pla_repo_run(tmp: &TempDir, id: &str) -> (Run, PathBuf) {
         repo: true,
         repo_dir: Some(repo_dir.clone()),
         checks: BTreeMap::new(),
+        ..Default::default()
     }
     .save(&run)
     .unwrap();
