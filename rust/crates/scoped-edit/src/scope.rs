@@ -36,6 +36,8 @@ pub static SFC_BLOCK: LazyLock<Regex> = LazyLock::new(|| rx(r"^<(template|script
 pub static CSS_RULE: LazyLock<Regex> = LazyLock::new(|| rx(r"^\s*[^\s{}/*;][^{};]*\{\s*$"));
 pub const CSS_EXTS: &[&str] = &[".css", ".scss", ".less"];
 pub static DATA_DEF: LazyLock<Regex> = LazyLock::new(|| rx(r"^\s*(?:export\s+)?(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*(?::[^=]+)?=\s*[\[{]\s*$"));
+// Comment (decision): a data constant whose value goes on after its opening bracket on the same line (var LEVEL = { goal: 7, ... }; in pla's trial A, or { rows: 5, on the first of several lines) is a scope too, ending where its bracket closes; it is tried only when DATA_DEF finds nothing, so every scope DATA_DEF finds stays exactly as it was
+pub static DATA_DEF_INLINE: LazyLock<Regex> = LazyLock::new(|| rx(r"^\s*(?:export\s+)?(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*(?::[^=]+)?=\s*[\[{]"));
 // Comment (decision): harness.py's own stage comments carry a run of dashes ("# ----- Stage: IO helpers") and workflow_commands.txt sections are "#* Heading" lines; the plain pattern never matched either, so every tree node for them read as stale
 pub static ANCHOR_RE: LazyLock<Regex> = LazyLock::new(|| rx(r"^\s*(?:(?:#|//|<!--|--|;|::)\s*#?\s*[-=*]*\s*(?:(?:Stage|Step)\b|(?:stage|step)\s*(?::|\d+\b))|#\*\s+\S)"));
 pub static TOC_EXTRA: LazyLock<Regex> = LazyLock::new(|| rx(r"^\s*@\w|\b(?:HandleFunc|Handle|GET|POST|PUT|PATCH|DELETE)\(|\b(?:app|router)\.(?:get|post|put|patch|delete|use)\("));
@@ -568,6 +570,9 @@ fn resolve_code_scope_path(lines: &[String], scope: &str) -> (usize, usize, Opti
             }
             if h.is_empty() {
                 h = (lo..hi).filter(|&j| DATA_DEF.captures(&lines[j]).map_or(false, |m| m[1] == *name)).collect();
+                if h.is_empty() {
+                    h = (lo..hi).filter(|&j| DATA_DEF_INLINE.captures(&lines[j]).map_or(false, |m| m[1] == *name)).collect();
+                }
                 data = !h.is_empty();
             }
             hits = h;
@@ -760,6 +765,29 @@ mod tests {
         assert_eq!(code_only("a = \"{\" // }", true), "a =    ");
         assert_eq!(norm_ws("  a \t b "), "a b");
         assert_eq!(split_scope("A.b() > C::d"), vec!["A", "b", "C", "d"]);
+    }
+
+    #[test]
+    fn data_constants_on_one_line_are_scopes() {
+        // pla's trial A: the line that was "scope segment 'LEVEL' not found"
+        let page = v("<html><body>\n<script>\n  var LEVEL = { goal: 7, seconds: 20, color: \"#16a34a\", bg: \"#101420\", radius: 42 };\n  start(LEVEL);\n</script>\n</body></html>");
+        assert_eq!(resolve_scope("base.html", &page, Some("LEVEL")), (2, 3, None));
+        // the two cases of mcptrial-qa's e3399ad
+        let page = v("<html><body>\n<script>\n  var LEVEL = {\"rows\": 5, \"cols\": 7};\n  start(LEVEL);\n</script>\n</body></html>");
+        assert_eq!(resolve_scope("base.html", &page, Some("LEVEL")), (2, 3, None));
+        let page = v("<script>\n  var LEVEL = { rows: 5,\n    cols: 7 };\n  start(LEVEL);\n</script>");
+        assert_eq!(resolve_scope("base.html", &page, Some("LEVEL")), (1, 3, None));
+        // arrays, export, a trailing comment, brackets inside strings
+        let js = v("export const ROWS = [1, \"]\", 3]; // ] [ not the end\nlet GRID = [[1, 2], [3, 4]];\nconst S = { a: \"}\", b: '{',\n  c: `]` };\nfoo(S);");
+        assert_eq!(resolve_scope("a.js", &js, Some("ROWS")), (0, 1, None));
+        assert_eq!(resolve_scope("a.js", &js, Some("GRID")), (1, 2, None));
+        assert_eq!(resolve_scope("a.js", &js, Some("S")), (2, 4, None));
+        // a constant whose line ends at the bracket keeps its scope, also beside a one-line one of the same name
+        let js = v("var X = { a: 1 };\nfunction f() {\n  var X = {\n    b: 2\n  };\n}");
+        assert_eq!(resolve_scope("a.js", &js, Some("X")), (2, 5, None));
+        assert_eq!(resolve_scope("a.js", &v("const DATA = [\n  1,\n];"), Some("DATA")), (0, 3, None));
+        // a value that is no bracket is still no scope
+        assert!(resolve_scope("a.js", &v("const N = 5;"), Some("N")).2.is_some());
     }
 
     #[test]
