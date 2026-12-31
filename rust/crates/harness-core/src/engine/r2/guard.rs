@@ -249,7 +249,9 @@ pub fn guard_ops(p: &mut Value) -> Result<(), String> {
                             false
                         };
                         if !ok {
-                            p["ops"][i]["blocked"] = json!(format!("{base_ref} has {cnt} newer commit(s) touching /{hit} not on this branch: merge or rebase {base_ref} first, or override with '--allow-parked {base_ref}' (auto-shell: '@DESK --allow-parked {base_ref}')"));
+                            let named = crate::engine::r1::footer_more::main_ahead_commits_for(&hit);
+                            let named = if named.is_empty() { String::new() } else { format!(" ({})", named.join("; ")) };
+                            p["ops"][i]["blocked"] = json!(format!("{base_ref} has {cnt} commit(s) this branch lacks, and /{hit} was changed by{named}: bring them in first with @GIT_MERGE {base_ref} (or @GIT_PULL), or the owner allows editing alongside with '--allow-parked {base_ref}' (auto-shell: '@DESK --allow-parked {base_ref}')"));
                             break;
                         }
                     }

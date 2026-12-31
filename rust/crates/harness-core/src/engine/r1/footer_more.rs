@@ -34,8 +34,18 @@ pub fn footer_lean() -> bool {
     env_set("LLM_HARNESS_SWARM_WORKER").is_some()
 }
 
-/// Branches on the remote whose commits no branch in this checkout has (the current upstream aside, which UPSTREAM covers), as of the last fetch, for signal parked-work and footer PARKED: one text per branch; it never fetches, switches or pulls.
+/// The rows of signal parked-work and footer PARKED: the parked remote branches, and once per new set of commits the row of main's commits this branch lacks (MAIN AHEAD), which a swarm worker gets too, since it is read from a cache.
 pub fn parked_rows() -> Vec<String> {
+    if gv(&MODE) != "git" {
+        return Vec::new();
+    }
+    let mut rows = remote_parked_rows();
+    rows.extend(main_ahead_row());
+    rows
+}
+
+/// Branches on the remote whose commits no branch in this checkout has (the current upstream aside, which UPSTREAM covers), as of the last fetch: one text per branch; it never fetches, switches or pulls.
+fn remote_parked_rows() -> Vec<String> {
     if gv(&MODE) != "git" || footer_lean() {
         return Vec::new();
     }
@@ -248,67 +258,202 @@ pub fn parked_file_owners() -> std::collections::BTreeMap<String, (String, u64)>
 /// ignores `.llm_harness/` and `.terminal-only/` memory files, and respects `--allow-parked <ref>`.
 pub fn main_drift_file_owners() -> std::collections::BTreeMap<String, (String, u64)> {
     let mut map = std::collections::BTreeMap::new();
-    if gv(&MODE) != "git" || footer_lean() {
-        return map;
-    }
-    let git_dir = gv(&GIT_DIR);
-    // Comment (invariant): never block edits while resolving an in-progress merge, rebase, or cherry-pick
-    if run_git(&["rev-parse", "-q", "--verify", "MERGE_HEAD"]).0 == 0
-        || run_git(&["rev-parse", "-q", "--verify", "CHERRY_PICK_HEAD"]).0 == 0
-        || ["rebase-merge", "rebase-apply"]
-            .iter()
-            .any(|d| std::path::Path::new(&git_dir).join(d).is_dir())
-    {
-        return map;
-    }
-    let cur = run_git(&["rev-parse", "--abbrev-ref", "HEAD"]).1.trim().to_string();
-    if cur.is_empty() || cur == "HEAD" || cur == "main" || cur == "master" {
-        return map;
-    }
     let allowed = parked_allowed();
-    let has_ref = |r: &str| run_git(&["rev-parse", "-q", "--verify", r]).0 == 0;
-    let candidates: Vec<&str> = if has_ref("main") || has_ref("origin/main") {
-        vec!["main", "origin/main"]
-    } else if has_ref("master") || has_ref("origin/master") {
-        vec!["master", "origin/master"]
-    } else {
-        Vec::new()
-    };
-    for base_ref in candidates {
-        if !has_ref(base_ref) || allowed.contains(base_ref) {
+    for (base_ref, commits) in main_ahead() {
+        if allowed.contains(&base_ref) {
             continue;
         }
-        let cnt = run_git(&["rev-list", "--count", &format!("HEAD..{base_ref}")])
-            .1
-            .trim()
-            .parse::<u64>()
-            .unwrap_or(0);
-        if cnt == 0 {
-            continue;
-        }
-        if run_git(&["merge-base", "HEAD", base_ref]).0 != 0 {
-            continue;
-        }
-        // Comment (invariant): three-dot diff `HEAD...<base_ref>` lists ONLY files changed on `<base_ref>` since the merge-base, never files changed only on the current branch
-        let diff_out = run_git(&["diff", "--name-only", &format!("HEAD...{base_ref}")]).1;
-        for raw in py_splitlines(&diff_out) {
-            let f = raw.trim().trim_start_matches('/').replace('\\', "/");
-            if !f.is_empty()
-                && !f.starts_with(".llm_harness/")
-                && !f.starts_with(".terminal-only/")
-            {
-                map.entry(f).or_insert_with(|| (base_ref.to_string(), cnt));
+        let cnt = commits.len() as u64;
+        for c in &commits {
+            for f in &c.files {
+                map.entry(f.clone()).or_insert_with(|| (base_ref.clone(), cnt));
             }
         }
     }
     map
 }
 
+/// One commit of main's that this branch lacks: its short id, subject and the files it changed (project memory left out).
+#[derive(Clone, Debug)]
+pub struct AheadCommit {
+    pub id: String,
+    pub subject: String,
+    pub files: Vec<String>,
+}
+
+const MAIN_AHEAD_MARK: &str = "\u{1}main-ahead\u{1}";
+
+fn main_ahead_path() -> String {
+    std::path::Path::new(&gv(&HARNESS_DIR)).join("main_ahead.json").to_string_lossy().into_owned()
+}
+
+/// The commits that origin/main and main (else origin/master and master) have and this branch lacks, per base ref, each commit listed once (origin/main first, so main shows only its own unpushed ones). Empty on main or master, a detached HEAD, during a merge, rebase or cherry-pick, and without such a ref. Never fetches.
+// Comment (decision): owner 2026-12-31: "Can we have a mechanism to avoid touching the unpushed commit part? Just like the branch?" (origin/main was two commits ahead of cli-redesign). The parked-branch check leaves out every remote branch a local branch tracks, origin/main among them, since 2026-12-07 (main's own news showed as PARKED on a trust checkpoint), so this extends main's drift instead. It costs two local git calls per run: the commit lists are kept in main_ahead.json under the ids of HEAD and of the base tips, as the parked refs are compared, and computed again only when one of them moves
+pub fn main_ahead() -> Vec<(String, Vec<AheadCommit>)> {
+    if gv(&MODE) != "git" {
+        return Vec::new();
+    }
+    let Some((head, cur, gdir, tips)) = head_and_main_tips() else { return Vec::new() };
+    let (head, cur, gdir) = (head.as_str(), cur.as_str(), gdir.as_path());
+    if cur.is_empty() || cur == "HEAD" || cur == "main" || cur == "master" {
+        return Vec::new();
+    }
+    // Comment (invariant): never block edits while resolving an in-progress merge, rebase, or cherry-pick; a merge or pull that brings main's commits in is a git step, which this never refuses
+    if ["MERGE_HEAD", "CHERRY_PICK_HEAD"].iter().any(|f| gdir.join(f).is_file()) || ["rebase-merge", "rebase-apply"].iter().any(|d| gdir.join(d).is_dir()) {
+        return Vec::new();
+    }
+    let rank = |r: &str| ["origin/main", "main", "origin/master", "master"].iter().position(|x| *x == r).unwrap_or(9);
+    let mut refs: Vec<(String, String)> = tips.into_iter().filter(|(a, _)| rank(a) < 9).collect();
+    refs.sort_by_key(|(a, _)| rank(a));
+    if refs.iter().any(|(a, _)| rank(a) < 2) {
+        refs.retain(|(a, _)| rank(a) < 2);
+    }
+    if refs.is_empty() {
+        return Vec::new();
+    }
+    let key = format!("{head} {}", refs.iter().map(|(a, b)| format!("{a}={b}")).collect::<Vec<_>>().join(" "));
+    let path = main_ahead_path();
+    let mut st = load_json(&path, json!({}));
+    let parse = |v: &Value| -> Vec<(String, Vec<AheadCommit>)> {
+        v.as_array().map_or(Vec::new(), |a| {
+            a.iter()
+                .map(|e| {
+                    let commits = e["commits"].as_array().map_or(Vec::new(), |cs| {
+                        cs.iter().map(|c| AheadCommit { id: c["id"].as_str().unwrap_or("").to_string(), subject: c["subject"].as_str().unwrap_or("").to_string(), files: c["files"].as_array().map_or(Vec::new(), |f| f.iter().filter_map(|x| x.as_str().map(String::from)).collect()) }).collect()
+                    });
+                    (e["ref"].as_str().unwrap_or("").to_string(), commits)
+                })
+                .filter(|(r, c)| !r.is_empty() && !c.is_empty())
+                .collect()
+        })
+    };
+    if st["key"].as_str() == Some(key.as_str()) {
+        return parse(&st["refs"]);
+    }
+    let mut seen: HashSet<String> = HashSet::new();
+    let mut found: Vec<Value> = Vec::new();
+    for (r, _) in &refs {
+        let log = run_git(&["log", "-n", "50", "--format=%x01%h %s", "--name-only", &format!("HEAD..{r}")]).1;
+        let mut commits: Vec<Value> = Vec::new();
+        for chunk in log.split('\u{1}').map(str::trim).filter(|c| !c.is_empty()) {
+            let mut lines = chunk.lines();
+            let first = lines.next().unwrap_or("");
+            let (id, subject) = first.split_once(' ').unwrap_or((first, ""));
+            if id.is_empty() || !seen.insert(id.to_string()) {
+                continue;
+            }
+            let files: Vec<String> = lines.map(|f| f.trim().trim_start_matches('/').replace('\\', "/")).filter(|f| !f.is_empty() && !f.starts_with(".llm_harness/") && !f.starts_with(".terminal-only/")).collect();
+            commits.push(json!({"id": id, "subject": subject, "files": files}));
+        }
+        if !commits.is_empty() {
+            found.push(json!({"ref": r, "commits": commits}));
+        }
+    }
+    st["key"] = json!(key);
+    st["refs"] = json!(found);
+    if let Some(dir) = std::path::Path::new(&path).parent() {
+        let _ = std::fs::create_dir_all(dir);
+    }
+    let _ = save_json(&path, &st);
+    parse(&st["refs"])
+}
+
+const MAIN_TIPS: [(&str, &str); 4] = [("origin/main", "refs/remotes/origin/main"), ("main", "refs/heads/main"), ("origin/master", "refs/remotes/origin/master"), ("master", "refs/heads/master")];
+
+/// (HEAD's id, the current branch or "HEAD" when detached, this checkout's git folder, the main and master tips that exist), read from git's files: .git or the worktree's gitdir, its HEAD, loose refs and packed-refs. Falls back to two git calls when a file can not be read.
+// Comment (decision): the footer asks this on every run; two git processes cost 200-440 ms in the sandbox on 2026-12-31, reading the few files costs about a millisecond
+fn head_and_main_tips() -> Option<(String, String, std::path::PathBuf, Vec<(String, String)>)> {
+    use std::path::{Path, PathBuf};
+    let from_files = || -> Option<(String, String, PathBuf, Vec<(String, String)>)> {
+        let dot = Path::new(".git");
+        let gdir = if dot.is_dir() { dot.to_path_buf() } else { PathBuf::from(std::fs::read_to_string(dot).ok()?.trim().strip_prefix("gitdir:")?.trim()) };
+        let common = match std::fs::read_to_string(gdir.join("commondir")) {
+            Ok(c) => {
+                let c = PathBuf::from(c.trim());
+                if c.is_absolute() { c } else { gdir.join(c) }
+            }
+            Err(_) => gdir.clone(),
+        };
+        let packed = std::fs::read_to_string(common.join("packed-refs")).unwrap_or_default();
+        let sha = |name: &str| -> Option<String> {
+            for d in [&gdir, &common] {
+                if let Ok(s) = std::fs::read_to_string(d.join(name)) {
+                    let s = s.trim();
+                    if s.len() >= 40 && s.chars().all(|c| c.is_ascii_hexdigit()) {
+                        return Some(s.to_string());
+                    }
+                }
+            }
+            packed.lines().filter(|l| !l.starts_with('#') && !l.starts_with('^')).find_map(|l| l.split_once(' ').filter(|(_, r)| r.trim() == name).map(|(s, _)| s.to_string()))
+        };
+        let head_text = std::fs::read_to_string(gdir.join("HEAD")).ok()?;
+        let head_text = head_text.trim();
+        let (head, cur) = match head_text.strip_prefix("ref:") {
+            Some(r) => {
+                let r = r.trim();
+                (sha(r)?, r.strip_prefix("refs/heads/").unwrap_or(r).to_string())
+            }
+            None => (head_text.to_string(), "HEAD".to_string()),
+        };
+        let tips = MAIN_TIPS.iter().filter_map(|(short, full)| sha(full).map(|s| (short.to_string(), s))).collect();
+        Some((head, cur, gdir, tips))
+    };
+    if let Some(found) = from_files() {
+        return Some(found);
+    }
+    let (rc, out, _) = run_git(&["rev-parse", "HEAD", "--abbrev-ref", "HEAD", "--git-dir"]);
+    let l: Vec<&str> = out.lines().map(str::trim).collect();
+    if rc != 0 || l.len() < 3 {
+        return None;
+    }
+    let fulls: Vec<&str> = MAIN_TIPS.iter().map(|(_, f)| *f).collect();
+    let mut args = vec!["for-each-ref", "--format=%(refname:short) %(objectname)"];
+    args.extend(fulls);
+    let tips = run_git(&args).1.lines().filter_map(|x| x.trim().split_once(' ').map(|(a, b)| (a.to_string(), b.to_string()))).collect();
+    Some((l[0].to_string(), l[1].to_string(), PathBuf::from(l[2]), tips))
+}
+
+/// The commits of main's this branch lacks that changed `file`, as "<id> <subject>" for a refusal.
+pub fn main_ahead_commits_for(file: &str) -> Vec<String> {
+    main_ahead().into_iter().flat_map(|(_, cs)| cs).filter(|c| c.files.iter().any(|f| f == file)).map(|c| format!("{} {}", c.id, c.subject.chars().take(60).collect::<String>())).collect()
+}
+
+/// The MAIN AHEAD row while its set of commits was not shown yet: the marker, the commit ids, then the line's text.
+fn main_ahead_row() -> Option<String> {
+    let allowed = parked_allowed();
+    let ahead: Vec<(String, Vec<AheadCommit>)> = main_ahead().into_iter().filter(|(r, _)| !allowed.contains(r)).collect();
+    if ahead.is_empty() {
+        return None;
+    }
+    let ids = ahead.iter().flat_map(|(_, cs)| cs.iter().map(|c| c.id.clone())).collect::<Vec<_>>().join(",");
+    if load_json(&main_ahead_path(), json!({}))["shown"].as_str() == Some(ids.as_str()) {
+        return None;
+    }
+    let parts: Vec<String> = ahead
+        .iter()
+        .map(|(r, cs)| {
+            let listed: Vec<String> = cs.iter().take(4).map(|c| format!("{} {} ({})", c.id, c.subject.chars().take(50).collect::<String>(), few(&c.files, 3))).collect();
+            format!("{r} has {} commit(s) this branch lacks: {}{}", cs.len(), listed.join("; "), if cs.len() > 4 { format!(" +{} more", cs.len() - 4) } else { String::new() })
+        })
+        .collect();
+    let first = &ahead[0].0;
+    Some(format!("{MAIN_AHEAD_MARK}{ids}{MAIN_AHEAD_MARK}MAIN AHEAD: {} | edits to those files are refused until the commits are brought in (@GIT_MERGE {first}) or the owner allows them ('--allow-parked {first}', auto-shell: '@DESK --allow-parked {first}'); nothing was fetched, and this line shows again only when these commits change", parts.join(" | ")))
+}
+
 // Comment (decision): the owner works on two machines and wanted unfinished work parked on a branch to be noticed on the other one instead of forgotten (2026-12-07); git does not record which machine pushed, so a remote branch with commits no local branch holds stands in for "pushed from elsewhere", and what to do with it stays the user's call
 pub fn _foot_parked(_why: &str) -> FootText {
-    let rows = foot_memo("parked", parked_rows);
+    let all = foot_memo("parked", parked_rows);
+    let (ahead, rows): (Vec<String>, Vec<String>) = all.into_iter().partition(|r| r.starts_with(MAIN_AHEAD_MARK));
+    let mut lines: Vec<String> = Vec::new();
+    if let Some((ids, text)) = ahead.first().and_then(|r| r[MAIN_AHEAD_MARK.len()..].split_once(MAIN_AHEAD_MARK)) {
+        let path = main_ahead_path();
+        let mut st = load_json(&path, json!({}));
+        st["shown"] = json!(ids);
+        let _ = save_json(&path, &st);
+        lines.push(text.to_string());
+    }
     if rows.is_empty() {
-        return FootText::One(String::new());
+        return FootText::Many(lines);
     }
     let mut scope_hits: Vec<String> = Vec::new();
     if let Some(sess) = foot_session() {
@@ -331,7 +476,8 @@ pub fn _foot_parked(_why: &str) -> FootText {
     } else {
         format!(" | INSIDE YOUR SCOPE: {}", few(&scope_hits, 4))
     };
-    FootText::One(format!("PARKED: {} {} commits no branch in this checkout has, likely unfinished work pushed from another machine{} | nothing was fetched or switched: tell the user, who decides whether to pick it up", rows[..rows.len().min(4)].join("; ") + &if rows.len() > 4 { format!(" +{} more", rows.len() - 4) } else { String::new() }, if rows.len() == 1 { "holds" } else { "hold" }, scope_note))
+    lines.push(format!("PARKED: {} {} commits no branch in this checkout has, likely unfinished work pushed from another machine{} | nothing was fetched or switched: tell the user, who decides whether to pick it up", rows[..rows.len().min(4)].join("; ") + &if rows.len() > 4 { format!(" +{} more", rows.len() - 4) } else { String::new() }, if rows.len() == 1 { "holds" } else { "hold" }, scope_note));
+    FootText::Many(lines)
 }
 
 /// Said on the run that finds new commits by someone else; they are then marked seen, so the line hides again until the next ones arrive.
